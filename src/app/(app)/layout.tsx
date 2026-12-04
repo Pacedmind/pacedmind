@@ -4,6 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Sidebar } from "@/components/sidebar";
+import { ModeStage } from "@/components/mode-stage";
 import { AppHeader } from "@/components/app-header";
 import { ExecutionProvider } from "@/components/execution-context";
 import { QuickAdd } from "@/components/quick-add";
@@ -91,17 +92,15 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <ExecutionProvider devices={executionDevices} hereId={here?.id ?? null} desktop={MODE === "desktop"} folders={folders}>
     <div className="flex h-full flex-col">
-      <AppHeader email={user?.email ?? null} />
+      <AppHeader email={user?.email ?? null} desktop={MODE === "desktop"} />
       {state && !state.mfaEnabled && <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2 text-[12px] text-fg3">
         <span>{tx("Your planner and MCP are ready. Set up two-factor sign-in when you want to start sessions on your computers.")}</span>
         <Link href="/login/setup?next=%2Fsettings%2Fsecurity" className="shrink-0 text-fg2 underline underline-offset-2">{tx("Set up 2FA")}</Link>
       </div>}
       {plan?.enforced && <BillingBanner plan={plan} desktop={MODE === "desktop"} nativeCompanion={nativeCompanion} />}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar areas={areas} projects={projects} counts={counts} usage={usage(areas, projects, tasks)} desktop={MODE === "desktop"} />
-        {/* On a phone the sidebar is a panel over the page, and the page takes the whole width. */}
-        <main className="m-2 ml-0 flex min-w-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-panel max-md:m-0 max-md:rounded-none max-md:border-x-0 max-md:border-b-0">{children}</main>
-      </div>
+      <ModeStage sidebar={<Sidebar areas={areas} projects={projects} counts={counts} usage={usage(areas, projects, tasks)} desktop={MODE === "desktop"} />}>
+        {children}
+      </ModeStage>
       {approvals.length > 0 && <Approvals items={approvals} />}
       <RemoteStart devices={devices} tasks={tasks.map((t) => ({
         id: t.id, key: t.key, title: t.title, needs: t.needs, runsOn: t.deviceId ?? projects.find((p) => p.id === t.projectId)?.deviceId ?? null,

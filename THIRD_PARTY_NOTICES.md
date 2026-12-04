@@ -92,6 +92,36 @@ Claude is a trademark of Anthropic, and Codex of OpenAI. PacedMind uses their na
 
 The sign-in page's **Continue with Google** button shows Google's "G" logo (`GoogleMark` in `src/app/login/forms.tsx`). It is a trademark of Google LLC, used in a sign-in button as Google's sign-in branding guidelines allow (https://developers.google.com/identity/branding-guidelines); the AGPL doesn't cover it.
 
+## T3 Code
+
+Execute is built on [T3 Code](https://github.com/pingdotgg/t3code). Its web app, changed by `execute-ui/pacedmind.patch` and built by `scripts/execute-ui.mjs` from the commit in `execute-ui/UPSTREAM`, is what Execute shows; `src/server/execute/t3/` holds copies of its contracts. PacedMind starts T3 Code's own server, installed apart, and does not ship it. T3 Code is under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+T3 Code and its names and logos are trademarks of T3 Tools Inc. PacedMind names T3 Code only to say what Execute runs on: inside PacedMind the fork shows PacedMind's name and no T3 logo.
+
 ## Fonts
 
 The app, the website and the documentation use Geist and Geist Mono (by Vercel) and Jost (by Owen Earl), which `next/font/google` downloads from Google Fonts when they're built. The fonts are licensed under the [SIL Open Font License 1.1](https://openfontlicense.org).

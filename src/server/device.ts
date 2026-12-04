@@ -76,6 +76,11 @@ export interface DeviceConfig {
    * Codex asks the first time. Until then, a Codex session's start says what to answer.
    */
   codexHooksSeen?: boolean;
+  /**
+   * Execute on your other computers (execute/share.ts): whether they may use this computer's engine through a port on
+   * its private network, and that port, picked the first time the switch goes on and kept, so pairings keep working.
+   */
+  executeShare?: { on: boolean; port: number };
   /** For Claude Code and Codex that you start yourself (Settings shows it). */
   ownerToken: string;
   /**

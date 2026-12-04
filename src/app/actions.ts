@@ -44,6 +44,8 @@ import {
   type TerminalId,
 } from "@/lib/types";
 
+import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
+
 type Result = { ok: boolean; error?: string; message?: string };
 
 function done<T extends Result = Result>(r: T = { ok: true } as T): T {
@@ -864,6 +866,59 @@ export async function updateDeviceSettingsAction(patch: {
   // A new command can find a different tool: look again.
   if (patch.claudeCommand || patch.codexCommand) void checkThisDevice(mcpUrl()).catch(() => {});
   return done({ ok: true, message: "Saved" });
+}
+
+/* ---------- Execute on your other computers (src/server/execute/share.ts) ---------- */
+
+/** Why this computer's window can't change what its other computers may do here, or null. */
+async function shareRefusal(): Promise<string | null> {
+  await guard();
+  if (MODE !== "desktop") return "This is set in the PacedMind desktop app.";
+  return computerAccessProblem();
+}
+
+/** What Settings → General shows of Execute for your other computers (for its refresh while it's open). */
+export async function executeShareAction(): Promise<ExecuteShareView | null> {
+  if (await shareRefusal()) return null;
+  const { shareView } = await import("@/server/execute/share");
+  return shareView();
+}
+
+/** Lets your other computers pair with this one and use its Execute, or stops them (closing their connections). */
+export async function setExecuteShareAction(on: boolean): Promise<Result & { view?: ExecuteShareView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
+  const { setShare, shareView } = await import("@/server/execute/share");
+  await setShare(on);
+  return done({ ok: true, message: on ? "Your other computers can pair with this one" : "Closed to your other computers", view: await shareView() });
+}
+
+/** A one-time code (five minutes) and the links to paste on the other computer. */
+export async function pairExecuteAction(): Promise<Result & { pairing?: ExecutePairing }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const { pairingLinks } = await import("@/server/execute/share");
+  try {
+    return { ok: true, pairing: await pairingLinks() };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+/** Signs a paired computer out of this computer's Execute. */
+export async function unpairExecuteAction(sessionId: string): Promise<Result & { view?: ExecuteShareView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof sessionId !== "string" || !/^[\w.:-]{1,128}$/.test(sessionId)) return { ok: false, error: "Unknown computer" };
+  const { revokePairedClient } = await import("@/server/execute/engine");
+  const { shareView } = await import("@/server/execute/share");
+  try {
+    await revokePairedClient(sessionId);
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+  return done({ ok: true, message: "Disconnected", view: await shareView() });
 }
 
 /* ---------- the account's computers ---------- */

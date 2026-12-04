@@ -10,7 +10,9 @@ import {
   connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
+  executeShareAction, pairExecuteAction, setExecuteShareAction, unpairExecuteAction,
 } from "@/app/actions";
+import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import {
   changePasswordAction, deleteAccountAction, removeFactorAction, sendDeletionLinkAction, signOutAction, signOutEverywhereAction,
 } from "@/app/auth/actions";
@@ -731,11 +733,13 @@ function PreferenceRow({ preference: p }: { preference: Preference }) {
 }
 
 /** Settings → This computer → General: its name, launch requests from elsewhere, and the agents it found. */
-export function ComputerSettings({ device, account, found }: {
+export function ComputerSettings({ device, account, found, execute = null }: {
   device: DeviceSettings;
   account: boolean;
   /** This computer, with what it found of Claude Code and Codex. */
   found: Device;
+  /** Execute for your other computers; null where this computer has no Execute. */
+  execute?: ExecuteShareView | null;
 }) {
   const tx = useTranslation();
   const { run } = useAction();
@@ -769,7 +773,106 @@ export function ComputerSettings({ device, account, found }: {
         </Row>
       ))}
     </Section>
+
+    {execute && <ExecuteShareSection initial={execute} />}
   </>;
+}
+
+/**
+ * Execute for your other computers: they pair once with a code from here, then reach this computer's engine over
+ * the private network (src/server/execute/share.ts).
+ */
+function ExecuteShareSection({ initial }: { initial: ExecuteShareView }) {
+  const tx = useTranslation();
+  const { pending, run } = useAction();
+  const [view, setView] = useState(initial);
+  const [pairing, setPairing] = useState<ExecutePairing | null>(null);
+  // The page read it again (a refresh): take what it says.
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setView(initial);
+  }
+  // While a code waits, look whether the other computer used it (or it ran out).
+  useEffect(() => {
+    if (!pairing) return;
+    const timer = setInterval(async () => {
+      const next = await executeShareAction().catch(() => null);
+      if (next) setView(next);
+      if (next && !next.codes.some((c) => c.id === pairing.id)) {
+        setPairing(null);
+        toast(next.paired.length > view.paired.length ? tx("Paired") : tx("The code ran out"));
+      } else if (Date.parse(pairing.expiresAt) < Date.now()) {
+        setPairing(null);
+      }
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [pairing, tx, view.paired.length]);
+
+  const toggle = (on: boolean) => run(async () => {
+    const r = await setExecuteShareAction(on);
+    if (r.view) setView(r.view);
+    if (!on) setPairing(null);
+    return r;
+  });
+  const pair = () => run(async () => {
+    const r = await pairExecuteAction();
+    if (r.pairing) setPairing(r.pairing);
+    return r;
+  });
+  const unpair = (sessionId: string, label: string) => confirm(tx("Disconnect {0} from Execute here? It needs a new code to come back.", [label])) && run(async () => {
+    const r = await unpairExecuteAction(sessionId);
+    if (r.view) setView(r.view);
+    return r;
+  });
+  const where = view.addresses.length
+    ? view.addresses.map((a) => `${a.address}:${view.port}${a.kind === "tailnet" ? " (Tailscale)" : ""}`).join(", ")
+    : tx("No private network address found");
+
+  return (
+    <Section title={tx("Execute on your other computers")}
+      note={tx("Your other computers can start and follow Execute's threads here: the agents run on this computer, in its folders. They pair once with a code from this page and connect over your own network (Wi-Fi, a LAN or Tailscale), never from the internet.")}>
+      <Row label={tx("Other computers")}>
+        <span className="flex-1 text-[12.5px] text-fg3">
+          {!view.on ? tx("Can't connect") : view.listening ? tx("Can connect at {0}", [where]) : view.engine === "failed" || view.problem ? tx("Not open: see below") : tx("Opening…")}
+        </span>
+        <Switch on={view.on} label={tx("Let your other computers use Execute here")} onChange={toggle} />
+      </Row>
+      {view.on && view.problem && <Hint>{view.problem}</Hint>}
+      {view.on && view.listening && (
+        <Row label={tx("Pair")}>
+          <span className="flex-1 text-[12.5px] text-fg3">{pairing ? tx("Waiting for the other computer…") : tx("A code for one computer, for five minutes")}</span>
+          {pairing
+            ? <Button size="sm" variant="ghost" onClick={() => setPairing(null)}>{tx("Close")}</Button>
+            : <Button size="sm" onClick={pair} disabled={pending}>{tx("Pair a computer")}</Button>}
+        </Row>
+      )}
+      {pairing && (
+        <Hint>
+          <p className="mb-2.5">{tx("On the other computer, open Execute, click + next to an area and choose Add a computer. Enter an address below and this code, or paste the address's link. The code works once.")}</p>
+          <div className="mb-2.5 flex items-center gap-2">
+            <code className="rounded bg-input px-2.5 py-1 font-mono text-[15px] tracking-[0.15em] text-fg">{pairing.code}</code>
+            <Button size="sm" variant="ghost" onClick={() => copy(pairing.code, tx("Code"), tx)}>{tx("Copy")}</Button>
+          </div>
+          {pairing.links.map((l) => (
+            <div key={l.url} className="mb-1 flex items-center gap-2">
+              <code className="font-mono text-[12px] text-fg2">{new URL(l.url).host}</code>
+              {l.kind === "tailnet" && <span className="text-[11.5px] text-mut2">Tailscale</span>}
+              <Button size="sm" variant="ghost" onClick={() => copy(l.url, tx("Pairing link"), tx)}>{tx("Copy link")}</Button>
+            </div>
+          ))}
+        </Hint>
+      )}
+      {view.paired.map((c) => (
+        <Row key={c.sessionId} label={c.label}>
+          <span className="flex-1 truncate text-[12.5px] text-fg3">
+            {c.connected ? tx("Connected now") : c.lastConnectedAt ? tx("Last connected {0}", [fmtShort(c.lastConnectedAt.slice(0, 19), tx.language)]) : tx("Paired, not connected yet")}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => unpair(c.sessionId, c.label)} disabled={pending}>{tx("Disconnect")}</Button>
+        </Row>
+      ))}
+    </Section>
+  );
 }
 
 /** Settings → Sessions: how sessions start on this computer; in the web app, where they run. */

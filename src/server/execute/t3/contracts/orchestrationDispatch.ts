@@ -1,0 +1,13 @@
+// Vendored from T3 Code (MIT, see LICENSE here), packages/contracts/src/orchestrationDispatch.ts at 7d32075e37. Don't edit: npm run t3:vendor.
+import * as Schema from "effect/Schema";
+
+import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export class OrchestrationDispatchCommandError extends Schema.TaggedError<OrchestrationDispatchCommandError>()(
+  "OrchestrationDispatchCommandError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+    bootstrapThreadDisposition: Schema.optional(Schema.Literals(["deleted", "not-created"])),
+  },
+) {}

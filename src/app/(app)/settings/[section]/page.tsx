@@ -105,8 +105,12 @@ async function body(section: SettingsSection, state: Auth | null, desktop: boole
       return <PlanningSettings settings={await repo.getSettings()} />;
     case "preferences":
       return <PreferencesSettings preferences={await repo.listPreferences()} />;
-    case "computer":
-      return <ComputerSettings device={deviceSettings()} account={!!state} found={await thisDevice()} />;
+    case "computer": {
+      // Execute for your other computers, where this computer has Execute's engine.
+      const { engineAvailable } = await import("@/server/execute/engine");
+      const execute = desktop && engineAvailable() ? await (await import("@/server/execute/share")).shareView() : null;
+      return <ComputerSettings device={deviceSettings()} account={!!state} found={await thisDevice()} execute={execute} />;
+    }
     case "sessions":
       return <SessionSettings device={desktop ? deviceSettings() : null} account={!!state} platform={process.platform} />;
     case "projects": {

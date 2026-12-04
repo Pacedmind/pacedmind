@@ -13,6 +13,7 @@ import { MODE, NotSignedIn, authState } from "./supabase";
 import { checkSessionHealth } from "./session-health";
 import { canUsePlanner } from "@/lib/auth-access";
 import { computerAccessProblem } from "./computer-access";
+import { deviceConfig } from "./device";
 
 const CHECK_EVERY = 30 * 60_000;
 
@@ -36,6 +37,8 @@ export function startBackground() {
   // The folders you work in with the agents, so the first page that offers them doesn't wait for the read.
   setTimeout(() => void refreshFolders(), 1_000);
   setInterval(check, CHECK_EVERY);
+  // Execute for your other computers, when this computer's switch says so (it starts the engine for them).
+  if (deviceConfig().executeShare?.on) setTimeout(() => void import("./execute/share").then((m) => m.startShare()), 4_000);
 
   /**
    * Runs `work` for the data in use: the signed-in account's once it passed its second factor (nothing while

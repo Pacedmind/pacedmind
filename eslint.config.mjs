@@ -24,6 +24,9 @@ const eslintConfig = defineConfig([
     "docs/**",
     // The billing Edge Functions run on Deno in Supabase (deno check in CI).
     "supabase/functions/**",
+    // Execute: T3 Code's contracts as vendored (scripts/t3-vendor.mjs) and the built fork of its web app.
+    "src/server/execute/t3/**",
+    "execute-ui/**",
     // The native companion has its own dependency graph and generated native projects.
     "mobile/node_modules/**", "mobile/.expo/**", "mobile/dist/**", "mobile/android/**", "mobile/ios/**",
   ]),
