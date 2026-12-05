@@ -57,6 +57,8 @@ function desktopClient(): SupabaseClient {
     });
     // However the sign-in ends (signing out, a refresh the server refused), the agents lose PacedMind with it.
     g.__pacedmindDesktop.auth.onAuthStateChange((event) => {
+      // A new sign-in, a refreshed token, a verified code or an updated user: ask Auth again.
+      if (event !== "INITIAL_SESSION") forgetVerifiedUser();
       if (event === "SIGNED_OUT") {
         revokeAllSessionTokens();
         clearApprovals();
@@ -144,12 +146,68 @@ export interface AuthState {
   clientId: string | null;
 }
 
-/**
- * The signed-in account and how far it got, or null. The web app verifies the session's token (getClaims)
- * and asks Auth for the user (which also notices a revoked session), a browser's from its cookies or an
- * agent's from its bearer token; the desktop app's session is its own encrypted file.
+/*
+ * The desktop server asks who is signed in on every request, poll, hook and background check. Asking Auth each
+ * time sent it tens of thousands of requests an hour and took a small project down (2026-11-11), so Auth's
+ * answer for the session's token is kept for a minute, and concurrent requests share one question. A new token
+ * (a refresh, a second factor, signing in again) asks again, and so does anything that changes the account's
+ * factors without one (forgetVerifiedUser). Kept on globalThis: the server's bundles each load this module.
  */
-export async function readAuthState(): Promise<AuthState | null> {
+const VERIFIED_FOR_MS = 60_000;
+// A token Auth refused (or couldn't answer for) isn't asked about again for a while: every poll and hook would ask
+// again at once, and a signed-out or rate-limited session would flood Auth the same way (2026-12-04).
+const REFUSED_FOR_MS = 30_000;
+type Asking = { token: string; user: Promise<User | null> };
+const verified = globalThis as unknown as {
+  __pacedmindVerified?: { token: string; user: User; at: number };
+  __pacedmindVerifying?: Asking;
+  __pacedmindRefused?: { token: string; at: number };
+};
+
+/** Auth's user for the desktop session's token; `fresh` always asks. Null when Auth refused or couldn't answer. */
+async function verifiedUser(client: SupabaseClient, token: string, fresh: boolean): Promise<User | null> {
+  const known = verified.__pacedmindVerified;
+  if (!fresh && known?.token === token && Date.now() - known.at < VERIFIED_FOR_MS) return known.user;
+  const refused = verified.__pacedmindRefused;
+  if (!fresh && refused?.token === token && Date.now() - refused.at < REFUSED_FOR_MS) return null;
+  const asking = verified.__pacedmindVerifying;
+  if (!fresh && asking?.token === token) return asking.user;
+  const entry: Asking = {
+    token,
+    user: client.auth.getUser(token).then(({ data, error }) => (error ? null : data.user ?? null), () => null),
+  };
+  verified.__pacedmindVerifying = entry;
+  const user = await entry.user;
+  // Forgotten meanwhile (signed out, a factor removed): don't keep what was asked before that.
+  if (verified.__pacedmindVerifying === entry) {
+    verified.__pacedmindVerifying = undefined;
+    if (user) {
+      verified.__pacedmindVerified = { token, user, at: Date.now() };
+      verified.__pacedmindRefused = undefined;
+    } else {
+      verified.__pacedmindRefused = { token, at: Date.now() };
+    }
+  }
+  return user;
+}
+
+/** Makes the next authState() ask Auth again, after a change to the account that keeps its token. */
+export function forgetVerifiedUser(): void {
+  verified.__pacedmindVerified = undefined;
+  verified.__pacedmindVerifying = undefined;
+  verified.__pacedmindRefused = undefined;
+}
+
+/**
+ * The signed-in account and how far it got, or null, asked fresh from Auth. The web app verifies the session's
+ * token (getClaims) and asks Auth for the user (which also notices a revoked session), a browser's from its
+ * cookies or an agent's from its bearer token; the desktop app's session is its own encrypted file.
+ */
+export function readAuthState(): Promise<AuthState | null> {
+  return loadAuthState(true);
+}
+
+async function loadAuthState(fresh: boolean): Promise<AuthState | null> {
   const client = await supabase();
   let user: User | null = null;
   let claims: Record<string, unknown> | null = null;
@@ -164,13 +222,13 @@ export async function readAuthState(): Promise<AuthState | null> {
     if (!claims || typeof claims.sub !== "string" || typeof claims.session_id !== "string" || !claims.session_id) {
       throw new NotSignedIn("Your PacedMind sign-in could not be read. Sign out and sign in again.");
     }
-    // Fetch the live factors for this exact token, rather than its persisted user snapshot
+    // Auth's factors for this exact token (at most a minute old), rather than its persisted user snapshot
     // or a different session that might have replaced it while Auth was being contacted.
-    const verified = await client.auth.getUser(data.session.access_token);
-    if (verified.error || !verified.data.user || verified.data.user.id !== claims.sub) {
+    const live = await verifiedUser(client, data.session.access_token, fresh);
+    if (!live || live.id !== claims.sub) {
       throw new NotSignedIn("Couldn't verify your PacedMind sign-in. Try again in a moment, or sign out.");
     }
-    user = verified.data.user;
+    user = live;
   } else {
     const token = agentContext.getStore()?.token;
     const { data } = await client.auth.getClaims(token);
@@ -193,8 +251,11 @@ export async function readAuthState(): Promise<AuthState | null> {
   };
 }
 
-/** readAuthState, once per request. After signing in or verifying a code, call readAuthState itself. */
-export const authState = cache(readAuthState);
+/**
+ * The signed-in account, once per request; in the desktop app Auth's answer may be up to a minute old. After
+ * signing in or verifying a code, call readAuthState itself.
+ */
+export const authState = cache(() => loadAuthState(false));
 
 /** The payload of our own session's access token (desktop only: the token came from our own file). */
 function decodeClaims(token: string): Record<string, unknown> | null {

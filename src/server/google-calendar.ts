@@ -3,7 +3,7 @@ import publicCalendarClient from "@/lib/google-calendar-client.json";
 import crypto from "node:crypto";
 import path from "node:path";
 import { Temporal } from "@js-temporal/polyfill";
-import { authState, readAuthState, MODE, requirePlannerAccess } from "./supabase";
+import { authState, MODE, requirePlannerAccess } from "./supabase";
 import { canUsePlanner } from "@/lib/auth-access";
 import { cloudWritable } from "./billing";
 import { dataDir } from "./device";
@@ -107,7 +107,10 @@ async function locked<T>(work: (c: Connections, save: () => Promise<void>, store
   if (!(await ctx.store.putCalendarConnection(first, row?.revision ?? null))) return null;
   row = first;
   const save = async (release = false) => {
-    const current = await readAuthState();
+    // The account as authState knows it (once per request; in the desktop app Auth's answer is at most a minute
+    // old). A sync checkpoints after every changed event: asking Auth afresh each time sent it dozens of requests
+    // a second (2026-12-04), as the desktop flood did on 2026-11-11.
+    const current = await authState();
     if ((current?.user.id ?? "local") !== ctx.scope || current?.clientId || (current && !canUsePlanner(current))) throw new Error("The PacedMind account changed. Calendar sync stopped.");
     const next = { revision: row!.revision + 1, owner: row!.owner, payload: encrypt(c, k, ctx.scope), leaseUntil: release ? 0 : Date.now() + 120_000 };
     if (!(await ctx.store.putCalendarConnection(next, row!.revision))) throw new Error("The calendar connection changed. Sync stopped.");
