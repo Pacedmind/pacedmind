@@ -38,6 +38,7 @@ import { AreaWorkspace } from "../area-workspace";
 import { useExecution } from "../execution-context";
 import { FolderField } from "../folder-field";
 import { PushSettings, type PushDevice } from "../push-settings";
+import { ProfileAvatarSettings, type ProfileAvatarView } from "../profile-avatar-settings";
 import { ThemeSelector } from "../theme";
 import { TaskNoteColorSettings } from "../task-note-colors";
 import { Button, Dot, Menu, Segmented, Switch, cx, toast, useAction } from "../ui";
@@ -50,6 +51,7 @@ const TOOL_GROUPS = (tx: Translator): [string, string[]][] => ([
   [tx("Projects"), ["list_projects", "get_project", "create_project", "update_project", "delete_project", "reorder_tasks"]],
   [tx("Tasks"), ["list_tasks", "get_task", "create_task", "create_tasks", "update_task", "bulk_update_tasks", "connect_tasks", "disconnect_tasks", "delete_task"]],
   [tx("Calendar"), ["list_events", "create_event", "update_event", "delete_event", "get_agenda", "reschedule_day"]],
+  [tx("Team workspaces"), ["list_workspaces", "create_workspace", "get_workspace", "invite_member", "update_member", "remove_member", "set_workspace_domain", "remove_workspace_domain", "share_area", "list_webhooks", "set_webhook", "delete_webhook"]],
   [tx("Computers"), ["list_computers", "set_folder"]],
   [tx("Task notes"), ["list_task_note_displays", "show_task_note"]],
   [tx("Sessions"), ["list_sessions", "start_session", "close_session", "request_changes", "get_next_task", "start_task", "attach_image", "report_progress", "ask_user", "finish_task"]],
@@ -172,7 +174,7 @@ function ComputersLink() {
 }
 
 const PAGE_ICON: Record<SettingsSection, IconName> = {
-  account: "user", plan: "creditCard", security: "shield", computers: "laptop", data: "database",
+  account: "user", plan: "creditCard", security: "shield", team: "users", computers: "laptop", data: "database",
   appearance: "palette", notifications: "bell", planning: "calendar", calendar: "calendar", preferences: "target", "hidden-projects": "moon",
   computer: "laptop", sessions: "terminal", projects: "folder", mcp: "plug",
 };
@@ -250,13 +252,14 @@ export interface AccountView {
 }
 
 /** Settings → Account: signing in or out, the account's computers, deleting it. */
-export function AccountSettings({ account, devices, thisDeviceId }: {
+export function AccountSettings({ account, devices, thisDeviceId, avatar }: {
   /** The signed-in account; null without one, when the desktop app keeps this computer's own data. */
   account: AccountView | null;
   /** The computers signed in to the account, this one first. */
   devices: Device[];
   /** This computer's id in the account's list; null in the web app, or until it registered. */
   thisDeviceId: string | null;
+  avatar?: ProfileAvatarView | null;
 }) {
   const tx = useTranslation();
   const { run, pending } = useAction();
@@ -283,6 +286,11 @@ export function AccountSettings({ account, devices, thisDeviceId }: {
         <Button size="sm" onClick={() => confirm(tx("Sign out everywhere, including here?")) && run(() => signOutEverywhereAction())}>{tx("Sign out all")}</Button>
       </Row>
     </Section>
+
+    {avatar && <Section title={tx("Profile picture")}
+      note={tx("Your teammates can see this picture. PacedMind uses your Google profile photo by default when one is available.")}>
+      <ProfileAvatarSettings {...avatar} email={account.email} />
+    </Section>}
 
     {/* A summary: the Computers page shows each computer's agents and sessions, and manages them. */}
     <Section title={tx("Computers")} action={<ComputersLink />}

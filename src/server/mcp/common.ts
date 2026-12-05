@@ -12,6 +12,7 @@ import { caller } from "./principal";
 import { rememberHostedTool, toolMetadata, type ToolKind } from "./metadata";
 import { findAreaIcons, isAreaIcon, type AreaIcon } from "@/lib/area-icons";
 import { CloudReadOnly } from "@/lib/billing";
+import { Refused } from "../store/shared";
 import { PALETTE } from "@/lib/colors";
 import { dateOnly, parseLocal, timeOf, toDateStr, toDateTimeStr } from "@/lib/dates";
 import {
@@ -75,7 +76,7 @@ export function tool<S extends z.ZodObject>(
         if (who.kind === "session" && name !== "ask_user") await noteAgentActivity(who.sessionId).catch(() => {});
         return { content: [{ type: "text" as const, text: await run(args) }] };
       } catch (e) {
-        const text = e instanceof ToolError || e instanceof CloudReadOnly ? e.message : `Something went wrong: ${e instanceof Error ? e.message : String(e)}`;
+        const text = e instanceof ToolError || e instanceof CloudReadOnly || e instanceof Refused ? e.message : `Something went wrong: ${e instanceof Error ? e.message : String(e)}`;
         return { content: [{ type: "text" as const, text }], isError: true };
       }
     }) as never,
@@ -113,8 +114,12 @@ const listNames = (xs: string[]) => (xs.length ? xs.join(", ") : "none yet");
 export async function findArea(query: string): Promise<Area> {
   const q = query.trim().toLowerCase();
   const areas = await repo.listAreas();
-  const exact = areas.find((a) => a.id === q || a.key.toLowerCase() === q || a.name.toLowerCase() === q);
-  if (exact) return exact;
+  const byId = areas.find((a) => a.id === q);
+  if (byId) return byId;
+  // A key is unique among your own areas and within each team workspace, so one of yours and a workspace's can share it.
+  const exact = areas.filter((a) => a.key.toLowerCase() === q || a.name.toLowerCase() === q);
+  if (exact.length > 1) fail(`"${query}" matches ${exact.length} areas: ${exact.map((a) => `${a.name} (${a.workspaceId ? "shared" : "yours"}, id ${a.id})`).join(", ")}. Use the id.`);
+  if (exact.length) return exact[0];
   const partial = areas.filter((a) => a.name.toLowerCase().includes(q));
   if (partial.length === 1) return partial[0];
   if (partial.length) fail(`"${query}" matches several areas: ${partial.map((a) => a.name).join(", ")}. Be more specific.`);
@@ -248,14 +253,30 @@ export function iconFrom(input: string): AreaIcon {
 
 /* ---------- describing things ---------- */
 
-/** Name lookups for one tool call. */
+/** Name lookups for one tool call, with the people of the user's team workspaces. */
 export async function names() {
-  const [areaList, projectList] = await Promise.all([repo.listAreas(), repo.listProjects()]);
+  const [areaList, projectList, workspaceList, memberList, me] = await Promise.all([
+    repo.listAreas(), repo.listProjects(), repo.listWorkspaces().catch(() => []), repo.listWorkspaceMembers().catch(() => []),
+    repo.currentUserId().catch(() => null),
+  ]);
   const areas = new Map(areaList.map((a) => [a.id, a]));
   const projects = new Map(projectList.map((p) => [p.id, p]));
+  const workspaces = new Map(workspaceList.map((w) => [w.id, w]));
+  const people = new Map(memberList.map((m) => [m.userId, m]));
+  const workspacePeople = new Map(memberList.map((m) => [`${m.workspaceId}:${m.userId}`, m]));
   return {
     areas,
     projects,
+    workspaces,
+    me,
+    /** A person by id: their name (and "the user" for the user), or someone who has left. */
+    person: (id: string | null, workspaceId: string | null) => {
+      if (!id) return null;
+      const m = workspaceId ? workspacePeople.get(`${workspaceId}:${id}`) : people.get(id);
+      if (id === me) return m ? `${m.name} (the user)` : "the user";
+      return m ? `${m.name} <${m.email}>` : "someone no longer in the workspace";
+    },
+    workspace: (id: string | null) => (id ? workspaces.get(id)?.name ?? id : null),
     area: (id: string | null) => (id ? areas.get(id)?.name ?? id : "Inbox"),
     project: (id: string | null) => (id ? projects.get(id)?.name ?? id : null),
     /** Where a task lives: its project, else its area, else the Inbox. */
@@ -276,6 +297,8 @@ export function taskLine(t: Task, n: Names): string {
   if (t.plannedDate) parts.push(`planned ${plannedWhen(t)}`);
   if (t.repeat) parts.push(REPEAT_LABEL[t.repeat].toLowerCase());
   if (t.relatedProjectId) parts.push(`about ${n.project(t.relatedProjectId)}`);
+  if (t.assigneeId) parts.push(`assigned to ${n.person(t.assigneeId, t.workspaceId)}`);
+  if (t.workspaceId && t.authorId) parts.push(`created by ${n.person(t.authorId, t.workspaceId)}`);
   if (t.labels.length) parts.push(t.labels.map((l) => `#${l}`).join(" "));
   return parts.join(" · ");
 }
@@ -295,6 +318,9 @@ export async function describeTask(t: Task, given?: Names): Promise<string> {
     `${t.key} · ${t.title}`,
     `Status: ${STATUS_LABEL[t.status]} · Priority: ${PRIORITY_LABEL[t.priority]}`,
     `Where: ${project ? `project ${project.name} (${project.id}) in ${n.area(project.areaId)}` : t.areaId ? `area ${n.area(t.areaId)}` : "Inbox"}`,
+    t.workspaceId ? `Team workspace: ${n.workspace(t.workspaceId)} (its members see and change it)` : null,
+    t.workspaceId ? `Created by: ${n.person(t.authorId, t.workspaceId) ?? "unknown"}` : null,
+    `Assigned to: ${t.assigneeId ? n.person(t.assigneeId, t.workspaceId) : "nobody"}`,
     t.relatedProjectId ? `About: project ${n.project(t.relatedProjectId)} (${t.relatedProjectId}), without being part of it` : null,
     t.dueDate || t.plannedDate ? `Due: ${t.dueDate ? fmtWhen(t.dueDate) : "none"} · Planned for: ${t.plannedDate ? plannedWhen(t) : "none"}` : null,
     t.repeat ? `Repeats: ${REPEAT_LABEL[t.repeat].toLowerCase()}; done, it comes back as a new task at its next date` : null,

@@ -19,9 +19,11 @@ import { SIDEBAR_DEFAULT, SIDEBAR_MIN, clampWidth, setSidebarLayout, toggleSideb
 import { cx, useAction } from "./ui";
 import { ThemeToggle } from "./theme";
 
-const NAV = (tx: Translator): { href: string; label: string; icon: IconName; count?: "inbox" | "today" | "sessions" }[] => ([
+const NAV = (tx: Translator, assigned: boolean): { href: string; label: string; icon: IconName; count?: "inbox" | "today" | "sessions" | "assigned" }[] => ([
   { href: "/inbox", label: tx("Inbox"), icon: "inbox", count: "inbox" },
   { href: "/today", label: tx("Today"), icon: "sun", count: "today" },
+  // With a team workspace (or a task assigned to you): what's assigned to you, everywhere.
+  ...(assigned ? [{ href: "/assigned", label: tx("Assigned to me"), icon: "user" as IconName, count: "assigned" as const }] : []),
   { href: "/upcoming", label: tx("Upcoming"), icon: "clock" },
   { href: "/calendar", label: tx("Calendar"), icon: "calendar" },
   { href: "/timeline", label: tx("Timeline"), icon: "timeline" },
@@ -130,7 +132,7 @@ type Draft = { kind: "area" } | { kind: "project"; areaId: string } | null;
 export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, usage, desktop }: {
   areas: Area[];
   projects: Project[];
-  counts: { inbox: number; today: number; sessions: number };
+  counts: { inbox: number; today: number; sessions: number; assigned: number; teams: boolean };
   usage: Usage;
   desktop: boolean;
 }) {
@@ -431,7 +433,7 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
 
         <div className="flex flex-col gap-px">
           {/* In the desktop app, Execute's threads are the sessions: its switch above replaces Sessions. */}
-          {NAV(tx).filter((n) => !(desktop && n.href === "/sessions")).map((n) => (
+          {NAV(tx, counts.teams || counts.assigned > 0).filter((n) => !(desktop && n.href === "/sessions")).map((n) => (
             <Link key={n.href} href={n.href} className={cx(item, active(n.href) && "bg-sel text-strong")}>
               <Icon name={n.icon} />
               <span className="flex-1">{n.label}</span>
@@ -461,6 +463,10 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
                     group={{ expanded: !shut, onToggle: () => setCollapsed((c) => ({ ...c, [a.id]: !shut })), onAdd: () => newProject(a.id) }}>
                     <AreaDot area={a} />
                     <span className="flex-1 truncate">{a.name}</span>
+                    {/* Shared with a team workspace: everyone in it sees and changes what's inside. */}
+                    {a.workspaceId && <span title={tx("Shared with your team")} aria-label={tx("Shared with your team")} className="shrink-0 text-mut2">
+                      <Icon name="users" size={13} />
+                    </span>}
                   </MenuRow>
                 )}
                 {!shut && <div className="ml-7 flex flex-col gap-px border-l border-line pl-2" {...listDrop("project", a.id)}>
