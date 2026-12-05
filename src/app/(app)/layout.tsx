@@ -35,6 +35,7 @@ import { dateOnly, todayStr } from "@/lib/dates";
 import { CONNECT_CARD_COOKIE, JOIN_PROMPT_COOKIE, type FoundFolder } from "@/lib/types";
 import { JoinPrompt } from "@/components/workspace-settings";
 import { isNativeCompanion } from "@/lib/native-client";
+import { executeHere } from "@/server/execute/here";
 
 export const dynamic = "force-dynamic";
 
@@ -106,7 +107,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       </div>}
       {plan?.enforced && <BillingBanner plan={plan} desktop={MODE === "desktop"} nativeCompanion={nativeCompanion} />}
       {joinable.length > 0 && <JoinPrompt workspaces={joinable} />}
-      <ModeStage sidebar={<Sidebar areas={areas} projects={projects} counts={counts} usage={usage(areas, projects, tasks)} desktop={MODE === "desktop"} />}>
+      <ModeStage sidebar={<Sidebar areas={areas} projects={projects} counts={counts} usage={usage(areas, projects, tasks)} desktop={MODE === "desktop"} execute={executeHere()} />}>
         {children}
       </ModeStage>
       {approvals.length > 0 && <Approvals items={approvals} />}

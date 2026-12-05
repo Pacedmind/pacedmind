@@ -9,6 +9,7 @@ import * as repo from "./repo";
 import { usesCloud } from "./scope";
 import { MODE, authState } from "./supabase";
 import { floatingTaskScope } from "./floating-tasks";
+import { executeHere } from "./execute/here";
 import { agentOf, isLiveSession, type Area, type Project, type Session, type Task, type TaskContext, type Usage } from "@/lib/types";
 import { NO_USE, addUse, sessionUse, type AgentUse } from "@/lib/usage";
 
@@ -42,7 +43,7 @@ export async function taskContext(tasks: Task[]): Promise<TaskContext> {
   }
   return {
     areas, projects, sessions, sessionEvents, reports: Object.fromEntries(reports), pending: Object.fromEntries(pending), changesOk, changesVia,
-    desktop: MODE === "desktop", deviceId: MODE === "desktop" && (await usesCloud()) ? thisDeviceId() : null,
+    desktop: MODE === "desktop", execute: executeHere(), deviceId: MODE === "desktop" && (await usesCloud()) ? thisDeviceId() : null,
     floatingScope: floatingTaskScope(await authState()),
     asksTrust: MODE === "desktop" ? asksTrust(tasks, sessions, projects) : undefined,
     tools: await accountTools(),

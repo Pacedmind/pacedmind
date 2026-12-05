@@ -22,6 +22,7 @@ import {
 import { applyShellStreamEvent } from "./t3/client-runtime/shellReducer.ts";
 import { computerMcp, prepareComputerUse, syncOverlayHost } from "./computer";
 import { EXECUTE_TOKEN_ENV, withAgentArgs } from "./agent-args";
+import { t3ServerPath } from "./here";
 import { dataDir, executeToken } from "@/server/device";
 import { codexOffPath } from "@/server/devices";
 import { agentEnv } from "@/server/shell";
@@ -66,8 +67,8 @@ const engine: Engine = (g.__pacedmindExecute ??= {
 
 /** How to run T3's CLI here, or null when this computer has none set. */
 function t3Command(): { file: string; pre: string[] } | null {
-  const where = process.env.ORGANIZER_T3_SERVER?.trim();
-  if (!where || !fs.existsSync(where)) return null;
+  const where = t3ServerPath();
+  if (!where) return null;
   return /\.(c|m)?js$/i.test(where) ? { file: process.execPath, pre: [where] } : { file: where, pre: [] };
 }
 

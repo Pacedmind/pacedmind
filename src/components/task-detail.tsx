@@ -202,9 +202,9 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
         }} />
     </div>
   );
-  // In the desktop app, Execute runs the agents (T3 Code's threads): the task's sessions start there, where you pick
-  // the computer, the model and the agent, so the planner's own controls for them step aside.
-  const execute = ctx.desktop;
+  // In the desktop app with Execute, it runs the agents (T3 Code's threads): the task's sessions start there, where you
+  // pick the computer, the model and the agent, so the planner's own controls for them step aside.
+  const execute = !!ctx.execute;
   const executeTask = useExecuteTask();
   const executeButton = (
     <button type="button" onClick={() => executeTask(task.id)} title={tx("Start a thread for {0} in Execute", [task.key])}

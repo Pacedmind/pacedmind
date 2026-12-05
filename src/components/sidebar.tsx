@@ -129,12 +129,14 @@ function MenuRow({ href, active, open, selected, dragged, drop, label, onMenu, o
 
 type Draft = { kind: "area" } | { kind: "project"; areaId: string } | null;
 
-export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, usage, desktop }: {
+export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, usage, desktop, execute = false }: {
   areas: Area[];
   projects: Project[];
   counts: { inbox: number; today: number; sessions: number; assigned: number; teams: boolean };
   usage: Usage;
   desktop: boolean;
+  /** The desktop app on a computer with Execute (server/execute/here.ts). */
+  execute?: boolean;
 }) {
   const tx = useTranslation();
   const path = usePathname();
@@ -417,7 +419,7 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
           layout.hidden && "md:absolute md:inset-y-0 md:left-0 md:z-50 md:rounded-r-[10px] md:border md:border-l-0 md:border-line md:bg-bg md:shadow-[var(--shadow-popover)] md:transition-[transform,visibility] md:duration-150",
           layout.hidden && !peek && "md:invisible md:-translate-x-full")}>
         <div className="flex flex-col gap-2">
-        {desktop && <ModeSwitch />}
+        {execute && <ModeSwitch />}
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => { setDrawer(false); window.dispatchEvent(new CustomEvent("organizer:palette")); }} aria-label={tx("Search (Ctrl+K)")} title={tx("Search (Ctrl+K)")}
             className="flex h-[30px] flex-1 items-center gap-2 rounded-md px-2 text-mut hover:bg-hover">
@@ -432,8 +434,8 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
         </div>
 
         <div className="flex flex-col gap-px">
-          {/* In the desktop app, Execute's threads are the sessions: its switch above replaces Sessions. */}
-          {NAV(tx, counts.teams || counts.assigned > 0).filter((n) => !(desktop && n.href === "/sessions")).map((n) => (
+          {/* With Execute, its threads are the sessions: its switch above replaces Sessions. */}
+          {NAV(tx, counts.teams || counts.assigned > 0).filter((n) => !(execute && n.href === "/sessions")).map((n) => (
             <Link key={n.href} href={n.href} className={cx(item, active(n.href) && "bg-sel text-strong")}>
               <Icon name={n.icon} />
               <span className="flex-1">{n.label}</span>
