@@ -129,7 +129,12 @@ const traced = fs.readdirSync(standalone).filter((entry) => !keep.includes(entry
 if (traced.length) console.log(`  Left out what file tracing added: ${traced.join(", ")}`);
 fs.cpSync(path.join(root, ".next", "static"), path.join(server, ".next", "static"), { recursive: true });
 if (fs.existsSync(path.join(root, "public"))) fs.cpSync(path.join(root, "public"), path.join(server, "public"), { recursive: true });
-for (const file of ["main.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
+// Execute's UI (the fork of T3 Code's web app, `npm run execute-ui -- build`), served from the server's folder
+// (src/app/execute-app). Without it Execute says its UI isn't built here.
+const executeUi = path.join(root, "execute-ui", "dist");
+if (fs.existsSync(path.join(executeUi, "index.html"))) fs.cpSync(executeUi, path.join(server, "execute-ui", "dist"), { recursive: true });
+else console.log("  Execute's UI isn't built (npm run execute-ui -- build): the app will say so in Execute.");
+for (const file of ["main.mjs", "computer-overlay.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
   fs.copyFileSync(path.join(root, "desktop", file), path.join(stage, file));
 }
 if (calendarCredentials) {
