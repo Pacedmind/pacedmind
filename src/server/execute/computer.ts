@@ -193,10 +193,11 @@ export function syncOverlayHost(on: boolean) {
       electron = path.join(root, "node_modules", "electron", "dist", fs.readFileSync(path.join(root, "node_modules", "electron", "path.txt"), "utf8").trim());
     } catch { /* no Electron here */ }
   }
-  if (!electron || !fs.existsSync(electron) || !fs.existsSync(script)) return;
+  if (!electron || !fs.existsSync(/*turbopackIgnore: true*/ electron) || !fs.existsSync(/*turbopackIgnore: true*/ script)) return;
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [script, activeDir(), String(process.pid)], { env, stdio: "ignore", windowsHide: true });
+  // Run-time paths: without the comment, Turbopack copies the whole project into the build (file tracing).
+  const child = spawn(/*turbopackIgnore: true*/ electron, [script, activeDir(), String(process.pid)], { env, stdio: "ignore", windowsHide: true });
   child.on("error", () => {});
   h.__pacedmindOverlayHost = child;
 }
