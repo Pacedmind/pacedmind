@@ -123,6 +123,30 @@ index bf5b76f0dd..63cd05dfa5 100644
    injectedDesktopAppBranding?.stageLabel ??
    resolveWebAppStageLabel({
      hostedAppChannel: HOSTED_APP_CHANNEL,
+diff --git a/apps/web/src/commandPaletteBus.ts b/apps/web/src/commandPaletteBus.ts
+index 2766f6db6b..01a1bb7f11 100644
+--- a/apps/web/src/commandPaletteBus.ts
++++ b/apps/web/src/commandPaletteBus.ts
+@@ -8,7 +8,9 @@ export interface CommandPaletteLinkedThreads {
+ }
+ 
+ export interface CommandPaletteOpenDetail {
+-  readonly open?: "add-project" | "new-thread-in";
++  readonly open?: "add-project" | "new-thread-in" | "browse-folder";
++  /** For "browse-folder": the machine whose folders it browses. */
++  readonly environmentId?: EnvironmentId;
+   readonly query?: string;
+   readonly linkedThreads?: CommandPaletteLinkedThreads;
+ }
+@@ -19,6 +21,8 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void
+   if (!isCommandPaletteMounted()) return;
+   if (detail.open === "new-thread-in") {
+     dispatchCommandPalette({ _tag: "OpenNewThreadIn" });
++  } else if (detail.open === "browse-folder" && detail.environmentId) {
++    dispatchCommandPalette({ _tag: "OpenBrowseFolder", environmentId: detail.environmentId });
+   } else if (detail.open === "add-project") {
+     dispatchCommandPalette({ _tag: "OpenAddProject" });
+   } else if (detail.query !== undefined) {
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
 index 8e4baf2045..59fc91db80 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
@@ -182,8 +206,37 @@ index 8e4baf2045..59fc91db80 100644
                }}
                style={windowControlsInsetStyle}
              >
+diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
+index eae9e43459..655bce4698 100644
+--- a/apps/web/src/components/BranchToolbar.tsx
++++ b/apps/web/src/components/BranchToolbar.tsx
+@@ -99,6 +99,8 @@ interface BranchToolbarProps {
+   onComposerFocusRequest?: () => void;
+   /** Shown at the end of the composer strip, such as the new thread's permissions. */
+   trailing?: ReactNode;
++  /** PacedMind: first in the strip (a new thread's computer and place). */
++  leading?: ReactNode;
+   availableEnvironments?: readonly EnvironmentOption[];
+   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
+ }
+@@ -610,6 +612,7 @@ export const BranchToolbar = memo(function BranchToolbar({
+   availableEnvironments,
+   onEnvironmentChange,
+   trailing,
++  leading,
+ }: BranchToolbarProps) {
+   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
+   const threadRef = scopeThreadRef(environmentId, threadId);
+@@ -734,6 +737,7 @@ export const BranchToolbar = memo(function BranchToolbar({
+       data-compact={labelsOverflow ? "" : undefined}
+       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
+     >
++      {leading}
+       {showGitControls ? (
+         <div className="contents @xl/composer-surface:hidden">
+           <RunContextSelector
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec562059..c21a987a89 100644
+index fbec562059..0956436a22 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -151,6 +151,7 @@ import {
@@ -194,7 +247,25 @@ index fbec562059..c21a987a89 100644
  import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
  import { composerRequiresModifier } from "../composer-logic";
  import {
-@@ -3361,6 +3362,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -284,6 +285,7 @@ import {
+ import { useEnvironmentShellHasSnapshot } from "../state/shell";
+ import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+ import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
++import { PacedMindDraftHeadline, PacedMindPlaceBar } from "./sidebar/PacedMindDraftHero";
+ import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+ import {
+   BranchRestoreConfirmHost,
+@@ -1790,6 +1792,9 @@ export default function ChatView(props: ChatViewProps) {
+           providerSubagentModels,
+           reportedModelSelection,
+         );
++  // PacedMind: a new thread picks its computer and its place under the composer, in place of T3's machine picker.
++  const pacedMindPlaceBar =
++    isPacedMind && routeKind === "draft" && draftId !== null && !draftThread?.promotedTo;
+   const showComposerContextStrip =
+     !embedded &&
+     shouldShowComposerContextStrip({
+@@ -3361,6 +3366,8 @@ export default function ChatView(props: ChatViewProps) {
                    )
                  : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
                COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
@@ -203,8 +274,86 @@ index fbec562059..c21a987a89 100644
              )}
            >
              {isElectron && rightPanelControlsAtRoot ? (
+@@ -3577,11 +3584,15 @@ export default function ChatView(props: ChatViewProps) {
+                             : undefined
+                         }
+                       >
+-                        <DraftHeroHeadline
+-                          draftId={draftId}
+-                          activeProjectRef={activeProjectRef}
+-                          activeProjectTitle={activeProject?.title ?? null}
+-                        />
++                        {isPacedMind ? (
++                          <PacedMindDraftHeadline />
++                        ) : (
++                          <DraftHeroHeadline
++                            draftId={draftId}
++                            activeProjectRef={activeProjectRef}
++                            activeProjectTitle={activeProject?.title ?? null}
++                          />
++                        )}
+                       </div>
+                     </div>
+                   ) : null}
+@@ -3817,7 +3828,7 @@ export default function ChatView(props: ChatViewProps) {
+                                   {...(canCheckoutPullRequestIntoThread
+                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
+                                     : {})}
+-                                  {...(canChangeEnvironment
++                                  {...(canChangeEnvironment && !pacedMindPlaceBar
+                                     ? { onEnvironmentChange: onEnvironmentChangeStable }
+                                     : {})}
+                                   autoEnvironmentLabel={autoEnvironmentLabel}
+@@ -3829,7 +3840,16 @@ export default function ChatView(props: ChatViewProps) {
+                                       ? onAutoEnvironmentStable
+                                       : undefined
+                                   }
+-                                  availableEnvironments={logicalProjectEnvironments}
++                                  {...(pacedMindPlaceBar
++                                    ? {
++                                        leading: (
++                                          <PacedMindPlaceBar
++                                            draftId={draftId}
++                                            activeProjectRef={activeProjectRef}
++                                          />
++                                        ),
++                                      }
++                                    : { availableEnvironments: logicalProjectEnvironments })}
+                                   {...(isServerThread
+                                     ? {}
+                                     : {
+diff --git a/apps/web/src/components/CommandPalette.logic.ts b/apps/web/src/components/CommandPalette.logic.ts
+index 2456ca357e..d7b5d02587 100644
+--- a/apps/web/src/components/CommandPalette.logic.ts
++++ b/apps/web/src/components/CommandPalette.logic.ts
+@@ -76,6 +76,8 @@ export type SearchOverlayMode = "command" | "files" | "content";
+ 
+ export type CommandPaletteOpenIntent =
+   | { readonly kind: "add-project" | "new-thread-in" | "change-theme" }
++  // PacedMind: "Add project" straight in the folder browser of one machine (a folder for an area or a project).
++  | { readonly kind: "browse-folder"; readonly environmentId: EnvironmentId }
+   | {
+       readonly kind: "search";
+       readonly query: string;
+@@ -102,6 +104,7 @@ export type CommandPaletteUiAction =
+       readonly linkedThreads?: CommandPaletteLinkedThreads;
+     }
+   | { readonly _tag: "OpenAddProject" }
++  | { readonly _tag: "OpenBrowseFolder"; readonly environmentId: EnvironmentId }
+   | { readonly _tag: "OpenNewThreadIn" }
+   | { readonly _tag: "OpenChangeTheme" }
+   | {
+@@ -157,6 +160,8 @@ export function reduceCommandPaletteUiState(
+       });
+     case "OpenAddProject":
+       return openWithIntent({ kind: "add-project" });
++    case "OpenBrowseFolder":
++      return openWithIntent({ kind: "browse-folder", environmentId: action.environmentId });
+     case "OpenNewThreadIn":
+       return openWithIntent({ kind: "new-thread-in" });
+     case "OpenChangeTheme":
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index cd32eeb4a6..cb8a865d2b 100644
+index cd32eeb4a6..00021e5fe9 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
 @@ -100,6 +100,7 @@ import { useAtomValue } from "@effect/atom-react";
@@ -215,7 +364,39 @@ index cd32eeb4a6..cb8a865d2b 100644
  import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
  import { copyThreadReference } from "../lib/copyThreadReference";
  import {
-@@ -482,8 +483,22 @@ function OpenCommandPaletteDialog(props: {
+@@ -133,6 +134,7 @@ import { useNewProject } from "../hooks/useNewProject";
+ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
+ import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
+ import {
++  readEnvironment,
+   useEnvironmentProviders,
+   useEnvironments,
+   usePrimaryEnvironmentId,
+@@ -298,6 +300,14 @@ function openIntentView(intent: CommandPaletteOpenIntent | null): CommandPalette
+         addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
+         groups: [{ value: NEW_THREAD_IN_GROUP, label: "Projects", items: [] }],
+       };
++    case "browse-folder":
++      return {
++        addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
++        groups: [],
++        initialQuery: getAddProjectInitialQuery(
++          readEnvironment(intent.environmentId)?.serverConfig?.settings.addProjectBaseDirectory,
++        ),
++      };
+     case "change-theme":
+       return {
+         addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
+@@ -436,7 +446,7 @@ function OpenCommandPaletteDialog(props: {
+   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
+     const view = props.initialContext ? null : openIntentView(props.openIntent);
+     return view
+-      ? { query: "", views: [{ view, parentQuery: "" }] }
++      ? { query: view.initialQuery ?? "", views: [{ view, parentQuery: "" }] }
+       : createCommandPaletteSearchState(initialSearch.query);
+   });
+   const { query, views: viewStack } = searchState;
+@@ -482,8 +492,22 @@ function OpenCommandPaletteDialog(props: {
    const desktopLocalBootstraps = useDesktopLocalBootstraps();
    const primaryEnvironmentId = usePrimaryEnvironmentId();
    const availableSettingsSearchItems = useAvailableSettingsSearchItems();
@@ -240,7 +421,16 @@ index cd32eeb4a6..cb8a865d2b 100644
    const paletteRouteTarget = useThreadRouteTarget();
    const projects = useProjects();
    const referenceThreadRef =
-@@ -1929,7 +1944,8 @@ function OpenCommandPaletteDialog(props: {
+@@ -535,7 +559,7 @@ function OpenCommandPaletteDialog(props: {
+   const [browseGeneration, setBrowseGeneration] = useState(0);
+   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
+   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
+-    null,
++    () => (props.openIntent?.kind === "browse-folder" ? props.openIntent.environmentId : null),
+   );
+   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
+   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
+@@ -1929,7 +1953,8 @@ function OpenCommandPaletteDialog(props: {
          existing.id,
          clientSettings.sidebarThreadSortOrder,
        );
@@ -951,6 +1141,567 @@ index 0000000000..1b573120f8
 +    </form>
 +  );
 +}
+diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
+new file mode 100644
+index 0000000000..79136c1dde
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
+@@ -0,0 +1,555 @@
++// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
++// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
++// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
++// folders. Picking a place moves the draft there: an empty draft opens in it, a draft with text keeps its text. A
++// project without a folder asks for one.
++
++import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
++import {
++  deriveLogicalProjectKeyFromSettings,
++  selectProjectGroupingSettings,
++} from "@t3tools/client-runtime/state/project-grouping";
++import { isScratchProject } from "@t3tools/client-runtime/state/projects";
++import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import {
++  resolveEnvironmentMachineKind,
++  type EnvironmentId,
++  type ScopedProjectRef,
++} from "@t3tools/contracts";
++import {
++  CheckIcon,
++  ChevronDownIcon,
++  FolderIcon,
++  FolderPlusIcon,
++  FolderSearchIcon,
++  MessageSquareDashedIcon,
++  PlusIcon,
++} from "lucide-react";
++import { useState, type ReactNode } from "react";
++
++import type { DraftId } from "~/composerDraftStore";
++import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
++import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
++import { useScratchProject } from "~/hooks/useScratchProject";
++import { useClientSettings } from "~/hooks/useSettings";
++import { seedDraftModelSelection } from "~/lib/seedDraftModelSelection";
++import { cn } from "~/lib/utils";
++import { readProject, useProjects } from "~/state/entities";
++import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
++import { resolveEnvironmentOptionLabel } from "../BranchToolbar.logic";
++import { ComposerControl } from "../chat/ComposerControl";
++import { composerFloatingLayerProps } from "../chat/composerEventScope";
++import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
++import {
++  Combobox,
++  ComboboxEmpty,
++  ComboboxItem,
++  ComboboxList,
++  ComboboxPopup,
++  ComboboxSearchInput,
++  ComboboxTrigger,
++  useComboboxFilter,
++} from "../ui/combobox";
++import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
++import { AddComputer } from "./PacedMindAddComputer";
++import {
++  folderKey,
++  pickFolderFor,
++  threadChoices,
++  useMachineLabel,
++  useStartInArea,
++  type PlanArea,
++  type PlanLink,
++  type Target,
++} from "./PacedMindNewThread";
++import { AreaMark, makeAreaOf, usePlan } from "./pacedmindPlan";
++
++/** The headline over a new thread's composer. */
++export function PacedMindDraftHeadline() {
++  return (
++    <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
++      What should we work on?
++    </h1>
++  );
++}
++
++interface Place {
++  /** Unique among the picker's items. */
++  value: string;
++  label: string;
++  /** Muted, on the right. */
++  detail: string;
++  /** The folder, as the row's tooltip. */
++  title: string;
++  /** Searched besides the label. */
++  words: string;
++  area: PlanArea | null;
++  kind: "area" | "project" | "choose" | "none" | "other";
++  target?: Target;
++  /** A place without a folder on this machine yet: picking it asks for one. */
++  choose?: { area: PlanArea; planProjectId: string | null };
++}
++
++/**
++ * The places on one machine, area by area: the area itself (its workspace, or PacedMind's folder for it), its
++ * projects' folders, the folders used for it there before, and the projects still without a folder; then no folder,
++ * and any other folder.
++ */
++function placesOn(input: {
++  machine: EnvironmentId | null;
++  areas: ReadonlyArray<PlanArea>;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  primary: EnvironmentId | null;
++  machineLabel: (id: string) => string | null;
++  scratch: boolean;
++}): Place[] {
++  const { machine, primary } = input;
++  const places: Place[] = [];
++  for (const area of input.areas) {
++    const { choices, missing } = threadChoices({
++      area,
++      links: input.links,
++      projects: input.projects,
++      primary,
++      machineLabel: input.machineLabel,
++    });
++    const rows: Place[] = choices
++      .filter((c) => c.target.environmentId === machine)
++      .map((c) => {
++        const isArea = c.key === "area";
++        return {
++          value: `${area.id}:${c.key}`,
++          label: isArea ? area.name : c.label,
++          detail: isArea && area.workspace ? "Workspace" : "",
++          title: c.target.folder,
++          words: `${area.name} ${c.label} ${c.target.folder}`,
++          area,
++          kind: isArea ? "area" : "project",
++          target: c.target,
++        };
++      });
++    if (machine === primary) {
++      for (const p of missing) {
++        rows.push({
++          value: `${area.id}:choose:${p.id}`,
++          label: p.name,
++          detail: "Choose its folder",
++          title: "",
++          words: `${area.name} ${p.name}`,
++          area,
++          kind: "choose",
++          choose: { area, planProjectId: p.id },
++        });
++      }
++    }
++    // On another machine an area has a place only once a folder there is linked to it: until then, picking it asks.
++    if (!rows.some((r) => r.kind === "area")) {
++      rows.unshift({
++        value: `${area.id}:pick`,
++        label: area.name,
++        detail: rows.length > 0 ? "" : "Choose a folder",
++        title: "",
++        words: area.name,
++        area,
++        kind: "area",
++        choose: { area, planProjectId: null },
++      });
++    }
++    places.push(...rows);
++  }
++  if (input.scratch) {
++    places.push({
++      value: "none",
++      label: "No folder",
++      detail: "",
++      title: "",
++      words: "no folder scratch",
++      area: null,
++      kind: "none",
++    });
++  }
++  places.push({
++    value: "other",
++    label: "Another folder…",
++    detail: "",
++    title: "",
++    words: "other folder choose",
++    area: null,
++    kind: "other",
++  });
++  return places;
++}
++
++/**
++ * Under a new thread's composer: the computer it runs on and the place there. Shown at the start of T3's context strip,
++ * before its branch and permissions.
++ */
++export function PacedMindPlaceBar(props: {
++  draftId: DraftId | null;
++  activeProjectRef: ScopedProjectRef | null;
++}) {
++  const { draftId, activeProjectRef } = props;
++  const { plan, reload } = usePlan();
++  const projects = useProjects();
++  const primary = usePrimaryEnvironmentId();
++  const { environments } = useEnvironments();
++  const machineLabel = useMachineLabel();
++  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
++  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
++  const setLogicalProjectDraftThreadId = useComposerDraftStore(
++    (store) => store.setLogicalProjectDraftThreadId,
++  );
++  const openProjectDraft = useNewThreadHandler();
++  const { scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
++  const { start, busy } = useStartInArea(null, reload);
++  const [placeOpen, setPlaceOpen] = useState(false);
++  const [machineOpen, setMachineOpen] = useState(false);
++  const [adding, setAdding] = useState(false);
++  const [moving, setMoving] = useState(false);
++  // A machine picked that has no place for the thread yet: its places show until one is picked.
++  const [chosen, setChosen] = useState<EnvironmentId | null>(null);
++  const [query, setQuery] = useState("");
++  const filter = useComboboxFilter();
++
++  const active =
++    activeProjectRef === null
++      ? null
++      : (projects.find(
++          (p) =>
++            p.environmentId === activeProjectRef.environmentId &&
++            p.id === activeProjectRef.projectId,
++        ) ?? null);
++  const machine = chosen ?? active?.environmentId ?? primary;
++  const activeIsScratch =
++    active !== null && isScratchProject(active, scratchWorkspaceRootFor(active.environmentId));
++  const areaOf = plan ? makeAreaOf(plan.areas, plan.links, primary) : () => null;
++  const activeArea = active && !activeIsScratch ? areaOf(active) : null;
++  const activeLink = plan?.links.find(
++    (l) => l.environmentId === active?.environmentId && l.projectId === active?.id,
++  );
++  const activePlanProject =
++    activeArea?.projects.find((p) => p.id === activeLink?.planProjectId) ??
++    activeArea?.projects.find(
++      (p) => p.folder && folderKey(p.folder) === folderKey(active?.workspaceRoot ?? ""),
++    ) ??
++    null;
++
++  const placesFor = (env: EnvironmentId | null) =>
++    placesOn({
++      machine: env,
++      areas: plan?.areas ?? [],
++      links: plan?.links ?? [],
++      projects,
++      primary,
++      machineLabel,
++      scratch: env !== null && scratchWorkspaceRootFor(env) !== null,
++    });
++  const places = placesFor(machine);
++  const search = query.trim();
++  const shown = search
++    ? places.filter((p) => filter.contains(p, search, (c) => `${c.label} ${c.words}`))
++    : places;
++  const onActiveMachine = machine === active?.environmentId;
++  const current = !onActiveMachine
++    ? null
++    : (places.find((p) =>
++        activeIsScratch
++          ? p.kind === "none"
++          : p.target &&
++            active?.workspaceRoot &&
++            folderKey(p.target.folder) === folderKey(active.workspaceRoot),
++      ) ?? null);
++
++  const machines = environments.map((env) => ({
++    environmentId: env.environmentId,
++    label: resolveEnvironmentOptionLabel({
++      isPrimary: env.environmentId === primary,
++      environmentId: env.environmentId,
++      savedLabel: env.label,
++    }),
++    kind: resolveEnvironmentMachineKind(env.serverConfig ?? null),
++  }));
++  machines.sort(
++    (a, b) => Number(b.environmentId === primary) - Number(a.environmentId === primary),
++  );
++  const machineNow = machines.find((m) => m.environmentId === machine) ?? null;
++
++  /** Moves the draft to a T3 project: an empty draft opens there; one with text keeps it, as T3's own picker does. */
++  const moveDraft = async (ref: ScopedProjectRef) => {
++    setChosen(null);
++    if (!draftId) return;
++    if (activeProjectRef && scopedProjectKey(activeProjectRef) === scopedProjectKey(ref)) return;
++    if (!composerDraftHasUserContent(getComposerDraft(draftId))) {
++      await openProjectDraft(ref);
++      return;
++    }
++    const project = readProject(ref);
++    if (!project) return;
++    setLogicalProjectDraftThreadId(
++      deriveLogicalProjectKeyFromSettings(project, groupingSettings),
++      ref,
++      draftId,
++    );
++    seedDraftModelSelection(draftId, ref);
++  };
++
++  const moveToScratch = async (env: EnvironmentId) => {
++    setMoving(true);
++    try {
++      const project = await openScratchProject(env);
++      if (project) await moveDraft(scopeProjectRef(project.environmentId, project.id));
++    } finally {
++      setMoving(false);
++    }
++  };
++
++  const pick = (place: Place) => {
++    setPlaceOpen(false);
++    if (place.target) {
++      void start(place.target, place.area, moveDraft);
++    } else if (place.choose) {
++      pickFolderFor(
++        place.choose.area,
++        place.choose.planProjectId,
++        primary,
++        reload,
++        undefined,
++        machine,
++      );
++    } else if (place.kind === "none" && machine !== null) {
++      void moveToScratch(machine);
++    } else if (place.kind === "other") {
++      pickFolderFor(null, null, primary, reload, undefined, machine);
++    }
++  };
++
++  /** Another machine: the same area (and project) there when it has a folder for it, else no folder, else ask. */
++  const pickMachine = (env: EnvironmentId) => {
++    setMachineOpen(false);
++    if (env === active?.environmentId) {
++      setChosen(null);
++      return;
++    }
++    const there = placesFor(env);
++    const same =
++      current?.target && current.area
++        ? there.find(
++            (p) =>
++              p.target &&
++              p.area?.id === current.area?.id &&
++              p.target.planProjectId === current.target?.planProjectId,
++          )
++        : undefined;
++    if (same) {
++      pick(same);
++    } else if (scratchWorkspaceRootFor(env) !== null) {
++      void moveToScratch(env);
++    } else {
++      setChosen(env);
++      setPlaceOpen(true);
++    }
++  };
++
++  const working = busy || moving;
++  const placeLabel = working
++    ? "Moving…"
++    : current === null
++      ? "Choose where"
++      : activeIsScratch
++        ? "No folder"
++        : activeArea
++          ? activePlanProject
++            ? `${activeArea.name} / ${activePlanProject.name}`
++            : activeArea.name
++          : (active?.title ?? "Choose where");
++
++  return (
++    <div className="flex min-w-0 items-center gap-0.5" data-pacedmind-place-bar>
++      <Popover
++        open={machineOpen}
++        onOpenChange={(next) => {
++          setMachineOpen(next);
++          if (!next) setAdding(false);
++        }}
++      >
++        <PopoverTrigger
++          disabled={working}
++          render={
++            <ComposerControl
++              size="xs"
++              className="min-w-0 max-w-[12rem]"
++              aria-label="Computer"
++              data-composer-context-control
++            />
++          }
++        >
++          <EnvironmentMachineIcon
++            kind={machineNow?.kind ?? "desktop"}
++            className="size-3 shrink-0"
++          />
++          <span className="min-w-0 truncate">{machineNow?.label ?? "Computer"}</span>
++          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
++        </PopoverTrigger>
++        <PopoverPopup
++          side="bottom"
++          align="start"
++          width={adding ? "lg" : "auto"}
++          padding="compact"
++          aria-label="Computer"
++          {...composerFloatingLayerProps}
++        >
++          {adding ? (
++            <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
++          ) : (
++            <div className="flex min-w-56 flex-col gap-px">
++              <p className="px-2 pt-1 pb-1 text-[11.5px] font-medium text-muted-foreground">
++                Run on
++              </p>
++              {machines.map((m) => (
++                <MenuRow
++                  key={m.environmentId}
++                  icon={<EnvironmentMachineIcon kind={m.kind} className="size-3.5" />}
++                  label={m.label}
++                  detail={m.environmentId === primary ? "This computer" : ""}
++                  checked={m.environmentId === machine}
++                  onClick={() => pickMachine(m.environmentId)}
++                />
++              ))}
++              <div className="mt-1 border-t border-border/60 pt-1">
++                <MenuRow
++                  icon={<PlusIcon className="size-3.5" />}
++                  label="Add a computer"
++                  muted
++                  onClick={() => setAdding(true)}
++                />
++              </div>
++            </div>
++          )}
++        </PopoverPopup>
++      </Popover>
++
++      <Combobox
++        items={places}
++        filteredItems={shown}
++        autoHighlight
++        itemToStringLabel={(item: Place) => item.label}
++        isItemEqualToValue={(a: Place, b: Place) => a.value === b.value}
++        open={placeOpen}
++        onOpenChange={(next) => {
++          setPlaceOpen(next);
++          setQuery("");
++        }}
++        value={current}
++        onValueChange={(item: Place | null) => {
++          if (item) pick(item);
++        }}
++      >
++        <ComboboxTrigger
++          disabled={working}
++          render={
++            <ComposerControl
++              size="xs"
++              className="min-w-0 max-w-[18rem]"
++              aria-label="Project"
++              data-composer-context-control
++            />
++          }
++        >
++          {activeArea && current !== null ? (
++            <AreaMark area={activeArea} />
++          ) : activeIsScratch && current !== null ? (
++            <MessageSquareDashedIcon className="size-3 shrink-0" />
++          ) : (
++            <FolderIcon className="size-3 shrink-0" />
++          )}
++          <span className="min-w-0 truncate">{placeLabel}</span>
++          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
++        </ComboboxTrigger>
++        <ComboboxPopup
++          align="start"
++          className="w-[22rem] overflow-hidden"
++          {...composerFloatingLayerProps}
++        >
++          <ComboboxSearchInput
++            aria-label="Search areas and projects"
++            placeholder="Search areas and projects…"
++            value={query}
++            onChange={(event) => setQuery(event.target.value)}
++          />
++          <ComboboxEmpty>Nothing matches.</ComboboxEmpty>
++          <ComboboxList className="max-h-80">
++            {(item: Place) => (
++              <ComboboxItem
++                key={item.value}
++                hideIndicator
++                value={item}
++                title={item.title || undefined}
++                className={cn(
++                  (item.kind === "project" || item.kind === "choose") && !search && "ps-7",
++                  item.kind === "none" && "mt-1",
++                )}
++              >
++                <PlaceIcon place={item} />
++                <span
++                  className={cn(
++                    "min-w-0 flex-1 truncate text-sm",
++                    item.kind === "area" && "font-medium",
++                  )}
++                >
++                  {item.label}
++                </span>
++                {item.detail ? (
++                  <span className="shrink-0 truncate text-[11.5px] text-muted-foreground">
++                    {item.detail}
++                  </span>
++                ) : null}
++                {current?.value === item.value ? (
++                  <CheckIcon className="size-3.5 shrink-0 text-foreground" />
++                ) : null}
++              </ComboboxItem>
++            )}
++          </ComboboxList>
++        </ComboboxPopup>
++      </Combobox>
++    </div>
++  );
++}
++
++function MenuRow(props: {
++  icon: ReactNode;
++  label: string;
++  detail?: string;
++  checked?: boolean;
++  muted?: boolean;
++  onClick: () => void;
++}) {
++  return (
++    <button
++      type="button"
++      onClick={props.onClick}
++      className={cn(
++        "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-accent",
++        props.muted && "text-muted-foreground hover:text-foreground",
++      )}
++    >
++      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
++        {props.icon}
++      </span>
++      <span className="min-w-0 flex-1 truncate">{props.label}</span>
++      {props.detail ? (
++        <span className="shrink-0 text-[11.5px] text-muted-foreground">{props.detail}</span>
++      ) : null}
++      {props.checked ? <CheckIcon className="size-3.5 shrink-0" /> : null}
++    </button>
++  );
++}
++
++function PlaceIcon({ place }: { place: Place }): ReactNode {
++  if (place.kind === "area" && place.area) return <AreaMark area={place.area} />;
++  const className = "size-4 shrink-0 text-muted-foreground";
++  if (place.kind === "choose") return <FolderPlusIcon className={className} />;
++  if (place.kind === "other") return <FolderSearchIcon className={className} />;
++  if (place.kind === "none") return <MessageSquareDashedIcon className={className} />;
++  return <FolderIcon className={className} />;
++}
 diff --git a/apps/web/src/components/sidebar/PacedMindIcon.tsx b/apps/web/src/components/sidebar/PacedMindIcon.tsx
 new file mode 100644
 index 0000000000..fd98493865
@@ -1036,10 +1787,10 @@ index 0000000000..2a44694bfe
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindNewThread.tsx b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
 new file mode 100644
-index 0000000000..f109c52784
+index 0000000000..8b22cae52d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
-@@ -0,0 +1,610 @@
+@@ -0,0 +1,631 @@
 +// PacedMind: starting a thread in an area: in the area's workspace, one of its projects' folders or a folder used for
 +// it before, or any folder on any connected machine, picked in T3's own "Add project" palette (pacedmindAreaIntent.ts;
 +// other computers are paired with Add a computer, PacedMindAddComputer.tsx). The folder's T3 project is made the
@@ -1224,51 +1975,66 @@ index 0000000000..f109c52784
 +  const handleNewThread = useNewThreadHandler();
 +  const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
 +  const [busy, setBusy] = useState(false);
-+  const start = async (target: Target): Promise<boolean> => {
++  /** The folder's T3 project (made the first time), linked to `inArea` (and the target's project). */
++  const ensure = async (target: Target, inArea: PlanArea | null): Promise<ScopedProjectRef> => {
++    const planProject = inArea?.projects.find((p) => p.id === target.planProjectId) ?? null;
++    const known = readProjects().find(
++      (p) =>
++        p.environmentId === target.environmentId &&
++        folderKey(p.workspaceRoot ?? "") === folderKey(target.folder),
++    );
++    let projectId: EnvironmentProject["id"];
++    if (known) {
++      projectId = known.id;
++    } else {
++      projectId = newProjectId();
++      const created = await createProject({
++        environmentId: target.environmentId,
++        input: {
++          projectId,
++          title:
++            planProject?.name ??
++            (inArea && target.folder === inArea.folder ? inArea.name : lastPart(target.folder)),
++          workspaceRoot: target.folder,
++          // Only PacedMind's own folder for the area is made here; any other must be there already.
++          createWorkspaceRootIfMissing: !!inArea && target.folder === inArea.own,
++          defaultModelSelection: null,
++        },
++      });
++      if (created._tag === "Failure") throw squashAtomCommandFailure(created);
++    }
++    const ref = scopeProjectRef(target.environmentId, projectId);
++    await waitForProject(ref);
++    if (inArea) {
++      await linkToArea(ref, inArea.id, target.planProjectId, null);
++      onLinked();
++    }
++    return ref;
++  };
++  /**
++   * Runs `then` with the target's T3 project, ready and linked: by default opens a new thread there. `inArea` is the
++   * area it's for, when not this hook's own (Execute's place picker serves every area).
++   */
++  const start = async (
++    target: Target,
++    inArea: PlanArea | null = area,
++    then?: (ref: ScopedProjectRef) => Promise<unknown>,
++  ): Promise<boolean> => {
 +    if (busy) return false;
 +    setBusy(true);
 +    try {
-+      const planProject = area?.projects.find((p) => p.id === target.planProjectId) ?? null;
-+      const known = readProjects().find(
-+        (p) =>
-+          p.environmentId === target.environmentId &&
-+          folderKey(p.workspaceRoot ?? "") === folderKey(target.folder),
-+      );
-+      let projectId: EnvironmentProject["id"];
-+      if (known) {
-+        projectId = known.id;
-+      } else {
-+        projectId = newProjectId();
-+        const created = await createProject({
-+          environmentId: target.environmentId,
-+          input: {
-+            projectId,
-+            title:
-+              planProject?.name ??
-+              (area && target.folder === area.folder ? area.name : lastPart(target.folder)),
-+            workspaceRoot: target.folder,
-+            // Only PacedMind's own folder for the area is made here; any other must be there already.
-+            createWorkspaceRootIfMissing: !!area && target.folder === area.own,
-+            defaultModelSelection: null,
-+          },
-+        });
-+        if (created._tag === "Failure") throw squashAtomCommandFailure(created);
-+      }
-+      const ref = scopeProjectRef(target.environmentId, projectId);
-+      await waitForProject(ref);
-+      if (area) {
-+        await linkToArea(ref, area.id, target.planProjectId, null);
-+        onLinked();
-+      }
-+      await handleNewThread(
-+        ref,
-+        target.prompt === undefined ? undefined : { prompt: target.prompt },
-+      );
++      const ref = await ensure(target, inArea);
++      if (then) await then(ref);
++      else
++        await handleNewThread(
++          ref,
++          target.prompt === undefined ? undefined : { prompt: target.prompt },
++        );
 +      return true;
 +    } catch (error) {
 +      toastManager.add({
 +        type: "error",
-+        title: area ? `Couldn't start a thread in ${area.name}` : "Couldn't start a thread",
++        title: inArea ? `Couldn't start a thread in ${inArea.name}` : "Couldn't start a thread",
 +        description: error instanceof Error ? error.message : String(error),
 +      });
 +      return false;
@@ -1290,20 +2056,25 @@ index 0000000000..f109c52784
 +  primary: EnvironmentId | null,
 +  onLinked: () => void,
 +  prompt?: string,
++  /** The machine whose folders it browses at once; without one, the palette asks how to add the project. */
++  environmentId?: EnvironmentId | null,
 +): void {
-+  pickFolderForArea({
-+    prompt,
-+    link: async (ref) => {
-+      if (!area) return;
-+      await waitForProject(ref);
-+      const folder = readProject(ref)?.workspaceRoot ?? null;
-+      const planProject = area.projects.find((p) => p.id === planProjectId) ?? null;
-+      const save =
-+        planProject && !planProject.folder && ref.environmentId === primary ? folder : null;
-+      await linkToArea(ref, area.id, planProjectId, save);
-+      onLinked();
++  pickFolderForArea(
++    {
++      prompt,
++      link: async (ref) => {
++        if (!area) return;
++        await waitForProject(ref);
++        const folder = readProject(ref)?.workspaceRoot ?? null;
++        const planProject = area.projects.find((p) => p.id === planProjectId) ?? null;
++        const save =
++          planProject && !planProject.folder && ref.environmentId === primary ? folder : null;
++        await linkToArea(ref, area.id, planProjectId, save);
++        onLinked();
++      },
 +    },
-+  });
++    environmentId,
++  );
 +}
 +
 +function lastPart(folder: string): string {
@@ -1315,6 +2086,7 @@ index 0000000000..f109c52784
 +  );
 +}
 +
++/** One place a thread can start, as a row. */
 +function Row(props: {
 +  icon: ReactNode;
 +  label: string;
@@ -2353,16 +3125,16 @@ index e400e03d27..bab831b812 100644
    );
 diff --git a/apps/web/src/components/sidebar/pacedmindAreaIntent.ts b/apps/web/src/components/sidebar/pacedmindAreaIntent.ts
 new file mode 100644
-index 0000000000..225ec3e66d
+index 0000000000..b27ff5d33d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/pacedmindAreaIntent.ts
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,50 @@
 +// PacedMind: a new thread for an area (or a task) whose folder is picked in T3's own "Add project" palette (any
 +// connected machine, its folders browsed there). The palette's project, existing or new, is linked to the area before
 +// its thread opens, with the task's brief as its message when there is one (CommandPalette.tsx calls takeAreaIntent
 +// from its new-thread handler).
 +
-+import type { ScopedProjectRef } from "@t3tools/contracts";
++import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 +
 +import { openCommandPalette } from "../../commandPaletteBus";
 +import { useCommandPaletteStore } from "../../commandPaletteStore";
@@ -2376,10 +3148,15 @@ index 0000000000..225ec3e66d
 +
 +let pending: AreaIntent | null = null;
 +
-+/** Opens T3's "Add project" palette for a thread in an area; the intent lasts while the palette is open. */
-+export function pickFolderForArea(intent: AreaIntent): void {
++/**
++ * Opens T3's "Add project" palette for a thread in an area; the intent lasts while the palette is open. With a
++ * machine, it opens straight in that machine's folder browser.
++ */
++export function pickFolderForArea(intent: AreaIntent, environmentId?: EnvironmentId | null): void {
 +  pending = intent;
-+  openCommandPalette({ open: "add-project" });
++  openCommandPalette(
++    environmentId ? { open: "browse-folder", environmentId } : { open: "add-project" },
++  );
 +  if (!useCommandPaletteStore.getState().open) {
 +    pending = null;
 +    return;
@@ -2404,10 +3181,10 @@ index 0000000000..225ec3e66d
 +}
 diff --git a/apps/web/src/components/sidebar/pacedmindPlan.tsx b/apps/web/src/components/sidebar/pacedmindPlan.tsx
 new file mode 100644
-index 0000000000..c51d3b942b
+index 0000000000..7ef7d2a959
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/pacedmindPlan.tsx
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,160 @@
 +// PacedMind: the plan's areas as Execute shows them, shared by the thread list (PacedMindSidebar.tsx) and the thread's
 +// header (ChatHeader.tsx): which area a T3 project belongs to, and the area's mark (its picture, its icon or its dot,
 +// as AreaMark draws it in PacedMind's own sidebar).
@@ -2430,15 +3207,23 @@ index 0000000000..c51d3b942b
 +let shared: Plan | null = null;
 +const listeners = new Set<() => void>();
 +
++function publish(plan: Plan): void {
++  shared = plan;
++  for (const listener of listeners) listener();
++}
++
 +function load(): void {
++  // Without a plan at all (the first read failed), T3's own home stands in: an empty one, until a later read works.
++  const none = () => {
++    if (shared === null) publish({ areas: [], links: [] });
++  };
 +  fetch("/api/execute/plan", { cache: "no-store" })
 +    .then((response) => (response.ok ? response.json() : null))
 +    .then((body: Partial<Plan> | null) => {
-+      if (!body?.areas) return;
-+      shared = { areas: body.areas, links: body.links ?? [] };
-+      for (const listener of listeners) listener();
++      if (!body?.areas) return none();
++      publish({ areas: body.areas, links: body.links ?? [] });
 +    })
-+    .catch(() => {});
++    .catch(none);
 +}
 +
 +let timer: number | null = null;
@@ -2980,6 +3765,89 @@ index 0000000000..5dfb2354fb
 +  style.textContent = rules.join("\n");
 +  document.head.append(style);
 +}
+diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
+index b511be0fa9..ef5e37a65c 100644
+--- a/apps/web/src/routes/_chat.index.tsx
++++ b/apps/web/src/routes/_chat.index.tsx
+@@ -13,6 +13,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
+ import { SidebarInset } from "../components/ui/sidebar";
+ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
++import { useScratchProject } from "../hooks/useScratchProject";
++import { isPacedMind } from "../pacedmind";
+ import {
+   readProject,
+   useAllEnvironmentShellsBootstrapped,
+@@ -38,6 +40,7 @@ function IndexDraftLanding() {
+   const threads = useVisibleThreadShells();
+   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+   const handleNewThread = useNewThreadHandler();
++  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+   const router = useRouter();
+   // Read at effect time; this page can stay mounted while the router is already navigating away.
+   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
+@@ -51,11 +54,38 @@ function IndexDraftLanding() {
+       "updated_at",
+     )[0] ?? null;
+   const attempt = startState.retryRequest;
++  // PacedMind: with no project yet, the home is still a composer (headed "What should we work on?", with the plan's
++  // areas and projects to pick where it runs), started without a folder, rather than T3's "Add project".
++  const scratch = isPacedMind && mostRecentProject === null ? scratchEnvironmentId(null) : null;
+ 
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+   useEffect(() => {
+     // Starting a draft after the user has left would replace the page they picked.
+-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
++    if (startedAttemptRef.current === attempt || !isStillOnIndex()) {
++      return;
++    }
++    const opened = (result: unknown) => {
++      if (result === null) {
++        setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
++      }
++    };
++    const failed = () => {
++      setStartState((state) => ({ ...state, failed: true }));
++    };
++    if (mostRecentProject === null) {
++      if (scratch === null || !bootstrapped) return;
++      startedAttemptRef.current = attempt;
++      void openScratchProject(scratch)
++        .then((project) =>
++          project === null
++            ? failed()
++            : isStillOnIndex()
++              ? handleNewThread(scopeProjectRef(project.environmentId, project.id), {
++                  replace: true,
++                }).then(opened)
++              : undefined,
++        )
++        .catch(failed);
+       return;
+     }
+     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
+@@ -63,18 +93,10 @@ function IndexDraftLanding() {
+       return;
+     }
+     startedAttemptRef.current = attempt;
+-    void handleNewThread(projectRef, { replace: true })
+-      .then((opened) => {
+-        if (opened === null) {
+-          setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
+-        }
+-      })
+-      .catch(() => {
+-        setStartState((state) => ({ ...state, failed: true }));
+-      });
+-  }, [attempt, handleNewThread, mostRecentProject]);
++    void handleNewThread(projectRef, { replace: true }).then(opened).catch(failed);
++  }, [attempt, bootstrapped, handleNewThread, mostRecentProject, openScratchProject, scratch]);
+ 
+-  if (mostRecentProject !== null) {
++  if (mostRecentProject !== null || scratch !== null) {
+     return startState.failed ? (
+       <DraftStartError
+         onRetry={() => {
 diff --git a/apps/web/src/vite-env.d.ts b/apps/web/src/vite-env.d.ts
 index 63f7cca9cb..9413d052c5 100644
 --- a/apps/web/src/vite-env.d.ts

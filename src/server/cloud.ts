@@ -16,21 +16,24 @@ type CloudTask = { id?: string; url?: string; title?: string; status?: string; s
 
 let busy = false;
 
-/** Checks the running Codex cloud sessions this computer started, once. Runs with the background tick. */
-export async function checkCodexCloud() {
+/**
+ * Checks the running Codex cloud sessions this computer started, once. Runs with the background tick. True while there
+ * were some to check (Codex's cloud doesn't report back, so they're checked again without waiting for a change).
+ */
+export async function checkCodexCloud(): Promise<boolean> {
   const me = thisDeviceId();
-  if (busy || !me || !localTools().codex.cli) return;
+  if (busy || !me || !localTools().codex.cli) return false;
   busy = true;
   try {
     const running = (await repo.listAllSessions({ status: ["running"], surface: "cloud", agent: "codex", deviceId: me }))
       .filter((s) => s.url?.startsWith("https://chatgpt.com/codex/tasks/"));
-    if (!running.length) return;
+    if (!running.length) return false;
     const out = await runCommand(`${cliCommand("codex")} cloud list --json --limit 20`, 60_000);
     let tasks: CloudTask[] = [];
     try {
       tasks = (JSON.parse(out ?? "{}") as { tasks?: CloudTask[] }).tasks ?? [];
     } catch {
-      return;
+      return true;
     }
     for (const s of running) {
       const t = tasks.find((x) => x.url === s.url || (x.id && s.url?.endsWith(`/${x.id}`)));
@@ -46,6 +49,7 @@ export async function checkCodexCloud() {
         await repo.addSessionEvent(s.id, "closed", "Codex cloud couldn't finish it");
       }
     }
+    return true;
   } finally {
     busy = false;
   }

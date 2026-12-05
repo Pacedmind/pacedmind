@@ -37,6 +37,16 @@ if (calendarCredentialsFile && (!calendarCredentials?.client_id || !calendarCred
 }
 if (flags.has("--release") && !calendarCredentials) throw new Error("A release requires GOOGLE_CALENDAR_DESKTOP_CREDENTIALS.");
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+/** Where T3 Code's server is on this computer (ORGANIZER_T3_SERVER, else .env.local's), if it's there. */
+function t3Server() {
+  let where = process.env.ORGANIZER_T3_SERVER?.trim();
+  if (!where) {
+    try {
+      where = fs.readFileSync(path.join(root, ".env.local"), "utf8").match(/^ORGANIZER_T3_SERVER=(.*)$/m)?.[1]?.trim().replace(/^["']|["']$/g, "");
+    } catch { /* no .env.local */ }
+  }
+  return where && fs.existsSync(where) ? path.resolve(where) : null;
+}
 const pkg = readJson(path.join(root, "package.json"));
 const electronVersion = readJson(path.join(root, "node_modules", "electron", "package.json")).version;
 const mac = process.platform === "darwin";
@@ -134,6 +144,12 @@ if (fs.existsSync(path.join(root, "public"))) fs.cpSync(path.join(root, "public"
 const executeUi = path.join(root, "execute-ui", "dist");
 if (fs.existsSync(path.join(executeUi, "index.html"))) fs.cpSync(executeUi, path.join(server, "execute-ui", "dist"), { recursive: true });
 else console.log("  Execute's UI isn't built (npm run execute-ui -- build): the app will say so in Execute.");
+// Execute's engine (T3 Code's server) on the computer that builds the app, ORGANIZER_T3_SERVER from the environment
+// or .env.local, goes into the package, so the installed app finds it without the variable (desktop/main.mjs). Never
+// for a release: its users have no such path.
+const executeEngine = flags.has("--release") ? null : t3Server();
+if (executeEngine) fs.writeFileSync(path.join(stage, "execute-engine.json"), JSON.stringify({ server: executeEngine }));
+else if (!flags.has("--release")) console.log("  No ORGANIZER_T3_SERVER here: Execute will say it isn't set up.");
 for (const file of ["main.mjs", "computer-overlay.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
   fs.copyFileSync(path.join(root, "desktop", file), path.join(stage, file));
 }

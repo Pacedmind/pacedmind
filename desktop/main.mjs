@@ -32,6 +32,14 @@ function googleCalendarEnv() {
     return { GOOGLE_CALENDAR_CLIENT_ID: value.client_id, GOOGLE_CALENDAR_CLIENT_SECRET: value.client_secret };
   } catch { return {}; }
 }
+/** Where Execute's engine is on this computer, as the build recorded it (scripts/build-desktop.mjs); the environment wins. */
+function executeEngineEnv() {
+  if (process.env.ORGANIZER_T3_SERVER?.trim()) return {};
+  try {
+    const value = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "execute-engine.json"), "utf8"));
+    return typeof value.server === "string" && fs.existsSync(value.server) ? { ORGANIZER_T3_SERVER: value.server } : {};
+  } catch { return {}; }
+}
 const THEME_COLORS = {
   dark: { background: "#010101", symbol: "#a1a1a8", line: "#121214" },
   light: { background: "#f5f5f6", symbol: "#61616e", line: "#e3e3e8" },
@@ -315,6 +323,7 @@ async function startServer() {
       ORGANIZER_UI_SECRET: UI_KEY,
       ...(dataKeyValue ? { ORGANIZER_DATA_KEY: dataKeyValue } : {}),
       ...googleCalendarEnv(),
+      ...executeEngineEnv(),
       NEXT_TELEMETRY_DISABLED: "1",
     },
     // stdin stays open as a lifeline: the server exits when it closes (see src/instrumentation.ts).

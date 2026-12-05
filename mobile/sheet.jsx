@@ -1,0 +1,123 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Animated, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { COLOR } from "./theme";
+
+const Context = createContext({ ask: () => {}, note: () => {} });
+
+/**
+ * The app's own dialogs, in place of the system's popups. `ask({ title, message, actions })` slides a sheet up from
+ * the bottom with the choices (each `{ text, onPress, primary?, destructive? }`) and always a Cancel; tapping outside
+ * or Android's back cancels too. `note(text)` shows a short line over the bottom of the screen that goes by itself,
+ * for what went wrong or what happened.
+ */
+export const useSheet = () => useContext(Context);
+
+/** Asks before a link leaves the app for the browser. */
+export function useOpenOutside() {
+  const { ask, note } = useSheet();
+  return useCallback((url) => ask({
+    title: "Open in your browser?",
+    message: new URL(url).hostname,
+    actions: [{ text: "Open", primary: true, onPress: () => Linking.openURL(url).catch(() => note("This link could not be opened.")) }],
+  }), [ask, note]);
+}
+
+const NOTE_MS = 3500;
+
+export function SheetProvider({ children }) {
+  const insets = useSafeAreaInsets();
+  // The sheet keeps its content while it fades out.
+  const [sheet, setSheet] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [rise] = useState(() => new Animated.Value(0));
+  const [fade] = useState(() => new Animated.Value(0));
+
+  const ask = useCallback((next) => {
+    setSheet(next);
+    setOpen(true);
+  }, []);
+  const note = useCallback((text) => setToast({ text, at: Date.now() }), []);
+  const value = useMemo(() => ({ ask, note }), [ask, note]);
+
+  useEffect(() => {
+    if (!open) return;
+    rise.setValue(0);
+    Animated.timing(rise, { toValue: 1, duration: 220, useNativeDriver: true }).start();
+  }, [open, sheet, rise]);
+
+  useEffect(() => {
+    if (!toast) return;
+    fade.setValue(0);
+    Animated.timing(fade, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+    const timer = setTimeout(() => {
+      Animated.timing(fade, { toValue: 0, duration: 200, useNativeDriver: true }).start(({ finished }) => {
+        if (finished) setToast((current) => (current === toast ? null : current));
+      });
+    }, NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [toast, fade]);
+
+  function choose(action) {
+    setOpen(false);
+    action?.onPress?.();
+  }
+
+  return (
+    <Context.Provider value={value}>
+      <View style={styles.root}>
+        {children}
+        {toast && <Animated.View pointerEvents="none" accessibilityLiveRegion="polite"
+          style={[styles.toastWrap, { bottom: insets.bottom + 136, opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>
+          <View style={styles.toast}><Text style={styles.toastText}>{toast.text}</Text></View>
+        </Animated.View>}
+      </View>
+      <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => choose(null)}>
+        <View style={styles.modal}>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => choose(null)} />
+          {sheet && <Animated.View accessibilityViewIsModal
+            style={[styles.panel, { paddingBottom: insets.bottom + 14, transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }] }]}>
+            <View style={styles.handle} />
+            {sheet.title && <Text accessibilityRole="header" style={styles.title}>{sheet.title}</Text>}
+            {sheet.message && <Text style={styles.message}>{sheet.message}</Text>}
+            <View style={styles.actions}>
+              {sheet.actions.map((action) => (
+                <Pressable key={action.text} accessibilityRole="button" onPress={() => choose(action)}
+                  android_ripple={{ color: action.primary ? COLOR.mut : COLOR.faint }}
+                  style={[styles.action, action.primary && styles.primary]}>
+                  <Text style={[styles.actionText, action.primary && styles.primaryText, action.destructive && !action.primary && styles.destructive]}>
+                    {action.text}
+                  </Text>
+                </Pressable>
+              ))}
+              <Pressable accessibilityRole="button" onPress={() => choose(null)} android_ripple={{ color: COLOR.ctl }} style={styles.cancel}>
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </Animated.View>}
+        </View>
+      </Modal>
+    </Context.Provider>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  modal: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.62)" },
+  panel: { backgroundColor: "#0e0e10", borderTopLeftRadius: 26, borderTopRightRadius: 26, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: COLOR.lineStrong, paddingHorizontal: 18, paddingTop: 10 },
+  handle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: COLOR.faint, marginBottom: 18 },
+  title: { color: COLOR.strong, fontSize: 19, fontWeight: "600", paddingHorizontal: 4 },
+  message: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 6, paddingHorizontal: 4 },
+  actions: { marginTop: 20, gap: 8 },
+  action: { minHeight: 52, borderRadius: 26, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, overflow: "hidden" },
+  actionText: { color: COLOR.fg, fontSize: 16, fontWeight: "500" },
+  primary: { backgroundColor: COLOR.strong },
+  primaryText: { color: COLOR.bg, fontWeight: "600" },
+  destructive: { color: COLOR.danger },
+  cancel: { minHeight: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  cancelText: { color: COLOR.mut, fontSize: 16 },
+  toastWrap: { position: "absolute", left: 20, right: 20, alignItems: "center" },
+  toast: { backgroundColor: COLOR.ctl, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.lineStrong, borderRadius: 22, paddingHorizontal: 18, paddingVertical: 11, maxWidth: "100%" },
+  toastText: { color: COLOR.fg, fontSize: 14, lineHeight: 20, textAlign: "center" },
+});

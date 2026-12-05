@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { nativeCallbackUrl, validateOrigin, navigationDecision, shareableUrl, executeOrigin, executePairing, executeNavigation } = require("../navigation.cjs");
+const { nativeCallbackUrl, validateOrigin, devOrigin, navigationDecision, shareableUrl, executeOrigin, executePairing, executeNavigation } = require("../navigation.cjs");
 const origin = "https://app.pacedmind.com";
 
 test("builds accept only a credential-free HTTPS origin", () => {
@@ -18,6 +18,20 @@ test("navigation cannot escape into native schemes or another origin's WebView",
   }
   for (const value of ["javascript:alert(1)", "file:///secret", "intent://anything", "data:text/html,hi", "http://app.pacedmind.com", "https://app.pacedmind.com@evil.example", "//evil.example"]) {
     assert.equal(navigationDecision(value, origin), "block");
+  }
+});
+
+test("a development build's local origin is loopback HTTP with a port, and only it gets cleartext", () => {
+  const dev = "http://localhost:4350";
+  assert.equal(devOrigin(`${dev}/`), dev);
+  assert.equal(devOrigin("http://127.0.0.1:4350"), "http://127.0.0.1:4350");
+  for (const value of ["http://localhost", "http://192.168.1.5:4350", "https://localhost:4350", "http://a:b@localhost:4350", `${dev}/today`, `${dev}?x=1`, "", undefined]) {
+    assert.equal(devOrigin(value), null);
+  }
+  assert.equal(navigationDecision(`${dev}/today`, dev), "internal");
+  assert.equal(navigationDecision("https://app.pacedmind.com/today", dev), "external");
+  for (const value of ["http://localhost:4351/today", "http://127.0.0.1:4350/today", "http://evil.example"]) {
+    assert.equal(navigationDecision(value, dev), "block");
   }
 });
 

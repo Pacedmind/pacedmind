@@ -20,8 +20,9 @@ import {
   type ServerConfig,
 } from "./t3/contracts/index.ts";
 import { applyShellStreamEvent } from "./t3/client-runtime/shellReducer.ts";
-import { computerMcp, syncOverlayHost, withComputerArgs } from "./computer";
-import { dataDir } from "@/server/device";
+import { computerMcp, prepareComputerUse, syncOverlayHost } from "./computer";
+import { EXECUTE_TOKEN_ENV, withAgentArgs } from "./agent-args";
+import { dataDir, executeToken } from "@/server/device";
 import { codexOffPath } from "@/server/devices";
 import { agentEnv } from "@/server/shell";
 import type { ExecEngine } from "@/lib/execute";
@@ -35,7 +36,8 @@ import type { ExecEngine } from "@/lib/execute";
  * T3 listens on 127.0.0.1 on a port of its own, keeps its data in `t3/` in PacedMind's data folder (not the
  * user's own ~/.t3), and lets in only sessions issued with T3's own CLI as the computer's user. Where T3's server
  * is: `ORGANIZER_T3_SERVER`, its `bin.mjs` (run with this Node) or its `t3` executable. Until PacedMind ships one,
- * that's a development setting (.env.local).
+ * that's a development setting (.env.local), which `npm run desktop` records in the app it installs
+ * (`execute-engine.json`, passed on by desktop/main.mjs).
  */
 
 type Client = Effect.Success<ReturnType<typeof makeClient>>;
@@ -72,12 +74,13 @@ function t3Command(): { file: string; pre: string[] } | null {
 const baseDir = () => path.join(dataDir(), "t3");
 
 /**
- * T3 and the agents it starts get the user's environment, never PacedMind's own variables. T3 runs Codex as `codex`
+ * T3 and the agents it starts get the user's environment, never PacedMind's own variables, plus Execute's token for
+ * PacedMind's MCP server (agent-args.ts), which Codex reads from there. T3 runs Codex as `codex`
  * unless its settings name another binary; where PacedMind found Codex's CLI off the PATH (on Windows, inside the Codex
  * app, whose folder changes with each update), that folder goes last on T3's PATH, so whatever the PATH had wins.
  */
 async function t3Env(): Promise<NodeJS.ProcessEnv> {
-  const env: NodeJS.ProcessEnv = { ...agentEnv(), T3CODE_NO_BROWSER: "1" };
+  const env: NodeJS.ProcessEnv = { ...agentEnv(), T3CODE_NO_BROWSER: "1", [EXECUTE_TOKEN_ENV]: executeToken() };
   // In the desktop app this server runs as Electron's Node; T3's server has to as well.
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
   const codex = await codexOffPath().catch(() => null);
@@ -229,39 +232,41 @@ async function start() {
   ]);
   followShell(client);
   try {
-    await applyComputerUse();
+    await applyAgentArgs();
   } catch (e) {
-    note(`PacedMind: couldn't set up computer use: ${e instanceof Error ? e.message : String(e)}`);
+    note(`PacedMind: couldn't set up the agents: ${e instanceof Error ? e.message : String(e)}`);
   }
+  // The driver the first time, which applies again once it's here.
+  void prepareComputerUse();
   engine.status = { state: "ready", version };
   note(`PacedMind: connected to T3 ${version} at ${origin}`);
   changed();
   void forgetOldSessions();
 }
 
-/** T3's drivers that get computer use (computer.ts), as their launch arguments take it. */
-const COMPUTER_DRIVERS = { codex: "codex", claudeAgent: "claude" } as const;
+/** T3's drivers that get PacedMind's part of their launch arguments (agent-args.ts), as those take it. */
+const AGENT_DRIVERS = { codex: "codex", claudeAgent: "claude" } as const;
 
 /**
- * Gives every Claude and Codex instance in T3's settings Cua Driver while this computer's computer use is on, and
- * takes it out when it's off: on each start, and when the setting changes. Only the part computer.ts adds to an
- * instance's launch arguments changes; the rest of it stays as T3 and you have it. An instance T3 hasn't stored (the
- * default one of each, until its settings change) is stored with only that.
+ * Gives every Claude and Codex instance in T3's settings PacedMind's MCP server, and Cua Driver while this computer's
+ * computer use is on: on each start, and when that setting changes. Only the part agent-args.ts adds to an instance's
+ * launch arguments changes; the rest of it stays as T3 and you have it. An instance T3 hasn't stored (the default one
+ * of each, until its settings change) is stored with only that.
  */
-export async function applyComputerUse(): Promise<void> {
+export async function applyAgentArgs(): Promise<void> {
   const client = engine.client;
   if (!client) return;
   const settings = await run(client[WS_METHODS.serverGetSettings]({}));
   const instances: Record<string, { driver: string; config?: unknown }> = { ...settings.providerInstances };
-  for (const driver of Object.keys(COMPUTER_DRIVERS)) instances[driver] ??= { driver };
+  for (const driver of Object.keys(AGENT_DRIVERS)) instances[driver] ??= { driver };
   syncOverlayHost(computerMcp("codex") !== null);
   for (const [instanceId, instance] of Object.entries(instances)) {
-    const kind = COMPUTER_DRIVERS[instance.driver as keyof typeof COMPUTER_DRIVERS];
+    const kind = AGENT_DRIVERS[instance.driver as keyof typeof AGENT_DRIVERS];
     if (!kind) continue;
     const mcp = computerMcp(kind);
     const config = (instance.config && typeof instance.config === "object" ? instance.config : {}) as Record<string, unknown>;
     const before = typeof config.launchArgs === "string" ? config.launchArgs : "";
-    const after = withComputerArgs(kind, before, mcp);
+    const after = withAgentArgs(kind, before);
     if (after === before.trim()) continue;
     const next = { ...instance, config: { ...config, launchArgs: after } };
     await run(client[WS_METHODS.serverUpdateSettings]({

@@ -12,15 +12,15 @@ import { CUA_SHIM_SOURCE } from "./cua-shim";
 /**
  * Computer use for every agent in Execute: Cua Driver (MIT, github.com/trycua/cua), an MCP server that sees the
  * screen and uses the apps on this computer (Windows UI Automation, macOS Accessibility), which Execute's engine
- * gives T3's Claude and Codex threads as `cua-driver` (engine.ts, applyComputerUse) while this computer's setting is
- * on. It runs in Cua's `standard` mode: no prompts for looking, clicking, typing or opening apps; the system's own
- * security prompts (UAC, Gatekeeper) and a signed-in browser profile stay refused. The setting is this computer's
- * own (device.ts), changed only in its window.
+ * gives T3's Claude and Codex threads as `cua-driver` (agent-args.ts) while this computer's setting is on, as it is
+ * unless switched off. It runs in Cua's `standard` mode: no prompts for looking, clicking, typing or opening apps; the
+ * system's own security prompts (UAC, Gatekeeper) and a signed-in browser profile stay refused. The setting is this
+ * computer's own (device.ts), changed only in its window.
  *
- * The driver isn't shipped with PacedMind: turning the setting on downloads the release pinned here from Cua's GitHub
- * releases into this computer's data folder, checks its size and SHA-256, and unpacks it. The same release and hashes
- * as T3's own Cua Driver work (pingdotgg/t3code#16527); to move to another, copy each size and SHA-256 from the
- * release's assets.
+ * The driver isn't shipped with PacedMind: where Execute runs, the server downloads the release pinned here from Cua's
+ * GitHub releases into this computer's data folder the first time (`prepareComputerUse`, unless the setting is off),
+ * checks its size and SHA-256, and unpacks it. The same release and hashes as T3's own Cua Driver work
+ * (pingdotgg/t3code#16527); to move to another, copy each size and SHA-256 from the release's assets.
  */
 
 export const CUA_DRIVER_VERSION = "0.38.0";
@@ -148,6 +148,9 @@ function shimPath(): string {
   return file;
 }
 
+/** This computer's setting: on unless switched off here. */
+const computerUseOn = () => deviceConfig().computerUse !== false;
+
 type Agent = "claude" | "codex";
 export type ComputerMcp = { command: string; args: string[]; env: Record<string, string> };
 
@@ -158,7 +161,7 @@ export type ComputerMcp = { command: string; args: string[]; env: Record<string,
  * Recording, instead of needing Cua's own app.
  */
 export function computerMcp(agent: Agent): ComputerMcp | null {
-  if (!deviceConfig().computerUse) return null;
+  if (!computerUseOn()) return null;
   const driver = driverPath();
   if (!driver) return null;
   const mcp = process.platform === "darwin" ? ["mcp", "--direct"] : ["mcp"];
@@ -199,51 +202,11 @@ export function syncOverlayHost(on: boolean) {
 }
 process.once("exit", () => { if (h.__pacedmindOverlayHost?.exitCode === null) h.__pacedmindOverlayHost.kill(); });
 
-/** The server's name in every agent's config, as upstream T3's own Cua Driver calls it. */
-const SERVER = "cua-driver";
-const CLAUDE_CONFIG = "cua-driver-mcp.json";
-
-// What withComputerArgs adds, to find it again: Codex's -c overrides of the server, Claude's --mcp-config of our file.
-const CODEX_ARGS = /\s*-c\s+"mcp_servers\.cua-driver\.[^"]*"/g;
-const CLAUDE_ARGS = /\s*--mcp-config\s+"[^"]*cua-driver-mcp\.json"/g;
-
-/** A path as T3's launch-argument parser and both agents take it: forward slashes, no quotes. */
-const argPath = (p: string) => {
-  const s = p.replace(/\\/g, "/");
-  if (/["'`$\r\n]/.test(s)) throw new Error("PacedMind's data folder has a character that can't go into an agent's arguments.");
-  return s;
-};
-
-/**
- * `launchArgs` of a T3 Claude or Codex instance with the driver added (`mcp`) or taken out (null). What the user wrote
- * there stays; only the part this function adds changes.
- */
-export function withComputerArgs(driver: Agent, launchArgs: string, mcp: ComputerMcp | null): string {
-  const kept = launchArgs.replace(driver === "codex" ? CODEX_ARGS : CLAUDE_ARGS, "").trim();
-  if (!mcp) return kept;
-  let ours: string;
-  if (driver === "codex") {
-    const env = Object.entries(mcp.env).map(([k, v]) => `${k}='${v}'`).join(",");
-    ours = [
-      `command='${argPath(mcp.command)}'`, `args=[${mcp.args.map((a) => `'${argPath(a)}'`).join(",")}]`, `env={${env}}`,
-      "startup_timeout_sec=30", "tool_timeout_sec=120",
-    ].map((kv) => `-c "mcp_servers.${SERVER}.${kv}"`).join(" ");
-  } else {
-    // Claude takes a config file; it sits next to the driver and changes with it.
-    const file = path.join(driverRoot(), CLAUDE_CONFIG);
-    const config = { mcpServers: { [SERVER]: { type: "stdio", command: mcp.command, args: mcp.args, env: mcp.env } } };
-    const text = `${JSON.stringify(config, null, 2)}\n`;
-    if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) fs.writeFileSync(file, text);
-    ours = `--mcp-config "${argPath(file)}"`;
-  }
-  return [kept, ours].filter(Boolean).join(" ");
-}
-
 /** What Settings → General shows of computer use here. */
 export function computerUseView(): ComputerUseView {
   return {
     available: archive() !== null,
-    on: !!deviceConfig().computerUse,
+    on: computerUseOn(),
     installed: driverPath() !== null,
     installing: !!g.__pacedmindCuaInstall,
     version: CUA_DRIVER_VERSION,
@@ -267,11 +230,32 @@ export async function setComputerUse(on: boolean): Promise<ComputerUseView> {
     }
   }
   updateDevice({ computerUse: on });
-  const { applyComputerUse } = await import("./engine");
+  await tellEngine();
+  return computerUseView();
+}
+
+/**
+ * Sets computer use up by itself where Execute runs: downloads the driver the first time unless the setting is off,
+ * then gives it to the engine's agents. Called when the server starts and when the engine does; a failure waits in
+ * Settings (and the next start tries again).
+ */
+export async function prepareComputerUse(): Promise<void> {
+  if (!computerUseOn() || !archive() || driverPath()) return;
+  g.__pacedmindCuaProblem = null;
   try {
-    await applyComputerUse();
+    await install();
+  } catch (e) {
+    g.__pacedmindCuaProblem = e instanceof Error ? e.message : String(e);
+    return;
+  }
+  await tellEngine();
+}
+
+async function tellEngine() {
+  const { applyAgentArgs } = await import("./engine");
+  try {
+    await applyAgentArgs();
   } catch (e) {
     g.__pacedmindCuaProblem = `Execute's agents didn't take the change yet: ${e instanceof Error ? e.message : String(e)}`;
   }
-  return computerUseView();
 }

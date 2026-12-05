@@ -812,7 +812,7 @@ function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
     : view.on ? tx("On: Claude and Codex threads can see the screen and use apps") : tx("Off");
   return (
     <Section title={tx("Computer use")}
-      note={tx("Agents in Execute (Claude and Codex) can see this computer's screen, click, type and open apps, without asking you each time. It works through Cua Driver (open source, MIT), which PacedMind downloads from its GitHub releases the first time and checks. Threads that started before keep what they had; new ones follow this switch.")}>
+      note={tx("Agents in Execute (Claude and Codex) can see this computer's screen, click, type and open apps, without asking you each time. It works through Cua Driver (open source, MIT), which PacedMind downloads from its GitHub releases by itself the first time and checks. On unless you switch it off here. Threads that started before keep what they had; new ones follow this switch.")}>
       <Row label={tx("Computer use")}>
         <span className="flex-1 text-[12.5px] text-fg3">{state}</span>
         <Switch on={view.on} label={tx("Let Execute's agents use this computer")} onChange={toggle} />

@@ -7,11 +7,27 @@ function validateOrigin(value) {
   return url.origin;
 }
 
+/**
+ * Development builds only (App.jsx checks __DEV__): the hosted app running on the developer's computer, reached over
+ * USB (adb reverse), so plain HTTP to this exact origin and nothing else. Null for anything else.
+ */
+function devOrigin(value) {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname) || !url.port
+      || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
 function navigationDecision(value, origin) {
   try {
     const url = new URL(value);
     if (url.username || url.password) return "block";
-    if (url.protocol !== "https:") return "block";
+    // Plain HTTP only to the origin itself, which validateOrigin keeps HTTPS outside development (devOrigin).
+    if (url.protocol !== "https:" && url.origin !== origin) return "block";
     return url.origin === origin ? "internal" : "external";
   } catch {
     return "block";
@@ -110,4 +126,4 @@ function executeNavigation(value, paired) {
   }
 }
 
-module.exports = { validateOrigin, navigationDecision, shareableUrl, nativeCallbackUrl, isPrivateIPv4, executeOrigin, executePairing, executeNavigation };
+module.exports = { validateOrigin, devOrigin, navigationDecision, shareableUrl, nativeCallbackUrl, isPrivateIPv4, executeOrigin, executePairing, executeNavigation };
