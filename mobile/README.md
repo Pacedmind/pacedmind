@@ -27,11 +27,22 @@ The root `npm run icons` generates mobile icons from the existing brand geometry
 
 The planner retains its normal HttpOnly cookie session in the app's WebView. There is no JavaScript message bridge, token injection, filesystem access, camera, microphone or geolocation permission. The server identifies `PacedMindNative/1.0` only to show account status without purchase controls; this marker never authorizes access.
 
-Only the configured HTTPS origin stays in the WebView. External HTTPS pages ask before opening the system browser. Other protocols, credential-bearing URLs and local files are blocked. The share sheet strips queries and fragments and accepts only planner routes, so it cannot export a sign-in callback.
+Only the configured HTTPS origin stays in the planner's WebView (Execute's has its own policy, below). External HTTPS pages ask before opening the system browser. Other protocols, credential-bearing URLs and local files are blocked. The share sheet strips queries and fragments and accepts only planner routes, so it cannot export a sign-in callback.
 
 Google sign-in and email confirmation/recovery open the system browser. The return URL includes `native=1`: the hosted callback sends it to `/auth/native` without exchanging the authorization code. Its **Open PacedMind** link returns that short-lived code through `pacedmind://auth/callback`. The native handler accepts only that exact route, rejects token fields, and loads the configured HTTPS callback without `native=1`; only the WebView has the HttpOnly PKCE verifier cookie needed to exchange the code. Session/access/refresh tokens never cross the custom scheme. The scheme cannot establish a session without a matching verifier, even if another app intercepts the authorization code.
 
 This requires deploying the matching hosted callback and allowing the native-marked callback URL in Supabase's redirect allowlist. Test OAuth success/cancellation, verification/recovery emails, expired/replayed codes and killed-app returns on real devices. The custom scheme needs a native development or preview build; Expo Go does not register PacedMind's scheme. Verified universal/app links remain future hardening and need owner-controlled domain association files and signing identities.
+
+## Execute on your computer
+
+The **Execute** tab shows the agent threads on one of your computers and starts new ones there: T3 Code's web app, served by T3's server that PacedMind runs on that computer. Sessions are those threads, so the app has no Sessions tab.
+
+1. On the computer, open PacedMind → Settings → General → Execute, turn on **Other computers**, and make a pairing code.
+2. On the phone, open **Execute** and paste the link it shows (`http://192.168.1.5:3999/pair#token=…`). The phone needs the same Wi-Fi, or Tailscale on both.
+
+The app accepts only such a link to a private address (`executePairing` in `navigation.cjs`), keeps only the computer's address (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. The computer's address in the header forgets it, to pair with another. Android allows cleartext and iOS local networking for this; see SECURITY.md.
+
+`expo-secure-store` was added for this. Install it once with `npx expo install expo-secure-store` (updates `package-lock.json`) before `npm ci` works again.
 
 ## Native builds
 

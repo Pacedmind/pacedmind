@@ -2228,6 +2228,7 @@
   "Task note color screen": "Ekran dla kolorów notatek",
   "Mode": "Tryb",
   "Execute": "Wykonanie",
+  "Start a thread for {0} in Execute": "Rozpocznij wątek dla {0} w Wykonaniu",
   "Execute needs computer access": "Wykonanie wymaga dostępu do komputera",
   "Execute's engine is starting on this computer.": "Silnik Wykonania uruchamia się na tym komputerze.",
   "Execute isn't set up on this computer": "Wykonanie nie jest skonfigurowane na tym komputerze",
@@ -2259,5 +2260,17 @@
   "The code ran out": "Kod wygasł",
   "Disconnected": "Odłączono",
   "Your other computers can pair with this one": "Inne Twoje komputery mogą się sparować z tym",
-  "Closed to your other computers": "Zamknięte dla innych Twoich komputerów"
+  "Closed to your other computers": "Zamknięte dla innych Twoich komputerów",
+  "Computer use": "Obsługa komputera",
+  "{0} is using this computer": "{0} używa tego komputera",
+  "An agent is using this computer": "Agent używa tego komputera",
+  "Downloading Cua Driver…": "Pobieranie Cua Driver…",
+  "On: Claude and Codex threads can see the screen and use apps": "Włączona: wątki Claude i Codex widzą ekran i używają aplikacji",
+  "Off": "Wyłączona",
+  "Agents in Execute (Claude and Codex) can see this computer's screen, click, type and open apps, without asking you each time. It works through Cua Driver (open source, MIT), which PacedMind downloads from its GitHub releases the first time and checks. Threads that started before keep what they had; new ones follow this switch.": "Agenci w Wykonaniu (Claude i Codex) widzą ekran tego komputera, klikają, piszą i otwierają aplikacje, bez pytania Cię za każdym razem. Działa to przez Cua Driver (open source, MIT), który PacedMind za pierwszym razem pobiera z jego wydań na GitHubie i sprawdza. Wątki rozpoczęte wcześniej zostają przy tym, co miały; nowe idą za tym przełącznikiem.",
+  "Let Execute's agents use this computer": "Pozwól agentom Wykonania używać tego komputera",
+  "The first time an agent uses it, macOS asks to let PacedMind use Accessibility and Screen Recording (System Settings → Privacy & Security). Allow both, then start the thread again.": "Za pierwszym razem macOS poprosi o zgodę dla PacedMind na Dostępność i Nagrywanie ekranu (Ustawienia systemowe → Prywatność i ochrona). Zezwól na obie, potem uruchom wątek ponownie.",
+  "System prompts (administrator rights, installing software) stay yours to answer, and signed-in browser profiles stay out of reach. Cua Driver {0}.": "Na monity systemu (uprawnienia administratora, instalowanie programów) odpowiadasz Ty, a zalogowane profile przeglądarek zostają poza zasięgiem. Cua Driver {0}.",
+  "Agents in Execute can use this computer": "Agenci w Wykonaniu mogą używać tego komputera",
+  "Computer use is off": "Obsługa komputera wyłączona"
 }

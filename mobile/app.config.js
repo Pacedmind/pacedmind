@@ -19,8 +19,10 @@ module.exports = {
       buildNumber: "1",
       supportsTablet: true,
       infoPlist: {
-        // HTTPS only. No arbitrary-load ATS exception and no camera/location permissions.
-        NSAppTransportSecurity: { NSAllowsArbitraryLoads: false },
+        // HTTPS only, except your own computers' Execute on your local network (plain HTTP to a private address, which
+        // the Execute view's navigation policy limits to the one paired computer). No arbitrary loads, no camera or location.
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
+        NSLocalNetworkUsageDescription: "PacedMind connects to Execute on your own computers over your Wi-Fi or Tailscale.",
       },
     },
     android: {
@@ -36,7 +38,9 @@ module.exports = {
       adaptiveIcon: { foregroundImage: "./assets/adaptive-icon.png", backgroundColor: "#000000" },
     },
     plugins: [["expo-build-properties", {
-      android: { compileSdkVersion: 36, targetSdkVersion: 36, usesCleartextTraffic: false },
+      // Cleartext for Execute on your own computers only: T3's server there speaks plain HTTP on a private address.
+      // Every view's navigation policy (navigation.cjs) still blocks plain HTTP anywhere else.
+      android: { compileSdkVersion: 36, targetSdkVersion: 36, usesCleartextTraffic: true },
     }]],
     updates: { enabled: false },
     extra: {

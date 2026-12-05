@@ -81,6 +81,12 @@ export interface DeviceConfig {
    * its private network, and that port, picked the first time the switch goes on and kept, so pairings keep working.
    */
   executeShare?: { on: boolean; port: number };
+  /**
+   * Computer use for Execute's agents (execute/computer.ts): Cua Driver, downloaded into the data folder, given to
+   * every Claude and Codex thread there to see the screen and use this computer's apps without asking. Off until
+   * switched on here.
+   */
+  computerUse?: boolean;
   /** For Claude Code and Codex that you start yourself (Settings shows it). */
   ownerToken: string;
   /**

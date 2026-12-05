@@ -8,6 +8,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { createComputerOverlay } from "./computer-overlay.mjs";
 import { createTaskWindows } from "./task-windows.mjs";
 import { nodeExecutable } from "./node-executable.mjs";
 import { registerTaskNoteControls } from "./task-note-controls.mjs";
@@ -822,6 +823,11 @@ if (process.argv.includes("--install")) {
     appMenu();
     createTray();
     createWindow();
+    // The glow around the screens while an agent in Execute uses this computer (src/server/execute/computer.ts).
+    createComputerOverlay({
+      BrowserWindow, screen, activeDir: path.join(dataDir(), "cua-driver", "active"),
+      text: (name) => (name ? tx("{0} is using this computer", [name]) : tx("An agent is using this computer")),
+    });
     boot().then(watchSessions);
   });
 }

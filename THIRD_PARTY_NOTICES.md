@@ -122,6 +122,34 @@ SOFTWARE.
 
 T3 Code and its names and logos are trademarks of T3 Tools Inc. PacedMind names T3 Code only to say what Execute runs on: inside PacedMind the fork shows PacedMind's name and no T3 logo.
 
+## Cua Driver
+
+Computer use in Execute runs [Cua Driver](https://github.com/trycua/cua). PacedMind doesn't ship it: turning computer use on downloads the release pinned in `src/server/execute/computer.ts` from Cua's GitHub releases, checks its size and SHA-256, and runs it unchanged. Cua Driver is under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2025 Cua AI, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Fonts
 
 The app, the website and the documentation use Geist and Geist Mono (by Vercel) and Jost (by Owen Earl), which `next/font/google` downloads from Google Fonts when they're built. The fonts are licensed under the [SIL Open Font License 1.1](https://openfontlicense.org).

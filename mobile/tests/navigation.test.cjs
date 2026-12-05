@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { nativeCallbackUrl, validateOrigin, navigationDecision, shareableUrl } = require("../navigation.cjs");
+const { nativeCallbackUrl, validateOrigin, navigationDecision, shareableUrl, executeOrigin, executePairing, executeNavigation } = require("../navigation.cjs");
 const origin = "https://app.pacedmind.com";
 
 test("builds accept only a credential-free HTTPS origin", () => {
@@ -44,4 +44,31 @@ test("native sign-in returns only a PKCE code to the configured origin", () => {
     "pacedmind://auth/callback?access_token=secret", "pacedmind://auth/callback?code=valid&refresh_token=secret",
     "pacedmind://auth/callback?code=valid&native=1", "pacedmind://auth/callback?code=valid#token", "pacedmind://auth/callback?error=madeup",
   ]) assert.equal(nativeCallbackUrl(value, origin), null);
+});
+
+test("Execute pairs only with a computer's private address and its pairing page", () => {
+  const paired = executePairing("  http://192.168.1.5:3999/pair#token=ABCDEF123456 ");
+  assert.deepEqual(paired, { origin: "http://192.168.1.5:3999", url: "http://192.168.1.5:3999/pair#token=ABCDEF123456" });
+  assert.equal(executePairing("http://100.101.2.3:4000/pair#token=abcdef123456").origin, "http://100.101.2.3:4000");
+  for (const value of [
+    "https://192.168.1.5:3999/pair#token=ABCDEF123456", // T3 there speaks plain HTTP; https would be someone else
+    "http://8.8.8.8:3999/pair#token=ABCDEF123456", "http://127.0.0.1:3999/pair#token=ABCDEF123456",
+    "http://169.254.1.1:3999/pair#token=ABCDEF123456", "http://evil.example:3999/pair#token=ABCDEF123456",
+    "http://192.168.1.5/pair#token=ABCDEF123456", "http://me:pw@192.168.1.5:3999/pair#token=ABCDEF123456",
+    "http://192.168.1.5:3999/elsewhere#token=ABCDEF123456", "http://192.168.1.5:3999/pair?x=1#token=ABCDEF123456",
+    "http://192.168.1.5:3999/pair#token=AB", "http://192.168.1.5:3999/pair#token=ABCDEF123456&next=x",
+    "http://192.168.1.5:3999/pair#token=<script>", "http://172.32.0.1:3999/pair#token=ABCDEF123456", "not a link",
+  ]) assert.equal(executePairing(value), null, value);
+});
+
+test("the Execute view stays on its paired computer", () => {
+  const paired = executeOrigin("http://192.168.1.5:3999");
+  assert.equal(paired, "http://192.168.1.5:3999");
+  assert.equal(executeNavigation("http://192.168.1.5:3999/#/thread/1", paired), "internal");
+  assert.equal(executeNavigation("https://github.com/pingdotgg/t3code", paired), "external");
+  for (const value of ["http://192.168.1.6:3999/", "http://192.168.1.5:4000/", "javascript:alert(1)", "file:///etc", "intent://x", "http://me:pw@192.168.1.5:3999/"]) {
+    assert.equal(executeNavigation(value, paired), "block", value);
+  }
+  assert.equal(executeOrigin("http://192.168.1.5:3999/path"), "http://192.168.1.5:3999");
+  assert.equal(executeOrigin("http://10.0.0.1"), null);
 });

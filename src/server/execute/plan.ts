@@ -10,7 +10,7 @@ import { nextStep } from "@/server/auth-flow";
 import { computerAccessProblem } from "@/server/computer-access";
 import { folderProblem } from "@/server/folders";
 import { linkFolder, linkWorkspace } from "@/server/project-links";
-import type { ExecArea, ExecLink, ExecTask } from "@/lib/execute";
+import type { ExecArea, ExecLink, ExecTask, ExecTaskBrief } from "@/lib/execute";
 
 /**
  * What Execute's UI (the fork of T3's web app) reads from the plan: the areas, which group its threads, and the
@@ -24,9 +24,23 @@ export async function executeRefusal(): Promise<Response | null> {
   return access ? new Response(access, { status: 403 }) : null;
 }
 
-/** For what changes something: as executeRefusal, and only from PacedMind's own pages (Execute's frame). */
+/**
+ * For what changes something: as executeRefusal, and only from PacedMind's own pages (Execute's frame). The page's
+ * origin is checked against the Host it asked (which the proxy holds to 127.0.0.1 or localhost), not `request.url`,
+ * whose origin the development server builds its own way and refused Execute's own frame.
+ */
 export async function changeRefusal(request: Request): Promise<Response | null> {
-  if (request.headers.get("origin") !== new URL(request.url).origin) return new Response("Not from PacedMind's window.", { status: 403 });
+  const origin = request.headers.get("origin");
+  let from: string | null = null;
+  try {
+    from = origin ? new URL(origin).host : null;
+  } catch {
+    from = null;
+  }
+  const site = request.headers.get("sec-fetch-site");
+  if (!from || from !== request.headers.get("host") || (site && site !== "same-origin")) {
+    return new Response("Not from PacedMind's window.", { status: 403 });
+  }
   return executeRefusal();
 }
 
@@ -124,14 +138,29 @@ export async function findTasks(query: string): Promise<ExecTask[]> {
     .map(({ t }) => ({ id: t.id, key: t.key, title: t.title, place: n.place(t), status: t.status }));
 }
 
-/** A task as its agent gets it in a mention: everything get_task says. */
-export async function taskBrief(id: number): Promise<{ key: string; title: string; text: string } | null> {
+/**
+ * A task as its agent gets it: in a mention (`text`, everything get_task says), and for a thread started from the
+ * task's Execute button (`start`: where it belongs, its own folder on this computer, and the first message).
+ */
+export async function taskBrief(id: number): Promise<ExecTaskBrief | null> {
   const task = await repo.getTask(id);
   if (!task || !(await repo.isTaskVisible(task))) return null;
+  const project = task.projectId ? await repo.getProject(task.projectId) : null;
+  const details = await describeTask(task);
   const text = [
     `PacedMind task ${task.key}, mentioned in this message. You can read and update it with PacedMind's MCP tools.`,
     "",
-    await describeTask(task),
+    details,
   ].join("\n");
-  return { key: task.key, title: task.title, text };
+  const prompt = [
+    `Work on PacedMind task ${task.key}: ${task.title}`,
+    "",
+    "Its details are below. Keep the task current with PacedMind's MCP tools as you go (sub-tasks, progress), and tell me what you did when it's done.",
+    "",
+    details,
+  ].join("\n");
+  return {
+    key: task.key, title: task.title, text,
+    start: { areaId: task.areaId ?? project?.areaId ?? null, planProjectId: task.projectId, folder: task.folder, prompt },
+  };
 }

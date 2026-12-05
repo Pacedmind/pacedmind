@@ -10,9 +10,9 @@ import {
   connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
-  executeShareAction, pairExecuteAction, setExecuteShareAction, unpairExecuteAction,
+  executeShareAction, pairExecuteAction, setComputerUseAction, setExecuteShareAction, unpairExecuteAction,
 } from "@/app/actions";
-import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
+import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import {
   changePasswordAction, deleteAccountAction, removeFactorAction, sendDeletionLinkAction, signOutAction, signOutEverywhereAction,
 } from "@/app/auth/actions";
@@ -733,13 +733,15 @@ function PreferenceRow({ preference: p }: { preference: Preference }) {
 }
 
 /** Settings → This computer → General: its name, launch requests from elsewhere, and the agents it found. */
-export function ComputerSettings({ device, account, found, execute = null }: {
+export function ComputerSettings({ device, account, found, execute = null, computerUse = null }: {
   device: DeviceSettings;
   account: boolean;
   /** This computer, with what it found of Claude Code and Codex. */
   found: Device;
   /** Execute for your other computers; null where this computer has no Execute. */
   execute?: ExecuteShareView | null;
+  /** Computer use for Execute's agents; null where this computer has no Execute or no driver for its system. */
+  computerUse?: ComputerUseView | null;
 }) {
   const tx = useTranslation();
   const { run } = useAction();
@@ -774,8 +776,48 @@ export function ComputerSettings({ device, account, found, execute = null }: {
       ))}
     </Section>
 
+    {computerUse && <ComputerUseSection initial={computerUse} />}
     {execute && <ExecuteShareSection initial={execute} />}
   </>;
+}
+
+/**
+ * Computer use for Execute's agents: Cua Driver, which every Claude and Codex thread there gets to see the screen and
+ * use this computer's apps without asking (src/server/execute/computer.ts).
+ */
+function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
+  const tx = useTranslation();
+  const { pending, run } = useAction();
+  const [view, setView] = useState(initial);
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setView(initial);
+  }
+  const toggle = (on: boolean) => run(async () => {
+    const r = await setComputerUseAction(on);
+    if (r.view) setView(r.view);
+    return r;
+  });
+  const state = pending || view.installing
+    ? (view.installed ? tx("Saving…") : tx("Downloading Cua Driver…"))
+    : view.on ? tx("On: Claude and Codex threads can see the screen and use apps") : tx("Off");
+  return (
+    <Section title={tx("Computer use")}
+      note={tx("Agents in Execute (Claude and Codex) can see this computer's screen, click, type and open apps, without asking you each time. It works through Cua Driver (open source, MIT), which PacedMind downloads from its GitHub releases the first time and checks. Threads that started before keep what they had; new ones follow this switch.")}>
+      <Row label={tx("Computer use")}>
+        <span className="flex-1 text-[12.5px] text-fg3">{state}</span>
+        <Switch on={view.on} label={tx("Let Execute's agents use this computer")} onChange={toggle} />
+      </Row>
+      {view.problem && <Hint>{view.problem}</Hint>}
+      {view.on && view.platform === "mac" && (
+        <Hint>{tx("The first time an agent uses it, macOS asks to let PacedMind use Accessibility and Screen Recording (System Settings → Privacy & Security). Allow both, then start the thread again.")}</Hint>
+      )}
+      {view.on && (
+        <Hint>{tx("System prompts (administrator rights, installing software) stay yours to answer, and signed-in browser profiles stay out of reach. Cua Driver {0}.", [view.version])}</Hint>
+      )}
+    </Section>
+  );
 }
 
 /**

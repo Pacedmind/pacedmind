@@ -14,6 +14,7 @@ import type { Area, Project, Usage } from "@/lib/types";
 import { AreaMenu, AreasMenu, InlineName, MoreButton, ProjectMenu, ProjectsMenu, type OpenMenu } from "./entity-menu";
 import { AreaIconSvg, AreaPicture, Icon, ProgressRing, type IconName } from "./icons";
 import { anchorOf, type Anchor } from "./popover";
+import { ModeSwitch } from "./mode-switch";
 import { SIDEBAR_DEFAULT, SIDEBAR_MIN, clampWidth, setSidebarLayout, toggleSidebar, useSidebarLayout } from "./sidebar-layout";
 import { cx, useAction } from "./ui";
 import { ThemeToggle } from "./theme";
@@ -408,26 +409,29 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
           setSelection(null);
         }}
         style={{ "--sidebar-w": `${width}px` } as CSSProperties}
-        className={cx("flex h-full w-[var(--sidebar-w)] shrink-0 flex-col gap-[18px] overflow-y-auto px-2.5 py-3",
+        className={cx("flex h-full w-[var(--sidebar-w)] shrink-0 flex-col gap-[18px] overflow-y-auto px-2.5 py-3 md:pt-2",
           "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-[280px] max-md:border-r max-md:border-line max-md:bg-bg max-md:transition-[transform,visibility] max-md:duration-200",
           !drawer && "max-md:invisible max-md:-translate-x-full",
           layout.hidden && "md:absolute md:inset-y-0 md:left-0 md:z-50 md:rounded-r-[10px] md:border md:border-l-0 md:border-line md:bg-bg md:shadow-[var(--shadow-popover)] md:transition-[transform,visibility] md:duration-150",
           layout.hidden && !peek && "md:invisible md:-translate-x-full")}>
+        <div className="flex flex-col gap-2">
+        {desktop && <ModeSwitch />}
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => { setDrawer(false); window.dispatchEvent(new CustomEvent("organizer:palette")); }} aria-label={tx("Search (Ctrl+K)")} title={tx("Search (Ctrl+K)")}
             className="flex h-[30px] flex-1 items-center gap-2 rounded-md px-2 text-mut hover:bg-hover">
             <Icon name="search" size={14} />
             <span className="text-[12px]">{tx("Search")}</span>
-            <kbd className="ml-auto text-[10px] text-dim max-md:hidden">Ctrl K</kbd>
           </button>
           <button type="button" onClick={() => { setDrawer(false); openQuickAdd(); }} aria-label={tx("New task (C)")} title={tx("New task (C)")}
             className="flex h-[30px] w-[30px] items-center justify-center rounded-md border border-line2 bg-raised text-fg2 hover:bg-hover">
             <Icon name="pen" size={15} />
           </button>
         </div>
+        </div>
 
         <div className="flex flex-col gap-px">
-          {NAV(tx).map((n) => (
+          {/* In the desktop app, Execute's threads are the sessions: its switch above replaces Sessions. */}
+          {NAV(tx).filter((n) => !(desktop && n.href === "/sessions")).map((n) => (
             <Link key={n.href} href={n.href} className={cx(item, active(n.href) && "bg-sel text-strong")}>
               <Icon name={n.icon} />
               <span className="flex-1">{n.label}</span>

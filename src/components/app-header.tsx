@@ -2,14 +2,13 @@
 import { useTranslation } from "@/components/language";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import type { TaskNotesState } from "@/lib/theme";
 import { signOutAction } from "@/app/auth/actions";
 import { BrandWordmark } from "./brand-wordmark";
 import { Icon } from "./icons";
-import { cx, useAction } from "./ui";
-import { MODE_SWITCH } from "./mode-stage";
+import { useAction } from "./ui";
 import { TaskNoteLayout } from "./task-note-layout";
 import { TaskNoteDisplayPicker } from "./task-note-display-picker";
 import { Popover, PopoverItem, PopoverLabel, PopoverSeparator, type Anchor } from "./popover";
@@ -47,7 +46,7 @@ export function toggleMenu() {
  * Shared app header; Electron supplies the native window buttons over its right edge. On a phone it has the
  * menu button instead of back and forward, which the browser has.
  */
-export function AppHeader({ email, desktop }: { email: string | null; desktop: boolean }) {
+export function AppHeader({ email }: { email: string | null }) {
   const tx = useTranslation();
   const history = useSyncExternalStore(subscribe, navigationSnapshot, initialNavigation);
   return (
@@ -69,7 +68,6 @@ export function AppHeader({ email, desktop }: { email: string | null; desktop: b
         <Link href="/today" aria-label={tx("PacedMind — Today")} className="app-titlebar__home">
           <BrandWordmark className="w-[112px]" />
         </Link>
-        {desktop && <ModeSwitch />}
         <TaskNotesToggle />
         <TaskNoteLayout />
         <TaskNoteDisplayPicker />
@@ -87,30 +85,6 @@ export function AppHeader({ email, desktop }: { email: string | null; desktop: b
 }
 
 const MENU_WIDTH = 240;
-const PLAN_PAGE = "pacedmind:plan-page";
-
-/**
- * Plan (the planner) or Execute (agent threads on this computer, /execute). Plan goes back to the planner page you
- * left, so switching back and forth keeps your place.
- */
-function ModeSwitch() {
-  const tx = useTranslation();
-  const path = usePathname();
-  const router = useRouter();
-  const executing = path.startsWith("/execute");
-  useEffect(() => {
-    if (!executing) sessionStorage.setItem(PLAN_PAGE, path + window.location.search);
-  }, [executing, path]);
-  const item = (active: boolean) => cx("flex h-[22px] items-center rounded-[5px] px-2.5 text-[12px]", active ? "bg-sel text-strong" : "text-mut hover:text-fg2");
-  return (
-    <div role="tablist" aria-label={tx("Mode")} className="ml-3 flex h-7 shrink-0 items-center gap-0.5 rounded-[7px] border border-line bg-input p-0.5 [-webkit-app-region:no-drag]">
-      <button type="button" role="tab" aria-selected={!executing} className={item(!executing)}
-        onClick={() => { if (executing) router.push(sessionStorage.getItem(PLAN_PAGE) ?? "/today", { transitionTypes: [MODE_SWITCH] }); }}>{tx("Plan")}</button>
-      <button type="button" role="tab" aria-selected={executing} className={item(executing)}
-        onClick={() => { if (!executing) router.push("/execute", { transitionTypes: [MODE_SWITCH] }); }}>{tx("Execute")}</button>
-    </div>
-  );
-}
 
 function TaskNotesToggle() {
   const tx = useTranslation();

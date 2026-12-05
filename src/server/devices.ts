@@ -232,6 +232,18 @@ export function cliBinary(agent: AgentId): string {
 }
 
 /**
+ * Where Codex's CLI is when plain `codex` doesn't run it here (on Windows, usually the one inside the Codex app): what
+ * the last check found, else looked for now, without the rest of the check. Null when `codex` runs as it is, when
+ * there's none, or when Settings names another command.
+ */
+export async function codexOffPath(): Promise<string | null> {
+  const found = g.__pacedmindTools?.codex.cli;
+  if (g.__pacedmindTools && (!found?.path || fs.existsSync(found.path))) return found?.path ?? null;
+  if (process.platform === "win32" && g.__pacedmindCodexAppCli === undefined) await desktopApps();
+  return (await cliVersion("codex", agentCommandFor("codex")))?.path ?? null;
+}
+
+/**
  * Installed desktop apps by agent, with their versions when the system tells them. On Windows it also notes where the
  * Codex app keeps its CLI, for cliVersion.
  */

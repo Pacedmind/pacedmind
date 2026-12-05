@@ -16,10 +16,13 @@ import * as Socket from "effect/socket/Socket";
 import {
   AuthAccessWriteScope, AuthStandardClientScopes, CLIENT_CAPABILITIES_QUERY_PARAM, ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION, ORCHESTRATION_V2_WS_METHODS as V2, SETTINGS_SECRET_REFERENCES_CAPABILITY, WS_METHODS, WsRpcGroup,
-  type AuthAccessSnapshot, type OrchestrationV2ShellSnapshot, type ProjectId, type ServerConfig,
+  type AuthAccessSnapshot, type OrchestrationV2ShellSnapshot, type ProjectId, type ProviderInstanceConfig, type ProviderInstanceId,
+  type ServerConfig,
 } from "./t3/contracts/index.ts";
 import { applyShellStreamEvent } from "./t3/client-runtime/shellReducer.ts";
+import { computerMcp, syncOverlayHost, withComputerArgs } from "./computer";
 import { dataDir } from "@/server/device";
+import { codexOffPath } from "@/server/devices";
 import { agentEnv } from "@/server/shell";
 import type { ExecEngine } from "@/lib/execute";
 
@@ -68,11 +71,21 @@ function t3Command(): { file: string; pre: string[] } | null {
 
 const baseDir = () => path.join(dataDir(), "t3");
 
-/** T3 and the agents it starts get the user's environment, never PacedMind's own variables. */
-function t3Env(): NodeJS.ProcessEnv {
+/**
+ * T3 and the agents it starts get the user's environment, never PacedMind's own variables. T3 runs Codex as `codex`
+ * unless its settings name another binary; where PacedMind found Codex's CLI off the PATH (on Windows, inside the Codex
+ * app, whose folder changes with each update), that folder goes last on T3's PATH, so whatever the PATH had wins.
+ */
+async function t3Env(): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = { ...agentEnv(), T3CODE_NO_BROWSER: "1" };
   // In the desktop app this server runs as Electron's Node; T3's server has to as well.
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
+  const codex = await codexOffPath().catch(() => null);
+  const dir = codex && path.isAbsolute(codex) ? path.dirname(codex) : null;
+  if (dir && !dir.includes(path.delimiter)) {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+    env[key] = env[key] ? `${env[key]}${path.delimiter}${dir}` : dir;
+  }
   return env;
 }
 
@@ -97,11 +110,12 @@ const freePort = () => new Promise<number>((resolve, reject) => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs T3's CLI to the end, for its output. */
-function runCli(args: string[]) {
+async function runCli(args: string[]) {
   const cmd = t3Command();
-  if (!cmd) return Promise.reject(new Error("T3 isn't set up on this computer."));
+  if (!cmd) throw new Error("T3 isn't set up on this computer.");
+  const env = await t3Env();
   return new Promise<string>((resolve, reject) => {
-    execFile(cmd.file, [...cmd.pre, ...args], { env: t3Env(), windowsHide: true, timeout: 60_000 }, (err, stdout, stderr) => {
+    execFile(cmd.file, [...cmd.pre, ...args], { env, windowsHide: true, timeout: 60_000 }, (err, stdout, stderr) => {
       if (err) reject(new Error(stderr.trim() || err.message));
       else resolve(stdout);
     });
@@ -144,8 +158,9 @@ async function start() {
   const port = await freePort();
   const origin = `http://127.0.0.1:${port}`;
   fs.mkdirSync(baseDir(), { recursive: true });
+  const env = await t3Env();
   const child = spawn(cmd.file, [...cmd.pre, "serve", "--mode", "desktop", "--host", "127.0.0.1", "--port", String(port), "--base-dir", baseDir(), "--no-browser"], {
-    env: t3Env(), windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   engine.child = child;
   child.stdout?.on("data", (b: Buffer) => b.toString().split(/\r?\n/).filter(Boolean).forEach(note));
@@ -160,7 +175,9 @@ async function start() {
   for (let i = 0; ; i++) {
     if (child.exitCode !== null) throw new Error("T3's server stopped while starting.");
     try {
-      const res = await fetch(`${origin}/.well-known/t3/environment`);
+      // A signal of its own: without one, Next memoizes a GET made while a page renders, and every try would get the
+      // first one's refusal back.
+      const res = await fetch(`${origin}/.well-known/t3/environment`, { signal: AbortSignal.timeout(5_000) });
       if (res.ok) {
         const d = await res.json() as { serverVersion?: string; orchestrationProtocolVersion?: number };
         if ((d.orchestrationProtocolVersion ?? 1) !== ORCHESTRATION_PROTOCOL_VERSION) {
@@ -211,10 +228,48 @@ async function start() {
     sleep(30_000).then(() => { throw new Error("T3's server didn't answer on its socket within 30 seconds."); }),
   ]);
   followShell(client);
+  try {
+    await applyComputerUse();
+  } catch (e) {
+    note(`PacedMind: couldn't set up computer use: ${e instanceof Error ? e.message : String(e)}`);
+  }
   engine.status = { state: "ready", version };
   note(`PacedMind: connected to T3 ${version} at ${origin}`);
   changed();
   void forgetOldSessions();
+}
+
+/** T3's drivers that get computer use (computer.ts), as their launch arguments take it. */
+const COMPUTER_DRIVERS = { codex: "codex", claudeAgent: "claude" } as const;
+
+/**
+ * Gives every Claude and Codex instance in T3's settings Cua Driver while this computer's computer use is on, and
+ * takes it out when it's off: on each start, and when the setting changes. Only the part computer.ts adds to an
+ * instance's launch arguments changes; the rest of it stays as T3 and you have it. An instance T3 hasn't stored (the
+ * default one of each, until its settings change) is stored with only that.
+ */
+export async function applyComputerUse(): Promise<void> {
+  const client = engine.client;
+  if (!client) return;
+  const settings = await run(client[WS_METHODS.serverGetSettings]({}));
+  const instances: Record<string, { driver: string; config?: unknown }> = { ...settings.providerInstances };
+  for (const driver of Object.keys(COMPUTER_DRIVERS)) instances[driver] ??= { driver };
+  syncOverlayHost(computerMcp("codex") !== null);
+  for (const [instanceId, instance] of Object.entries(instances)) {
+    const kind = COMPUTER_DRIVERS[instance.driver as keyof typeof COMPUTER_DRIVERS];
+    if (!kind) continue;
+    const mcp = computerMcp(kind);
+    const config = (instance.config && typeof instance.config === "object" ? instance.config : {}) as Record<string, unknown>;
+    const before = typeof config.launchArgs === "string" ? config.launchArgs : "";
+    const after = withComputerArgs(kind, before, mcp);
+    if (after === before.trim()) continue;
+    const next = { ...instance, config: { ...config, launchArgs: after } };
+    await run(client[WS_METHODS.serverUpdateSettings]({
+      patch: {},
+      providerInstanceMutation: { operation: "upsert", instanceId: instanceId as ProviderInstanceId, instance: next as ProviderInstanceConfig },
+    }));
+    note(`PacedMind: computer use ${mcp ? "on" : "off"} for ${instanceId}`);
+  }
 }
 
 /** The subject of the sessions PacedMind issues itself; a paired computer's is T3's `one-time-token`. */

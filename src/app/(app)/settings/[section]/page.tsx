@@ -109,7 +109,8 @@ async function body(section: SettingsSection, state: Auth | null, desktop: boole
       // Execute for your other computers, where this computer has Execute's engine.
       const { engineAvailable } = await import("@/server/execute/engine");
       const execute = desktop && engineAvailable() ? await (await import("@/server/execute/share")).shareView() : null;
-      return <ComputerSettings device={deviceSettings()} account={!!state} found={await thisDevice()} execute={execute} />;
+      const use = execute ? (await import("@/server/execute/computer")).computerUseView() : null;
+      return <ComputerSettings device={deviceSettings()} account={!!state} found={await thisDevice()} execute={execute} computerUse={use?.available ? use : null} />;
     }
     case "sessions":
       return <SessionSettings device={desktop ? deviceSettings() : null} account={!!state} platform={process.platform} />;

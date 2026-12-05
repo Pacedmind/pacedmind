@@ -124,18 +124,53 @@ index bf5b76f0dd..63cd05dfa5 100644
    resolveWebAppStageLabel({
      hostedAppChannel: HOSTED_APP_CHANNEL,
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
-index 8e4baf2045..fc53aa3db6 100644
+index 8e4baf2045..59fc91db80 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.tsx
-@@ -30,6 +30,7 @@ import { isModelPickerOpen } from "../modelPickerVisibility";
+@@ -30,6 +30,14 @@ import { isModelPickerOpen } from "../modelPickerVisibility";
  import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
  import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
  import { cn, isMacPlatform } from "../lib/utils";
-+import { sharePacedMindSidebarWidth } from "../pacedmind";
++import {
++  isPacedMind,
++  onPacedMindSidebarWidth,
++  PACEDMIND_SIDEBAR_MAX,
++  PACEDMIND_SIDEBAR_MIN,
++  pacedmindSidebarWidth,
++  sharePacedMindSidebarWidth,
++} from "../pacedmind";
  import { primaryServerKeybindingsAtom } from "../state/server";
  import { useEnvironmentIdentificationMode } from "../hooks/useSettings";
  import {
-@@ -483,7 +484,10 @@ export function AppSidebarLayout({
+@@ -115,6 +123,9 @@ function readWindowFullscreen(): boolean {
+ }
+ 
+ function readInitialThreadSidebarWidth(): number {
++  // In PacedMind: its sidebar's width, as Plan shows it.
++  const shared = pacedmindSidebarWidth();
++  if (shared !== null) return shared;
+   try {
+     return resolveInitialThreadSidebarWidth(
+       getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
+@@ -433,8 +444,15 @@ export function AppSidebarLayout({
+   // A clamped drag may not change width, so viewport changes need a separate subscription.
+   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
+   const [brandWidth, setBrandWidth] = useState(0);
+-  const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
+-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
++  // In PacedMind the list keeps its sidebar's bounds, so both modes show the same width.
++  const sidebarMinimumWidth = isPacedMind
++    ? PACEDMIND_SIDEBAR_MIN
++    : resolveThreadSidebarMinimumWidth(brandWidth);
++  const sidebarMaximumWidth = isPacedMind
++    ? PACEDMIND_SIDEBAR_MAX
++    : resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
++  // Dragged in Plan while this frame stays loaded: the list follows.
++  useEffect(() => onPacedMindSidebarWidth(setSidebarWidth), []);
+   const resetSidebarWidth = () => {
+     try {
+       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
+@@ -483,7 +501,10 @@ export function AppSidebarLayout({
                    nextWidth <= currentWidth ||
                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
@@ -147,6 +182,74 @@ index 8e4baf2045..fc53aa3db6 100644
                }}
                style={windowControlsInsetStyle}
              >
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index fbec562059..c21a987a89 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -151,6 +151,7 @@ import {
+ } from "@t3tools/client-runtime/state/runtime";
+ import { AsyncResult } from "effect/reactivity";
+ import { isElectron } from "../env";
++import { isPacedMind } from "../pacedmind";
+ import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
+ import { composerRequiresModifier } from "../composer-logic";
+ import {
+@@ -3361,6 +3362,8 @@ export default function ChatView(props: ChatViewProps) {
+                   )
+                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
+               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
++              // PacedMind: a line under the title row, as under its pages' headers, and their right padding.
++              isPacedMind && "border-b border-(--sidebar-border) pr-4 sm:pr-4",
+             )}
+           >
+             {isElectron && rightPanelControlsAtRoot ? (
+diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
+index cd32eeb4a6..cb8a865d2b 100644
+--- a/apps/web/src/components/CommandPalette.tsx
++++ b/apps/web/src/components/CommandPalette.tsx
+@@ -100,6 +100,7 @@ import { useAtomValue } from "@effect/atom-react";
+ import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
+ import { useHandleNewThread } from "../hooks/useHandleNewThread";
++import { hasAreaIntent, takeAreaIntent } from "./sidebar/pacedmindAreaIntent";
+ import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
+ import { copyThreadReference } from "../lib/copyThreadReference";
+ import {
+@@ -482,8 +483,22 @@ function OpenCommandPaletteDialog(props: {
+   const desktopLocalBootstraps = useDesktopLocalBootstraps();
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
+   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+-  const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
+-    useHandleNewThread();
++  const {
++    activeDraftThread,
++    activeThread,
++    defaultProjectRef,
++    handleNewThread: startNewThread,
++  } = useHandleNewThread();
++  // PacedMind: a folder picked for an area links its project to the area before the thread opens, with a task's
++  // brief as its message when the task's Execute button asked for it.
++  const handleNewThread: typeof startNewThread = async (projectRef, options) => {
++    const area = takeAreaIntent();
++    if (area) await area.link(projectRef);
++    return startNewThread(
++      projectRef,
++      area?.prompt === undefined ? options : { ...options, prompt: area.prompt },
++    );
++  };
+   const paletteRouteTarget = useThreadRouteTarget();
+   const projects = useProjects();
+   const referenceThreadRef =
+@@ -1929,7 +1944,8 @@ function OpenCommandPaletteDialog(props: {
+         existing.id,
+         clientSettings.sidebarThreadSortOrder,
+       );
+-      if (latestThread && latestThread.settledOverride !== "settled") {
++      // A folder picked for a PacedMind area always starts a new thread there.
++      if (latestThread && latestThread.settledOverride !== "settled" && !hasAreaIntent()) {
+         await navigate({
+           to: "/$environmentId/$threadId",
+           params: buildThreadRouteParams(
 diff --git a/apps/web/src/components/GitHubStarPrompt.tsx b/apps/web/src/components/GitHubStarPrompt.tsx
 index 679d61b1f3..1d7ada3450 100644
 --- a/apps/web/src/components/GitHubStarPrompt.tsx
@@ -170,7 +273,7 @@ index 679d61b1f3..1d7ada3450 100644
      if (getLocalStorageItem(DISMISSED_KEY, Schema.Boolean)) return;
      const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index e6cdb90d5c..8f8d0e3c85 100644
+index e6cdb90d5c..dc81a25e49 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -170,6 +170,7 @@ import {
@@ -208,7 +311,7 @@ index e6cdb90d5c..8f8d0e3c85 100644
          className="min-h-full"
          fixedHeader={
 -          <SidebarGroup className="z-[1]">
-+          <SidebarGroup className={cn("z-[1]", isPacedMind && "md:pt-3 md:pb-[18px]")}>
++          <SidebarGroup className={cn("z-[1]", isPacedMind && "md:pt-2 md:pb-[18px]")}>
              <SidebarThreadHeader
                hasProjects={projectGroups.length > 0}
                projectScope={
@@ -277,6 +380,148 @@ index be3144efb4..d15c993ffd 100644
                        : composerTriggerKind === "skill" || composerTriggerKind === "slash-command"
                          ? "Searching workspace skills..."
                          : "Searching workspace files..."
+diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
+index 22e02b228a..ca5e07d41b 100644
+--- a/apps/web/src/components/chat/ChatHeader.tsx
++++ b/apps/web/src/components/chat/ChatHeader.tsx
+@@ -43,6 +43,8 @@ import { cn } from "~/lib/utils";
+ import { textDirection } from "~/textDirection";
+ import { useClientSettings } from "../../hooks/useSettings";
+ import { GuestShareIndicator } from "./GuestShareControls";
++import { isPacedMind } from "~/pacedmind";
++import { PacedMindProjectMark } from "../sidebar/pacedmindPlan";
+ 
+ interface ChatHeaderProps {
+   activeThreadEnvironmentId: EnvironmentId;
+@@ -246,44 +248,59 @@ export const ChatHeader = memo(function ChatHeader({
+       setRenaming(null);
+     }
+   };
++  // PacedMind: the header reads as its pages' do (ViewHeader there): the project's mark, the thread's title in
++  // 14 px semibold, then the project in the muted second colour, with no slash between them.
++  const projectItem = activeProject ? (
++    <WorkspaceBreadcrumbItem
++      className={cn("shrink", isPacedMind && "min-w-0 shrink-[3] text-[13px] font-normal")}
++    >
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <button
++              type="button"
++              aria-label={`New thread in ${activeProjectName}`}
++              onClick={onNewThreadInProject}
++              className={cn(
++                "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
++                isPacedMind && "text-(--secondary-label) hover:text-(--pacedmind-fg2)",
++              )}
++            />
++          }
++        >
++          {isPacedMind ? null : <ProjectFavicon project={activeProject} className="size-3.5" />}
++          <MiddleTruncate
++            data-slot="workspace-breadcrumb-text"
++            value={activeProjectName ?? ""}
++            showTitle={false}
++            variant="cap-aligned"
++          />
++        </TooltipTrigger>
++        <TooltipPopup side="top">New thread in {activeProjectName}</TooltipPopup>
++      </Tooltip>
++    </WorkspaceBreadcrumbItem>
++  ) : null;
+   return (
+     <div
+       ref={breadcrumbContainerRef}
+       className={cn(
+         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
++        isPacedMind && "gap-2.5 sm:gap-2.5",
+         rightPanelOpen ? "pr-10" : "pr-24",
+       )}
+       onContextMenu={handleHeaderContextMenu}
+     >
++      {isPacedMind && activeProject ? <PacedMindProjectMark project={activeProject} /> : null}
+       <WorkspaceBreadcrumb
+         ariaLabel="Thread breadcrumb"
+-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
++        className={cn(
++          "flex-1 overflow-clip [overflow-clip-margin:2px]",
++          isPacedMind && "[&>ol]:gap-2.5 sm:[&>ol]:gap-2.5",
++        )}
+       >
+-        {activeProject ? (
++        {activeProject && !isPacedMind ? (
+           <>
+-            <WorkspaceBreadcrumbItem className="shrink">
+-              <Tooltip>
+-                <TooltipTrigger
+-                  render={
+-                    <button
+-                      type="button"
+-                      aria-label={`New thread in ${activeProjectName}`}
+-                      onClick={onNewThreadInProject}
+-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+-                    />
+-                  }
+-                >
+-                  <ProjectFavicon project={activeProject} className="size-3.5" />
+-                  <MiddleTruncate
+-                    data-slot="workspace-breadcrumb-text"
+-                    value={activeProjectName ?? ""}
+-                    showTitle={false}
+-                    variant="cap-aligned"
+-                  />
+-                </TooltipTrigger>
+-                <TooltipPopup side="top">New thread in {activeProjectName}</TooltipPopup>
+-              </Tooltip>
+-            </WorkspaceBreadcrumbItem>
++            {projectItem}
+             <WorkspaceBreadcrumbSeparator>
+               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+             </WorkspaceBreadcrumbSeparator>
+@@ -291,7 +308,7 @@ export const ChatHeader = memo(function ChatHeader({
+         ) : null}
+         {parentThreadLink ? (
+           <>
+-            <WorkspaceBreadcrumbItem>
++            <WorkspaceBreadcrumbItem className={isPacedMind ? "text-[13px] font-normal" : ""}>
+               <Tooltip>
+                 <TooltipTrigger
+                   render={
+@@ -318,12 +335,23 @@ export const ChatHeader = memo(function ChatHeader({
+                 <TooltipPopup side="top">{parentThreadLink.title}</TooltipPopup>
+               </Tooltip>
+             </WorkspaceBreadcrumbItem>
+-            <WorkspaceBreadcrumbSeparator>
+-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
++            <WorkspaceBreadcrumbSeparator className={isPacedMind ? "text-[13px]" : ""}>
++              <WorkspaceBreadcrumbText>{isPacedMind ? "â€ş" : "/"}</WorkspaceBreadcrumbText>
+             </WorkspaceBreadcrumbSeparator>
+           </>
+         ) : null}
+-        <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">
++        <WorkspaceBreadcrumbItem
++          current
++          className={cn(
++            "min-w-10 flex-1",
++            // The project follows the title, so the title only takes its width (all of it while renaming).
++            isPacedMind &&
++              cn(
++                "font-semibold text-(--pacedmind-strong)",
++                renamingTitle === null && "flex-initial shrink",
++              ),
++          )}
++        >
+           {renamingTitle !== null ? (
+             <input
+               autoFocus
+@@ -397,6 +425,7 @@ export const ChatHeader = memo(function ChatHeader({
+             </Tooltip>
+           ) : null}
+         </WorkspaceBreadcrumbItem>
++        {isPacedMind && renamingTitle === null ? projectItem : null}
+       </WorkspaceBreadcrumb>
+       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+     </div>
 diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
 index 7d1bbd6121..2e15ce4bb6 100644
 --- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
@@ -706,55 +951,127 @@ index 0000000000..1b573120f8
 +    </form>
 +  );
 +}
+diff --git a/apps/web/src/components/sidebar/PacedMindIcon.tsx b/apps/web/src/components/sidebar/PacedMindIcon.tsx
+new file mode 100644
+index 0000000000..fd98493865
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindIcon.tsx
+@@ -0,0 +1,31 @@
++// PacedMind's icons for its own controls drawn here (src/components/icons.tsx there), drawn as it draws them.
++export const PACEDMIND_ICONS = {
++  calendarCheck:
++    "M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 9h18 M9 15l2 2 4-4",
++  play: "M7 4l12 8-12 8z",
++  pen: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
++} as const;
++
++export function PacedMindIcon({
++  name,
++  size = 16,
++}: {
++  name: keyof typeof PACEDMIND_ICONS;
++  size?: number;
++}) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth={1.8}
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden="true"
++    >
++      <path d={PACEDMIND_ICONS[name]} />
++    </svg>
++  );
++}
+diff --git a/apps/web/src/components/sidebar/PacedMindModeSwitch.tsx b/apps/web/src/components/sidebar/PacedMindModeSwitch.tsx
+new file mode 100644
+index 0000000000..2a44694bfe
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindModeSwitch.tsx
+@@ -0,0 +1,40 @@
++import { pacedmindWord, requestPacedMindMode } from "~/pacedmind";
++import { PacedMindIcon } from "./PacedMindIcon";
++
++/**
++ * PacedMind's Plan/Execute switch (its src/components/mode-switch.tsx), across the top of the list above the search,
++ * where Plan's sidebar has it, so the two crossfade in place. Here Execute is on; Plan asks PacedMind's page to switch.
++ */
++export function PacedMindModeSwitch() {
++  const plan = pacedmindWord("Plan", "Plan");
++  const execute = pacedmindWord("Execute", "Wykonanie");
++  return (
++    <div
++      role="tablist"
++      aria-label={pacedmindWord("Mode", "Tryb")}
++      className="flex h-[30px] shrink-0 items-center gap-0.5 rounded-md border border-(--sidebar-border) p-0.5"
++    >
++      <button
++        type="button"
++        role="tab"
++        aria-selected={false}
++        aria-label={plan}
++        title={plan}
++        onClick={() => requestPacedMindMode("plan")}
++        className="flex h-6 flex-1 cursor-pointer items-center justify-center rounded-[4px] text-(--sidebar-muted-foreground) hover:text-(--pacedmind-fg2)"
++      >
++        <PacedMindIcon name="calendarCheck" size={14} />
++      </button>
++      <button
++        type="button"
++        role="tab"
++        aria-selected
++        aria-label={execute}
++        title={execute}
++        className="flex h-6 flex-1 cursor-pointer items-center justify-center rounded-[4px] bg-(--sidebar-row-selected) text-(--pacedmind-strong)"
++      >
++        <PacedMindIcon name="play" size={14} />
++      </button>
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/sidebar/PacedMindNewThread.tsx b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
 new file mode 100644
-index 0000000000..77ac3e1517
+index 0000000000..f109c52784
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
-@@ -0,0 +1,468 @@
-+// PacedMind: starting a thread in an area. You pick the machine (this computer, or another of yours paired with it:
-+// Add a computer, PacedMindAddComputer.tsx) and the folder: the area's workspace, one of its projects' folders, a folder already used for the area
-+// there, or any other you browse to. The folder's T3 project is made the first time and linked to the area (and the
-+// project) in PacedMind, so its threads stay under the area wherever the folder is.
+@@ -0,0 +1,610 @@
++// PacedMind: starting a thread in an area: in the area's workspace, one of its projects' folders or a folder used for
++// it before, or any folder on any connected machine, picked in T3's own "Add project" palette (pacedmindAreaIntent.ts;
++// other computers are paired with Add a computer, PacedMindAddComputer.tsx). The folder's T3 project is made the
++// first time and linked to the area (and the project) in PacedMind, so its threads stay under the area wherever the
++// folder is. A task's Execute button starts one the same way (PacedMindTaskStart.tsx), with the task as its message.
 +
 +import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-+import {
-+  filterFilesystemBrowseEntries,
-+  getFilesystemBrowsePath,
-+} from "@t3tools/client-runtime/state/filesystem";
 +import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-+import type { EnvironmentId } from "@t3tools/contracts";
++import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 +import {
-+  CornerDownLeftIcon,
++  ChevronDownIcon,
 +  FolderIcon,
-+  FolderOpenIcon,
 +  FolderPlusIcon,
++  FolderSearchIcon,
 +  MonitorSmartphoneIcon,
++  PinIcon,
 +  PlusIcon,
 +} from "lucide-react";
-+import { useRef, useState, type ReactNode } from "react";
++import { useState, useSyncExternalStore, type ReactNode } from "react";
 +
 +import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 +import { cn, newProjectId } from "~/lib/utils";
-+import { pacedmindFolderDialog } from "~/pacedmind";
-+import {
-+  useConnectedEnvironmentIds,
-+  useEnvironmentMachines,
-+  useEnvironments,
-+  usePrimaryEnvironmentId,
-+} from "../../state/environments";
-+import { readProjects, waitForProject } from "../../state/entities";
-+import { filesystemEnvironment } from "../../state/filesystem";
++import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
++import { readProject, readProjects, waitForProject } from "../../state/entities";
 +import { projectEnvironment } from "../../state/projects";
-+import { useEnvironmentQuery } from "../../state/query";
 +import { useAtomCommand } from "../../state/use-atom-command";
-+import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
-+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 +import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 +import { toastManager } from "../ui/toast";
 +import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 +import { AddComputer } from "./PacedMindAddComputer";
++import { pickFolderForArea } from "./pacedmindAreaIntent";
 +
 +/** An area as /api/execute/plan gives it (ExecArea in PacedMind's src/lib/execute.ts). */
 +export interface PlanArea {
@@ -783,20 +1100,127 @@ index 0000000000..77ac3e1517
 +  return folder.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 +}
 +
-+/** Where a new thread starts: a folder on a machine, for the area or one of its projects. */
-+interface Target {
++/** Where a new thread starts: a folder on a machine, for the area or one of its projects, and its first message. */
++export interface Target {
 +  environmentId: EnvironmentId;
 +  folder: string;
 +  planProjectId: string | null;
-+  /** Make the folder this computer's workspace of the area, or folder of the project. */
-+  save: boolean;
++  /** The new thread's composer text (a task's brief), which you can still change before sending it. */
++  prompt?: string | undefined;
++}
++
++// The folder pinned for each area in this browser: the area's "+" then starts a thread there at once, and its
++// chevron opens the other places. Kept by machine and folder, so a pin whose place is gone simply stops counting.
++const PINS_KEY = "pacedmind:execute:pinned-folders";
++
++interface Pin {
++  environmentId: string;
++  folder: string;
++}
++
++const pinListeners = new Set<() => void>();
++let pinsRaw: string | null = null;
++let pins: Record<string, Pin> = {};
++
++function readPins(): Record<string, Pin> {
++  let raw: string | null = null;
++  try {
++    raw = localStorage.getItem(PINS_KEY);
++  } catch {
++    // Blocked storage: nothing pinned.
++  }
++  if (raw === pinsRaw) return pins;
++  pinsRaw = raw;
++  pins = {};
++  try {
++    const parsed: unknown = JSON.parse(raw ?? "{}");
++    if (parsed && typeof parsed === "object") {
++      for (const [areaId, pin] of Object.entries(parsed as Record<string, unknown>)) {
++        const p = pin as Partial<Pin> | null;
++        if (typeof p?.environmentId === "string" && typeof p.folder === "string") {
++          pins[areaId] = { environmentId: p.environmentId, folder: p.folder };
++        }
++      }
++    }
++  } catch {
++    // A damaged value only forgets the pins.
++  }
++  return pins;
++}
++
++function subscribePins(listener: () => void): () => void {
++  pinListeners.add(listener);
++  window.addEventListener("storage", listener);
++  return () => {
++    pinListeners.delete(listener);
++    window.removeEventListener("storage", listener);
++  };
++}
++
++function setPin(areaId: string, pin: Pin | null): void {
++  const next = { ...readPins() };
++  if (pin) next[areaId] = pin;
++  else delete next[areaId];
++  try {
++    localStorage.setItem(PINS_KEY, JSON.stringify(next));
++  } catch {
++    // A full or blocked storage only forgets the pin.
++  }
++  for (const listener of pinListeners) listener();
++}
++
++function samePlace(target: Target, pin: Pin): boolean {
++  return (
++    target.environmentId === pin.environmentId && folderKey(target.folder) === folderKey(pin.folder)
++  );
++}
++
++/** The area's pinned place among its choices now, or null when none is pinned or it's no longer offered. */
++export function usePinnedChoice(
++  area: PlanArea,
++  links: ReadonlyArray<PlanLink>,
++  projects: ReadonlyArray<EnvironmentProject>,
++): Choice | null {
++  const pin = useSyncExternalStore(subscribePins, readPins, () => pins)[area.id];
++  const primary = usePrimaryEnvironmentId();
++  const machineLabel = useMachineLabel();
++  if (!pin) return null;
++  const { choices } = threadChoices({ area, links, projects, primary, machineLabel });
++  return choices.find((c) => samePlace(c.target, pin)) ?? null;
 +}
 +
 +/**
-+ * Starts threads in an area: `start(target)` finds or makes the folder's T3 project, links it to the area, and opens
-+ * a new thread there. `onLinked` reloads the plan, so the list puts the thread under the area at once.
++ * Links a T3 project to an area (and one of its projects) in PacedMind. `saveFolder` also makes it this computer's
++ * folder of that project, or workspace of the area.
 + */
-+export function useStartInArea(area: PlanArea, onLinked: () => void) {
++async function linkToArea(
++  ref: ScopedProjectRef,
++  areaId: string,
++  planProjectId: string | null,
++  saveFolder: string | null,
++): Promise<void> {
++  const response = await fetch("/api/execute/links", {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify({
++      environmentId: ref.environmentId,
++      projectId: ref.projectId,
++      areaId,
++      planProjectId,
++      ...(saveFolder
++        ? { save: { kind: planProjectId ? "project" : "area", folder: saveFolder } }
++        : {}),
++    }),
++  });
++  if (!response.ok) throw new Error(await response.text());
++}
++
++/**
++ * Starts threads in an area (or, for an Inbox task, in no area): `start(target)` finds or makes the folder's T3
++ * project, links it to the area, and opens a new thread there. `onLinked` reloads the plan, so the list puts the
++ * thread under the area at once.
++ */
++export function useStartInArea(area: PlanArea | null, onLinked: () => void) {
 +  const handleNewThread = useNewThreadHandler();
 +  const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
 +  const [busy, setBusy] = useState(false);
@@ -804,7 +1228,7 @@ index 0000000000..77ac3e1517
 +    if (busy) return false;
 +    setBusy(true);
 +    try {
-+      const planProject = area.projects.find((p) => p.id === target.planProjectId) ?? null;
++      const planProject = area?.projects.find((p) => p.id === target.planProjectId) ?? null;
 +      const known = readProjects().find(
 +        (p) =>
 +          p.environmentId === target.environmentId &&
@@ -819,10 +1243,12 @@ index 0000000000..77ac3e1517
 +          environmentId: target.environmentId,
 +          input: {
 +            projectId,
-+            title: planProject?.name ?? (target.folder === area.folder ? area.name : lastPart(target.folder)),
++            title:
++              planProject?.name ??
++              (area && target.folder === area.folder ? area.name : lastPart(target.folder)),
 +            workspaceRoot: target.folder,
 +            // Only PacedMind's own folder for the area is made here; any other must be there already.
-+            createWorkspaceRootIfMissing: target.folder === area.own,
++            createWorkspaceRootIfMissing: !!area && target.folder === area.own,
 +            defaultModelSelection: null,
 +          },
 +        });
@@ -830,27 +1256,19 @@ index 0000000000..77ac3e1517
 +      }
 +      const ref = scopeProjectRef(target.environmentId, projectId);
 +      await waitForProject(ref);
-+      const response = await fetch("/api/execute/links", {
-+        method: "POST",
-+        headers: { "content-type": "application/json" },
-+        body: JSON.stringify({
-+          environmentId: target.environmentId,
-+          projectId,
-+          areaId: area.id,
-+          planProjectId: target.planProjectId,
-+          ...(target.save
-+            ? { save: { kind: target.planProjectId ? "project" : "area", folder: target.folder } }
-+            : {}),
-+        }),
-+      });
-+      if (!response.ok) throw new Error(await response.text());
-+      onLinked();
-+      await handleNewThread(ref);
++      if (area) {
++        await linkToArea(ref, area.id, target.planProjectId, null);
++        onLinked();
++      }
++      await handleNewThread(
++        ref,
++        target.prompt === undefined ? undefined : { prompt: target.prompt },
++      );
 +      return true;
 +    } catch (error) {
 +      toastManager.add({
 +        type: "error",
-+        title: `Couldn't start a thread in ${area.name}`,
++        title: area ? `Couldn't start a thread in ${area.name}` : "Couldn't start a thread",
 +        description: error instanceof Error ? error.message : String(error),
 +      });
 +      return false;
@@ -861,8 +1279,40 @@ index 0000000000..77ac3e1517
 +  return { start, busy };
 +}
 +
++/**
++ * The folder for an area, or for one of its projects, picked on any machine in T3's palette, whose thread then
++ * opens with `prompt`. A project's folder picked on this computer becomes its folder here, when it has none yet
++ * (PacedMind keeps that setting). Without an area (an Inbox task) nothing is linked.
++ */
++export function pickFolderFor(
++  area: PlanArea | null,
++  planProjectId: string | null,
++  primary: EnvironmentId | null,
++  onLinked: () => void,
++  prompt?: string,
++): void {
++  pickFolderForArea({
++    prompt,
++    link: async (ref) => {
++      if (!area) return;
++      await waitForProject(ref);
++      const folder = readProject(ref)?.workspaceRoot ?? null;
++      const planProject = area.projects.find((p) => p.id === planProjectId) ?? null;
++      const save =
++        planProject && !planProject.folder && ref.environmentId === primary ? folder : null;
++      await linkToArea(ref, area.id, planProjectId, save);
++      onLinked();
++    },
++  });
++}
++
 +function lastPart(folder: string): string {
-+  return folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || folder;
++  return (
++    folder
++      .replace(/[\\/]+$/, "")
++      .split(/[\\/]/)
++      .pop() || folder
++  );
 +}
 +
 +function Row(props: {
@@ -870,7 +1320,6 @@ index 0000000000..77ac3e1517
 +  label: string;
 +  detail?: string | undefined;
 +  disabled?: boolean;
-+  active?: boolean;
 +  onClick: () => void;
 +}) {
 +  return (
@@ -880,8 +1329,7 @@ index 0000000000..77ac3e1517
 +      onClick={props.onClick}
 +      title={props.detail}
 +      className={cn(
-+        "flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent",
-+        props.active && "bg-accent",
++        "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-accent disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent",
 +      )}
 +    >
 +      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -897,7 +1345,199 @@ index 0000000000..77ac3e1517
 +  );
 +}
 +
-+/** The "+" of an area in the thread list, and what it opens. */
++/** A place a thread can start, as a row of the choices. */
++interface Choice {
++  key: string;
++  label: string;
++  detail: string;
++  target: Target;
++}
++
++/**
++ * The places a thread can start for an area (or one of its projects): this computer's folders for them first, then
++ * the folders used for them before on any machine. A task's own folder here comes first of all (`taskFolder`), and a
++ * task in a project offers that project's places before the area's.
++ */
++export function threadChoices(input: {
++  area: PlanArea | null;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  primary: EnvironmentId | null;
++  machineLabel: (id: string) => string | null;
++  planProjectId?: string | null;
++  taskFolder?: { label: string; folder: string } | null;
++}): { choices: Choice[]; missing: { id: string; name: string }[] } {
++  const { area, links, projects, primary, machineLabel } = input;
++  const only = input.planProjectId ?? null;
++  const suggested: Choice[] = [];
++  if (primary && input.taskFolder) {
++    suggested.push({
++      key: "task",
++      label: input.taskFolder.label,
++      detail: input.taskFolder.folder,
++      target: { environmentId: primary, folder: input.taskFolder.folder, planProjectId: only },
++    });
++  }
++  if (primary && area) {
++    const projectRows = area.projects
++      .filter((p) => p.folder && (!only || p.id === only))
++      .map((p) => ({
++        key: p.id,
++        label: p.name,
++        detail: p.folder!,
++        target: { environmentId: primary, folder: p.folder!, planProjectId: p.id },
++      }));
++    const areaRow = {
++      key: "area",
++      label: area.workspace ? `${area.name} workspace` : area.name,
++      detail: area.workspace ?? "PacedMind's folder for it",
++      target: { environmentId: primary, folder: area.folder, planProjectId: only },
++    };
++    // A task's project first; for the area's "+", the area first, then its projects.
++    suggested.push(...(only ? [...projectRows, areaRow] : [areaRow, ...projectRows]));
++  }
++  const here = new Set(suggested.map((s) => folderKey(s.target.folder)));
++  // Folders used for the area before, on any machine (its T3 projects linked to it).
++  const used: Choice[] = area
++    ? links
++        .filter(
++          (l) => l.areaId === area.id && (!only || l.planProjectId === only || !l.planProjectId),
++        )
++        .flatMap((l) => {
++          const project = projects.find(
++            (p) => p.environmentId === l.environmentId && p.id === l.projectId,
++          );
++          if (!project?.workspaceRoot) return [];
++          if (l.environmentId === primary && here.has(folderKey(project.workspaceRoot))) return [];
++          const machine = machineLabel(l.environmentId);
++          return [
++            {
++              key: `${l.environmentId}:${l.projectId}`,
++              label:
++                area.projects.find((p) => p.id === l.planProjectId)?.name ??
++                lastPart(project.workspaceRoot),
++              detail: machine ? `${machine} · ${project.workspaceRoot}` : project.workspaceRoot,
++              target: {
++                environmentId: l.environmentId as EnvironmentId,
++                folder: project.workspaceRoot,
++                planProjectId: only ?? l.planProjectId,
++              },
++            },
++          ];
++        })
++    : [];
++  // A task's project's own places before the area's.
++  if (only)
++    used.sort((a, b) => Number(!!b.target.planProjectId) - Number(!!a.target.planProjectId));
++  // The projects with no folder anywhere yet: neither this computer's nor one used for them on a machine.
++  const missing = area
++    ? area.projects.filter(
++        (p) =>
++          (!only || p.id === only) &&
++          !p.folder &&
++          !links.some((l) => l.areaId === area.id && l.planProjectId === p.id),
++      )
++    : [];
++  return { choices: [...suggested, ...used], missing };
++}
++
++/**
++ * The choices of where a thread starts, and the ways to another place: a folder on any machine (T3's palette) and
++ * another computer (pairing).
++ */
++export function ThreadPlaces(props: {
++  heading: string;
++  choices: ReadonlyArray<Choice>;
++  missing: ReadonlyArray<{ id: string; name: string }>;
++  busy: boolean;
++  onStart: (target: Target) => void;
++  onPick: (planProjectId: string | null) => void;
++  onAddComputer: () => void;
++  /** The area's pinned place (its key), and pinning one: given only for an area's "+". */
++  pinned?: string | null;
++  onPin?: (choice: Choice | null) => void;
++}) {
++  const { onPin } = props;
++  return (
++    <div className="flex flex-col gap-1">
++      <p className="truncate px-2 pt-1 pb-1 text-[12px] font-medium text-muted-foreground">
++        {props.heading}
++      </p>
++      {props.choices.map((c) => {
++        const row = (
++          <Row
++            key={c.key}
++            icon={<FolderIcon className="size-3.5" />}
++            label={c.label}
++            detail={c.detail}
++            disabled={props.busy}
++            onClick={() => props.onStart(c.target)}
++          />
++        );
++        if (!onPin) return row;
++        const on = props.pinned === c.key;
++        return (
++          <div key={c.key} className="group/place flex min-w-0 items-center gap-0.5">
++            <div className="min-w-0 flex-1">{row}</div>
++            <button
++              type="button"
++              aria-pressed={on}
++              aria-label={on ? `Unpin ${c.label}` : `Pin ${c.label}`}
++              title={on ? "Pinned: + starts here. Click to unpin" : "Pin: + starts here at once"}
++              onClick={() => onPin(on ? null : c)}
++              className={cn(
++                "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-accent",
++                on
++                  ? "text-foreground"
++                  : "text-muted-foreground opacity-0 group-hover/place:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
++              )}
++            >
++              <PinIcon className={cn("size-3.5", on && "fill-current")} />
++            </button>
++          </div>
++        );
++      })}
++      {props.missing.map((p) => (
++        <Row
++          key={p.id}
++          icon={<FolderPlusIcon className="size-3.5" />}
++          label={p.name}
++          detail="Choose its folder"
++          disabled={props.busy}
++          onClick={() => props.onPick(p.id)}
++        />
++      ))}
++      <div className="mt-1 flex flex-col gap-px border-t border-border/60 px-1 pt-1">
++        <Row
++          icon={<FolderSearchIcon className="size-3.5" />}
++          label="Choose a folder"
++          detail="On any of your computers"
++          disabled={props.busy}
++          onClick={() => props.onPick(null)}
++        />
++        <Row
++          icon={<MonitorSmartphoneIcon className="size-3.5" />}
++          label="Add a computer"
++          detail="Run threads on another of your computers"
++          onClick={props.onAddComputer}
++        />
++      </div>
++    </div>
++  );
++}
++
++/** The machine's name for rows, or null for this computer. */
++export function useMachineLabel(): (id: string) => string | null {
++  const primary = usePrimaryEnvironmentId();
++  const { environments } = useEnvironments();
++  return (id) =>
++    id === primary ? null : (environments.find((e) => e.environmentId === id)?.label ?? null);
++}
++
++/**
++ * The "+" of an area in the thread list, and what it opens. With a folder pinned for the area, the "+" starts a thread
++ * there at once and a chevron beside it opens the places.
++ */
 +export function NewThreadInArea(props: {
 +  area: PlanArea;
 +  links: ReadonlyArray<PlanLink>;
@@ -907,274 +1547,104 @@ index 0000000000..77ac3e1517
 +}) {
 +  const { area, links, projects, onLinked } = props;
 +  const [open, setOpen] = useState(false);
-+  const primary = usePrimaryEnvironmentId();
-+  const { environments } = useEnvironments();
-+  const connected = useConnectedEnvironmentIds();
-+  const machines = useEnvironmentMachines();
-+  const [chosen, setChosen] = useState<EnvironmentId | null>(null);
-+  const environmentId = chosen ?? primary;
-+  const here = environmentId !== null && environmentId === primary;
-+  // This computer first, then the machines T3 reaches now.
-+  const reachable = environments
-+    .filter((e) => e.environmentId === primary || connected.includes(e.environmentId))
-+    .sort((a, b) => Number(b.environmentId === primary) - Number(a.environmentId === primary));
-+  const environment = reachable.find((e) => e.environmentId === environmentId) ?? null;
-+  const [forProject, setForProject] = useState<string | null>(null);
-+  const [path, setPath] = useState("");
-+  const [save, setSave] = useState(false);
 +  const [adding, setAdding] = useState(false);
-+  const pathRef = useRef<HTMLInputElement>(null);
++  const primary = usePrimaryEnvironmentId();
++  const machineLabel = useMachineLabel();
 +  const { start, busy } = useStartInArea(area, onLinked);
-+
-+  const go = async (folder: string, planProjectId: string | null, saveIt: boolean) => {
-+    if (!environmentId) return;
-+    if (await start({ environmentId, folder, planProjectId, save: saveIt })) setOpen(false);
-+  };
-+
-+  // Folders used for the area on the chosen machine before (its T3 projects linked to it).
-+  const used = links
-+    .filter((l) => l.areaId === area.id && l.environmentId === environmentId)
-+    .flatMap((l) => {
-+      const project = projects.find(
-+        (p) => p.environmentId === l.environmentId && p.id === l.projectId,
-+      );
-+      return project?.workspaceRoot ? [{ link: l, folder: project.workspaceRoot }] : [];
-+    });
-+  const suggested = here
-+    ? [
-+        {
-+          key: "area",
-+          label: area.workspace ? `${area.name} workspace` : area.name,
-+          folder: area.folder,
-+          planProjectId: null,
-+          detail: area.workspace ?? "PacedMind's folder for it",
-+        },
-+        ...area.projects.flatMap((p) =>
-+          p.folder ? [{ key: p.id, label: p.name, folder: p.folder, planProjectId: p.id, detail: p.folder }] : [],
-+        ),
-+      ]
-+    : [];
-+  const shown = new Set(suggested.map((s) => folderKey(s.folder)));
-+  const others = used.filter((u) => !shown.has(folderKey(u.folder)));
-+  // The projects with no folder on this machine yet: neither their own (this computer's) nor one used for them there.
-+  const missing = area.projects.filter(
-+    (p) => !(here && p.folder) && !used.some((u) => u.link.planProjectId === p.id),
-+  );
-+  const target = area.projects.find((p) => p.id === forProject) ?? null;
-+
-+  // Browsing the chosen machine's folders, as T3's "Add project" does.
-+  const platform = getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os);
-+  const browse = getFilesystemBrowsePath(path, platform);
-+  const listing = useEnvironmentQuery(
-+    open && environmentId && browse.isBrowsing && browse.directoryPath
-+      ? filesystemEnvironment.browse({ environmentId, input: { partialPath: browse.directoryPath } })
-+      : null,
-+  );
-+  const filtered = filterFilesystemBrowseEntries(listing.data?.entries ?? [], browse.filterQuery);
-+  const entries = filtered.visibleEntries.slice(0, 8);
-+  const separator = platform === "Win32" ? "\\" : "/";
-+  // The typed folder as the machine spells it (`~` and relative parts resolved), once it's there: the listed folder,
-+  // or the entry whose name was typed in full.
-+  const typedFolder = !browse.isBrowsing || !listing.data
-+    ? null
-+    : browse.filterQuery
-+      ? (filtered.exactEntry?.fullPath ?? null)
-+      : listing.data.parentPath;
-+  const dialog = here ? pacedmindFolderDialog() : null;
-+  const saveLabel = target
-+    ? `Make it ${target.name}'s folder on this computer`
-+    : `Make it ${area.name}'s workspace on this computer`;
-+  // Only where PacedMind keeps the setting (this computer), and only when it isn't set yet.
-+  const canSave = here && (target ? !target.folder : !area.workspace);
++  const { choices, missing } = threadChoices({ area, links, projects, primary, machineLabel });
++  const pinned = usePinnedChoice(area, links, projects);
++  // The row's buttons stay shown while its menu is open.
++  const shown = cn(props.className, open && "opacity-100");
 +
 +  return (
 +    <Popover
 +      open={open}
 +      onOpenChange={(next) => {
 +        setOpen(next);
-+        if (!next) {
-+          setChosen(null);
-+          setForProject(null);
-+          setPath("");
-+          setAdding(false);
-+        }
++        if (!next) setAdding(false);
 +      }}
 +    >
-+      <PopoverTrigger
-+        render={
++      {pinned ? (
++        <>
 +          <SidebarHeaderIconButton
-+            label={`New thread in ${area.name}`}
-+            className={props.className}
-+          />
-+        }
++            label={`New thread in ${pinned.label}`}
++            className={shown}
++            disabled={busy}
++            onClick={() => void start(pinned.target)}
++          >
++            <PlusIcon />
++          </SidebarHeaderIconButton>
++          <PopoverTrigger
++            render={
++              <button
++                type="button"
++                aria-label={`Other places in ${area.name}`}
++                title={`Other places in ${area.name}`}
++                className={cn(
++                  "-ml-0.5 flex h-7 w-4 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++                  shown,
++                )}
++              />
++            }
++          >
++            <ChevronDownIcon className="size-3" />
++          </PopoverTrigger>
++        </>
++      ) : (
++        <PopoverTrigger
++          render={
++            <SidebarHeaderIconButton label={`New thread in ${area.name}`} className={shown} />
++          }
++        >
++          <PlusIcon />
++        </PopoverTrigger>
++      )}
++      <PopoverPopup
++        side="right"
++        align="start"
++        width="lg"
++        padding="compact"
++        aria-label={`New thread in ${area.name}`}
 +      >
-+        <PlusIcon />
-+      </PopoverTrigger>
-+      <PopoverPopup side="right" align="start" width="lg" padding="compact" aria-label={`New thread in ${area.name}`}>
 +        {adding ? (
 +          <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
 +        ) : (
-+        <div className="flex flex-col gap-1">
-+          <p className="px-2 pt-1 pb-1 text-[12px] font-medium text-muted-foreground">
-+            New thread in {area.name}
-+          </p>
-+          {reachable.length > 1 ? (
-+            <div className="flex flex-wrap gap-1 px-1 pb-1">
-+              {reachable.map((e) => (
-+                <button
-+                  key={e.environmentId}
-+                  type="button"
-+                  onClick={() => {
-+                    setChosen(e.environmentId);
-+                    setPath("");
-+                  }}
-+                  className={cn(
-+                    "flex h-7 items-center gap-1.5 rounded-md border px-2 text-[12px]",
-+                    e.environmentId === environmentId
-+                      ? "border-foreground/20 bg-accent text-foreground"
-+                      : "border-transparent text-muted-foreground hover:bg-accent",
-+                  )}
-+                >
-+                  <EnvironmentMachineIcon kind={machines.get(e.environmentId) ?? "server"} className="size-3.5" />
-+                  {e.environmentId === primary ? `This computer` : e.label}
-+                </button>
-+              ))}
-+            </div>
-+          ) : null}
-+          {target ? null : (
-+            <>
-+              {suggested.map((s) => (
-+                <Row
-+                  key={s.key}
-+                  icon={<FolderIcon className="size-3.5" />}
-+                  label={s.label}
-+                  detail={s.detail}
-+                  disabled={busy}
-+                  onClick={() => void go(s.folder, s.planProjectId, false)}
-+                />
-+              ))}
-+              {others.map((u) => (
-+                <Row
-+                  key={u.link.projectId}
-+                  icon={<FolderIcon className="size-3.5" />}
-+                  label={
-+                    area.projects.find((p) => p.id === u.link.planProjectId)?.name ?? lastPart(u.folder)
-+                  }
-+                  detail={u.folder}
-+                  disabled={busy}
-+                  onClick={() => void go(u.folder, u.link.planProjectId, false)}
-+                />
-+              ))}
-+              {missing.map((p) => (
-+                <Row
-+                  key={p.id}
-+                  icon={<FolderPlusIcon className="size-3.5" />}
-+                  label={p.name}
-+                  detail="Choose its folder"
-+                  disabled={busy}
-+                  onClick={() => {
-+                    setForProject(p.id);
-+                    setPath("");
-+                    window.requestAnimationFrame(() => pathRef.current?.focus());
-+                  }}
-+                />
-+              ))}
-+            </>
-+          )}
-+          <div className="mt-1 flex flex-col gap-1 border-t border-border/60 px-1 pt-2">
-+            <p className="px-1 text-[11.5px] text-muted-foreground">
-+              {target ? `Folder for ${target.name}` : "Another folder"}
-+              {environment && !here ? ` on ${environment.label}` : ""}
-+            </p>
-+            <div className="flex items-center gap-1">
-+              <input
-+                ref={pathRef}
-+                value={path}
-+                onChange={(event) => setPath(event.currentTarget.value)}
-+                onKeyDown={(event) => {
-+                  if (event.key === "Enter" && typedFolder) {
-+                    event.preventDefault();
-+                    void go(typedFolder, target?.id ?? null, canSave && save);
-+                  }
-+                }}
-+                placeholder={platform === "Win32" ? "C:\\Users\\…  or  ~/" : "~/projects/…"}
-+                aria-label="Folder"
-+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-[12px] outline-none focus:ring-1 focus:ring-ring/70"
-+              />
-+              {dialog ? (
-+                <button
-+                  type="button"
-+                  title="Choose a folder"
-+                  aria-label="Choose a folder"
-+                  disabled={busy}
-+                  onClick={() =>
-+                    void dialog(path || area.folder).then((picked) => {
-+                      if (picked) void go(picked, target?.id ?? null, canSave && save);
-+                    })
-+                  }
-+                  className="flex size-8 shrink-0 items-center justify-center rounded-md border border-input text-muted-foreground hover:bg-accent hover:text-foreground"
-+                >
-+                  <FolderOpenIcon className="size-4" />
-+                </button>
-+              ) : null}
-+            </div>
-+            {browse.isBrowsing ? (
-+              <div className="flex max-h-56 flex-col overflow-y-auto">
-+                {entries.map((entry) => (
-+                  <Row
-+                    key={entry.fullPath}
-+                    icon={<FolderIcon className="size-3.5" />}
-+                    label={entry.name}
-+                    onClick={() => setPath(`${entry.fullPath}${separator}`)}
-+                  />
-+                ))}
-+                {listing.error ? (
-+                  <p className="px-2 py-1 text-[11.5px] text-muted-foreground">{listing.error}</p>
-+                ) : null}
-+              </div>
-+            ) : (
-+              <p className="px-1 text-[11.5px] text-muted-foreground">
-+                Type a path to browse {here ? "this computer" : (environment?.label ?? "the machine")}.
-+              </p>
-+            )}
-+            {canSave && typedFolder ? (
-+              <label className="flex items-center gap-2 px-1 text-[11.5px] text-muted-foreground">
-+                <input type="checkbox" checked={save} onChange={(event) => setSave(event.currentTarget.checked)} />
-+                {saveLabel}
-+              </label>
-+            ) : null}
-+            {typedFolder ? (
-+              <button
-+                type="button"
-+                disabled={busy}
-+                onClick={() => void go(typedFolder, target?.id ?? null, canSave && save)}
-+                className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-+              >
-+                Start in {lastPart(typedFolder)}
-+                <CornerDownLeftIcon className="size-3.5" />
-+              </button>
-+            ) : null}
-+            {target ? (
-+              <button
-+                type="button"
-+                onClick={() => setForProject(null)}
-+                className="h-7 rounded-md text-[12px] text-muted-foreground hover:bg-accent"
-+              >
-+                Back
-+              </button>
-+            ) : null}
-+          </div>
-+          {target ? null : (
-+            <div className="mt-1 border-t border-border/60 px-1 pt-1">
-+              <Row
-+                icon={<MonitorSmartphoneIcon className="size-3.5" />}
-+                label="Add a computer"
-+                detail="Run threads on another of your computers"
-+                onClick={() => setAdding(true)}
-+              />
-+            </div>
-+          )}
-+        </div>
++          <ThreadPlaces
++            heading={`New thread in ${area.name}`}
++            choices={choices}
++            missing={missing}
++            busy={busy}
++            onStart={(target) =>
++              void start(target).then((started) => {
++                if (started) setOpen(false);
++              })
++            }
++            onPick={(planProjectId) => {
++              setOpen(false);
++              pickFolderFor(area, planProjectId, primary, onLinked);
++            }}
++            onAddComputer={() => setAdding(true)}
++            pinned={pinned?.key ?? null}
++            onPin={(choice) => {
++              // The "+" and its chevron swap which one opens this menu, so it closes, and says what changed.
++              setOpen(false);
++              setPin(
++                area.id,
++                choice
++                  ? { environmentId: choice.target.environmentId, folder: choice.target.folder }
++                  : null,
++              );
++              toastManager.add({
++                type: "success",
++                title: choice
++                  ? `Pinned ${choice.label}`
++                  : `Unpinned ${pinned?.label ?? "the folder"}`,
++                description: choice
++                  ? `+ next to ${area.name} starts a thread there. The arrow next to it opens the other places.`
++                  : `+ next to ${area.name} asks where again.`,
++              });
++            }}
++          />
 +        )}
 +      </PopoverPopup>
 +    </Popover>
@@ -1182,10 +1652,10 @@ index 0000000000..77ac3e1517
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..c9481a8817
+index 0000000000..1e9d4b62e5
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,349 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, newest first: no pinned, working or settled shelves. A thread belongs to the area its T3 project
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
@@ -1196,7 +1666,7 @@ index 0000000000..c9481a8817
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import { useRouter } from "@tanstack/react-router";
 +import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon } from "lucide-react";
-+import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
 +
 +import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 +import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
@@ -1212,79 +1682,41 @@ index 0000000000..c9481a8817
 +import { SidebarThreadHeader } from "./SidebarThreadHeader";
 +import { usePendingPairing } from "./PacedMindAddComputer";
 +import {
-+  folderKey,
 +  NewThreadInArea,
++  usePinnedChoice,
 +  useStartInArea,
 +  type PlanArea,
 +  type PlanLink,
 +} from "./PacedMindNewThread";
++import { AreaMark, makeAreaOf, usePlan } from "./pacedmindPlan";
++import { PacedMindModeSwitch } from "./PacedMindModeSwitch";
++import { PacedMindTaskStart } from "./PacedMindTaskStart";
 +import { isElectron } from "../../env";
 +
 +const COLLAPSED_KEY = "pacedmind:execute:collapsed";
 +/** Threads an area shows before "Show more". */
 +const FIRST_ROWS = 8;
 +
-+// All lucide icons load as one chunk, only once an area has an icon (as ProjectFavicon does).
-+const LucideAreaIcon = lazy(() =>
-+  import("../../lib/lucideIconByName").then(({ lucideIconByName }) => ({
-+    default: function LucideAreaIcon(props: { name: string; color: string }) {
-+      return createElement(lucideIconByName(props.name) ?? FolderIcon, {
-+        className: "size-4",
-+        style: { color: props.color },
-+        strokeWidth: 1.75,
-+      });
-+    },
-+  })),
-+);
-+
-+function inside(root: string, folder: string): boolean {
-+  return root === folder || root.startsWith(`${folder}/`);
-+}
-+
-+interface Plan {
-+  areas: PlanArea[];
-+  links: PlanLink[];
-+}
-+
-+/**
-+ * The plan's areas and the T3 projects linked to them, read when the list shows, every half minute, when the window
-+ * comes back and after a thread starts somewhere new (`reload`).
-+ */
-+function usePlan(): { plan: Plan | null; reload: () => void } {
-+  const [plan, setPlan] = useState<Plan | null>(null);
-+  const [asked, setAsked] = useState(0);
-+  useEffect(() => {
-+    let live = true;
-+    const load = () =>
-+      fetch("/api/execute/plan", { cache: "no-store" })
-+        .then((response) => (response.ok ? response.json() : null))
-+        .then((body: Partial<Plan> | null) => {
-+          if (live && body?.areas) setPlan({ areas: body.areas, links: body.links ?? [] });
-+        })
-+        .catch(() => {});
-+    void load();
-+    const timer = window.setInterval(load, 30_000);
-+    window.addEventListener("focus", load);
-+    return () => {
-+      live = false;
-+      window.clearInterval(timer);
-+      window.removeEventListener("focus", load);
-+    };
-+  }, [asked]);
-+  return { plan, reload: () => setAsked((n) => n + 1) };
-+}
-+
-+/** An area without threads: one click starts one in its folder on this computer. */
-+function EmptyArea({ area, onLinked }: { area: PlanArea; onLinked: () => void }) {
++/** An area without threads: one click starts one in its pinned folder, else its folder on this computer. */
++function EmptyArea(props: {
++  area: PlanArea;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  onLinked: () => void;
++}) {
++  const { area, onLinked } = props;
 +  const primary = usePrimaryEnvironmentId();
 +  const { start, busy } = useStartInArea(area, onLinked);
++  const pinned = usePinnedChoice(area, props.links, props.projects);
 +  return (
 +    <button
 +      type="button"
-+      disabled={!primary || busy}
-+      onClick={() =>
-+        primary && void start({ environmentId: primary, folder: area.folder, planProjectId: null, save: false })
-+      }
++      disabled={(!primary && !pinned) || busy}
++      onClick={() => {
++        if (pinned) void start(pinned.target);
++        else if (primary)
++          void start({ environmentId: primary, folder: area.folder, planProjectId: null });
++      }}
 +      className="flex h-[30px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover disabled:hover:bg-transparent"
 +    >
 +      {busy ? "Starting…" : "No threads"}
@@ -1321,42 +1753,18 @@ index 0000000000..c9481a8817
 +  threads: EnvironmentThreadShell[];
 +}
 +
-+function AreaMark({ area }: { area: PlanArea }) {
-+  if (area.picture) {
-+    return (
-+      <img
-+        src={`/api/areas/${encodeURIComponent(area.id)}/picture?v=${encodeURIComponent(area.picture)}`}
-+        alt=""
-+        width={16}
-+        height={16}
-+        draggable={false}
-+        className="size-4 shrink-0 rounded-[3px] object-cover"
-+      />
-+    );
-+  }
-+  if (area.icon) {
-+    return (
-+      <span className="flex size-4 shrink-0 items-center justify-center">
-+        <Suspense fallback={<FolderIcon className="size-4" style={{ color: area.color }} />}>
-+          <LucideAreaIcon name={area.icon} color={area.color} />
-+        </Suspense>
-+      </span>
-+    );
-+  }
-+  return (
-+    <span className="flex size-4 shrink-0 items-center justify-center rounded bg-foreground/[0.06]">
-+      <span className="size-1.5 rounded-full" style={{ background: area.color }} />
-+    </span>
-+  );
-+}
-+
 +/** What a thread waits for, as a dot: you (an approval or a question), or itself (running). */
 +function ThreadDot({ thread }: { thread: EnvironmentThreadShell }) {
 +  if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
 +    return <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Waiting for you" />;
 +  }
 +  const status = thread.runtime?.status;
-+  if (status === "running" || status === "starting" || status === "preparing" || status === "queued") {
++  if (
++    status === "running" ||
++    status === "starting" ||
++    status === "preparing" ||
++    status === "queued"
++  ) {
 +    return (
 +      <span
 +        className="size-1.5 shrink-0 animate-pulse rounded-full bg-muted-foreground"
@@ -1389,22 +1797,7 @@ index 0000000000..c9481a8817
 +
 +  const groups = useMemo(() => {
 +    const projectByKey = new Map(projects.map((p) => [`${p.environmentId}:${p.id}`, p]));
-+    const areaById = new Map((areas ?? []).map((a) => [a.id, a]));
-+    const linked = new Map(links.map((l) => [`${l.environmentId}:${l.projectId}`, l.areaId]));
-+    const folders = (areas ?? []).flatMap((area) =>
-+      area.folders.map((folder) => ({ area, folder: folderKey(folder) })),
-+    );
-+    // The longest folder wins: a project folder inside another area's workspace is that project's area.
-+    folders.sort((a, b) => b.folder.length - a.folder.length);
-+    const areaOf = (project: EnvironmentProject | undefined): PlanArea | null => {
-+      if (!project) return null;
-+      const link = linked.get(`${project.environmentId}:${project.id}`);
-+      if (link) return areaById.get(link) ?? null;
-+      // The plan's folders are this computer's: another machine's paths say nothing.
-+      if (!project.workspaceRoot || project.environmentId !== primaryEnvironmentId) return null;
-+      const root = folderKey(project.workspaceRoot);
-+      return folders.find((f) => inside(root, f.folder))?.area ?? null;
-+    };
++    const areaOf = makeAreaOf(areas ?? [], links, primaryEnvironmentId);
 +    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
 +    const visible = filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent)
 +      .filter((t) => t.deletedAt === null)
@@ -1438,7 +1831,10 @@ index 0000000000..c9481a8817
 +    }
 +    const areaGroups = [...byArea.values()];
 +    // While searching, only the groups with a match.
-+    return [...(words.length ? areaGroups.filter((g) => g.threads.length) : areaGroups), ...others.values()];
++    return [
++      ...(words.length ? areaGroups.filter((g) => g.threads.length) : areaGroups),
++      ...others.values(),
++    ];
 +  }, [areas, links, projects, threads, delegatedUnderParent, query, primaryEnvironmentId]);
 +
 +  const openThread = (thread: EnvironmentThreadShell) => {
@@ -1451,11 +1847,13 @@ index 0000000000..c9481a8817
 +
 +  return (
 +    <>
++      <PacedMindTaskStart areas={areas} links={links} projects={projects} onLinked={reload} />
 +      <SidebarChromeHeader isElectron={isElectron} />
 +      <SidebarContent
 +        className="min-h-full"
 +        fixedHeader={
-+          <SidebarGroup className="z-[1] md:pt-3 md:pb-[18px]">
++          <SidebarGroup className="z-[1] gap-2 md:pt-2 md:pb-[18px]">
++            <PacedMindModeSwitch />
 +            <SidebarThreadHeader
 +              hasProjects={false}
 +              projectScope={null}
@@ -1499,7 +1897,11 @@ index 0000000000..c9481a8817
 +                      onClick={() => toggleCollapsed(group.key)}
 +                      className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
 +                    >
-+                      {shut ? <ChevronRightIcon className="size-3" /> : <ChevronDownIcon className="size-3" />}
++                      {shut ? (
++                        <ChevronRightIcon className="size-3" />
++                      ) : (
++                        <ChevronDownIcon className="size-3" />
++                      )}
 +                    </button>
 +                    <button
 +                      type="button"
@@ -1529,11 +1931,18 @@ index 0000000000..c9481a8817
 +                    <div className="ml-7 flex flex-col gap-px border-l border-sidebar-border pl-2">
 +                      {rows.length === 0 ? (
 +                        group.area ? (
-+                          <EmptyArea area={group.area} onLinked={reload} />
++                          <EmptyArea
++                            area={group.area}
++                            links={links}
++                            projects={projects}
++                            onLinked={reload}
++                          />
 +                        ) : null
 +                      ) : (
 +                        rows.map((thread) => {
-+                          const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++                          const key = scopedThreadKey(
++                            scopeThreadRef(thread.environmentId, thread.id),
++                          );
 +                          const active = key === activeKey;
 +                          return (
 +                            <div key={key} className="group/thread relative">
@@ -1555,7 +1964,11 @@ index 0000000000..c9481a8817
 +                                type="button"
 +                                aria-label={`Archive ${thread.title}`}
 +                                title="Archive"
-+                                onClick={() => void archiveThread(scopeThreadRef(thread.environmentId, thread.id))}
++                                onClick={() =>
++                                  void archiveThread(
++                                    scopeThreadRef(thread.environmentId, thread.id),
++                                  )
++                                }
 +                                className="absolute top-[5px] right-1 flex size-5 items-center justify-center rounded text-sidebar-muted-foreground opacity-0 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100"
 +                              >
 +                                <ArchiveIcon className="size-3.5" />
@@ -1568,11 +1981,16 @@ index 0000000000..c9481a8817
 +                        <button
 +                          type="button"
 +                          onClick={() =>
-+                            setExpanded((current) => ({ ...current, [group.key]: !current[group.key] }))
++                            setExpanded((current) => ({
++                              ...current,
++                              [group.key]: !current[group.key],
++                            }))
 +                          }
 +                          className="flex h-[26px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
 +                        >
-+                          {expanded[group.key] ? "Show less" : `Show ${all.length - FIRST_ROWS} more`}
++                          {expanded[group.key]
++                            ? "Show less"
++                            : `Show ${all.length - FIRST_ROWS} more`}
 +                        </button>
 +                      ) : null}
 +                    </div>
@@ -1585,6 +2003,214 @@ index 0000000000..c9481a8817
 +      </SidebarContent>
 +      <SidebarChromeFooter />
 +    </>
++  );
++}
+diff --git a/apps/web/src/components/sidebar/PacedMindTaskStart.tsx b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
+new file mode 100644
+index 0000000000..b4241951f3
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
+@@ -0,0 +1,202 @@
++// PacedMind: a task's Execute button (task-detail.tsx there) leaves the task in sessionStorage and switches to
++// Execute (useExecuteTask in mode-switch.tsx); this frame shares the tab's sessionStorage, so it takes the task at
++// once when it's loaded (a storage event) or when it opens. The thread starts in the task's folder: its own on this
++// computer, its project's (here or one used for it on another machine), else its area's. When more than one
++// computer is connected, or nothing tells where, it asks first (the same places as an area's "+").
++
++import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import { useEffect, useState } from "react";
++
++import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
++import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
++import { toastManager } from "../ui/toast";
++import { AddComputer } from "./PacedMindAddComputer";
++import {
++  pickFolderFor,
++  threadChoices,
++  ThreadPlaces,
++  useMachineLabel,
++  useStartInArea,
++  type PlanArea,
++  type PlanLink,
++} from "./PacedMindNewThread";
++
++const EXECUTE_TASK = "pacedmind:execute-task";
++/** An Execute button pressed longer ago than this is stale (the frame was closed meanwhile). */
++const FRESH_FOR_MS = 5 * 60_000;
++
++/** The task's brief for a thread (ExecTaskBrief in PacedMind's src/lib/execute.ts). */
++interface TaskBrief {
++  key: string;
++  title: string;
++  start: {
++    areaId: string | null;
++    planProjectId: string | null;
++    folder: string | null;
++    prompt: string;
++  };
++}
++
++/** The task an Execute button left for this frame, once. */
++function takeTask(): number | null {
++  try {
++    const raw = window.sessionStorage.getItem(EXECUTE_TASK);
++    if (!raw) return null;
++    window.sessionStorage.removeItem(EXECUTE_TASK);
++    const left = JSON.parse(raw) as { taskId?: unknown; at?: unknown };
++    if (typeof left.taskId !== "number" || !Number.isSafeInteger(left.taskId)) return null;
++    if (typeof left.at !== "number" || Date.now() - left.at > FRESH_FOR_MS) return null;
++    return left.taskId;
++  } catch {
++    return null;
++  }
++}
++
++/** The task to start a thread for: taken when this mounts and whenever PacedMind's page leaves another. */
++function useTaskToStart(): [number | null, () => void] {
++  const [taskId, setTaskId] = useState<number | null>(null);
++  useEffect(() => {
++    const take = () => {
++      const id = takeTask();
++      if (id !== null) setTaskId(id);
++    };
++    take();
++    const onStorage = (event: StorageEvent) => {
++      if (
++        event.storageArea === window.sessionStorage &&
++        event.key === EXECUTE_TASK &&
++        event.newValue
++      )
++        take();
++    };
++    window.addEventListener("storage", onStorage);
++    return () => window.removeEventListener("storage", onStorage);
++  }, []);
++  return [taskId, () => setTaskId(null)];
++}
++
++/** Starts the threads that tasks' Execute buttons ask for, asking where when it can't tell. */
++export function PacedMindTaskStart(props: {
++  areas: ReadonlyArray<PlanArea> | null;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  onLinked: () => void;
++}) {
++  const [taskId, done] = useTaskToStart();
++  const [brief, setBrief] = useState<TaskBrief | null>(null);
++
++  // The task's brief, once the plan's areas are there to place it.
++  useEffect(() => {
++    if (taskId === null || props.areas === null) return;
++    let live = true;
++    fetch(`/api/execute/tasks/${taskId}`, { cache: "no-store" })
++      .then(async (response) => {
++        if (!response.ok) throw new Error((await response.text()) || "That task couldn't be read.");
++        return (await response.json()) as TaskBrief;
++      })
++      .then((read) => {
++        if (live) setBrief(read);
++      })
++      .catch((error: unknown) => {
++        if (!live) return;
++        done();
++        toastManager.add({
++          type: "error",
++          title: "Couldn't start a thread for the task",
++          description: error instanceof Error ? error.message : String(error),
++        });
++      });
++    return () => {
++      live = false;
++    };
++  }, [taskId, props.areas]);
++
++  if (!brief || props.areas === null) return null;
++  return (
++    <TaskStart
++      key={brief.key}
++      brief={brief}
++      area={props.areas.find((a) => a.id === brief.start.areaId) ?? null}
++      links={props.links}
++      projects={props.projects}
++      onLinked={props.onLinked}
++      onDone={() => {
++        setBrief(null);
++        done();
++      }}
++    />
++  );
++}
++
++function TaskStart(props: {
++  brief: TaskBrief;
++  area: PlanArea | null;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  onLinked: () => void;
++  onDone: () => void;
++}) {
++  const { brief, area, links, projects, onLinked } = props;
++  const primary = usePrimaryEnvironmentId();
++  const { environments } = useEnvironments();
++  const machineLabel = useMachineLabel();
++  const { start, busy } = useStartInArea(area, onLinked);
++  const [adding, setAdding] = useState(false);
++  const { choices, missing } = threadChoices({
++    area,
++    links,
++    projects,
++    primary,
++    machineLabel,
++    planProjectId: brief.start.planProjectId,
++    taskFolder: brief.start.folder
++      ? { label: `${brief.key} folder`, folder: brief.start.folder }
++      : null,
++  });
++  const prompt = brief.start.prompt;
++  // Asks where when another computer could take it too, or when nothing says where; else starts at once.
++  const [asking] = useState(environments.length > 1 || choices.length === 0);
++
++  useEffect(() => {
++    if (asking) return;
++    const first = choices[0]!;
++    void start({ ...first.target, prompt }).finally(props.onDone);
++    // Once per task: the choices are read when it arrives.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, []);
++
++  return (
++    <Dialog
++      open={asking}
++      onOpenChange={(open) => {
++        if (!open) props.onDone();
++      }}
++    >
++      <DialogPopup className="max-w-md">
++        <DialogTitle className="sr-only">Start {brief.key}</DialogTitle>
++        <DialogPanel className="p-2">
++          {adding ? (
++            <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
++          ) : (
++            <ThreadPlaces
++              heading={`Start ${brief.key} · ${brief.title}`}
++              choices={choices}
++              missing={missing}
++              busy={busy}
++              onStart={(target) =>
++                void start({ ...target, prompt }).then((started) => {
++                  if (started) props.onDone();
++                })
++              }
++              onPick={(planProjectId) => {
++                props.onDone();
++                pickFolderFor(area, planProjectId, primary, onLinked, prompt);
++              }}
++              onAddComputer={() => setAdding(true)}
++            />
++          )}
++        </DialogPanel>
++      </DialogPopup>
++    </Dialog>
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -1620,23 +2246,26 @@ index dd41ddd2a0..a3f808e416 100644
      <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
        <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
 diff --git a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
-index e400e03d27..458443006a 100644
+index e400e03d27..bab831b812 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
-@@ -8,6 +8,7 @@ import {
+@@ -8,6 +8,8 @@ import {
  } from "react";
  
  import { cn } from "~/lib/utils";
 +import { isPacedMind } from "~/pacedmind";
++import { PacedMindIcon } from "./PacedMindIcon";
  import { Button } from "../ui/button";
  import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-@@ -58,8 +59,16 @@ export function SidebarThreadHeader({
+@@ -57,9 +59,17 @@ export function SidebarThreadHeader({
+     : "New thread";
  
    return (
-     <div className="flex items-center gap-1">
+-    <div className="flex items-center gap-1">
 -      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
 -        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
++    <div className={cn("flex items-center gap-1", isPacedMind && "gap-1.5")}>
 +      <div
 +        className={cn(
 +          "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70",
@@ -1650,7 +2279,7 @@ index e400e03d27..458443006a 100644
          <SidebarInput
            ref={searchInputRef}
            nativeInput
-@@ -78,7 +87,10 @@ export function SidebarThreadHeader({
+@@ -78,7 +88,10 @@ export function SidebarThreadHeader({
                ? `sidebar-thread-search-result-${activeSearchResultIndex}`
                : undefined
            }
@@ -1662,6 +2291,275 @@ index e400e03d27..458443006a 100644
          />
          {isSearching ? (
            <Button
+@@ -105,26 +118,40 @@ export function SidebarThreadHeader({
+             </SidebarHeaderIconButton>
+           </>
+         ) : null}
+-        <SidebarHeaderIconButton
+-          label="New thread"
+-          tooltip={
+-            showNewThreadInProjectHint ? (
+-              <span className="flex flex-col gap-0.5">
+-                <span>{newThreadLabel}</span>
+-                <span className="text-muted-foreground">
+-                  New thread in current project: Shift+click
+-                  {newThreadInProjectShortcutLabel ? ` (${newThreadInProjectShortcutLabel})` : ""}
++        {isPacedMind ? (
++          // PacedMind's new-task button beside its search (src/components/sidebar.tsx there): bordered, raised.
++          <button
++            type="button"
++            aria-label="New thread"
++            title={newThreadLabel}
++            disabled={newThreadDisabled}
++            onClick={onNewThread}
++            className="flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-md border border-(--pacedmind-line2) bg-(--pacedmind-raised) text-(--pacedmind-fg2) hover:bg-(--sidebar-row-hover) disabled:cursor-default disabled:opacity-50"
++          >
++            <PacedMindIcon name="pen" size={15} />
++          </button>
++        ) : (
++          <SidebarHeaderIconButton
++            label="New thread"
++            tooltip={
++              showNewThreadInProjectHint ? (
++                <span className="flex flex-col gap-0.5">
++                  <span>{newThreadLabel}</span>
++                  <span className="text-muted-foreground">
++                    New thread in current project: Shift+click
++                    {newThreadInProjectShortcutLabel ? ` (${newThreadInProjectShortcutLabel})` : ""}
++                  </span>
+                 </span>
+-              </span>
+-            ) : (
+-              newThreadLabel
+-            )
+-          }
+-          disabled={newThreadDisabled}
+-          onClick={onNewThread}
+-        >
+-          <SquarePenIcon />
+-        </SidebarHeaderIconButton>
++              ) : (
++                newThreadLabel
++              )
++            }
++            disabled={newThreadDisabled}
++            onClick={onNewThread}
++          >
++            <SquarePenIcon />
++          </SidebarHeaderIconButton>
++        )}
+       </div>
+     </div>
+   );
+diff --git a/apps/web/src/components/sidebar/pacedmindAreaIntent.ts b/apps/web/src/components/sidebar/pacedmindAreaIntent.ts
+new file mode 100644
+index 0000000000..225ec3e66d
+--- /dev/null
++++ b/apps/web/src/components/sidebar/pacedmindAreaIntent.ts
+@@ -0,0 +1,45 @@
++// PacedMind: a new thread for an area (or a task) whose folder is picked in T3's own "Add project" palette (any
++// connected machine, its folders browsed there). The palette's project, existing or new, is linked to the area before
++// its thread opens, with the task's brief as its message when there is one (CommandPalette.tsx calls takeAreaIntent
++// from its new-thread handler).
++
++import type { ScopedProjectRef } from "@t3tools/contracts";
++
++import { openCommandPalette } from "../../commandPaletteBus";
++import { useCommandPaletteStore } from "../../commandPaletteStore";
++
++export interface AreaIntent {
++  /** Links the picked folder's project to the area (and project) in PacedMind. */
++  readonly link: (ref: ScopedProjectRef) => Promise<void>;
++  /** The new thread's composer text: a task's brief, from its Execute button. */
++  readonly prompt?: string | undefined;
++}
++
++let pending: AreaIntent | null = null;
++
++/** Opens T3's "Add project" palette for a thread in an area; the intent lasts while the palette is open. */
++export function pickFolderForArea(intent: AreaIntent): void {
++  pending = intent;
++  openCommandPalette({ open: "add-project" });
++  if (!useCommandPaletteStore.getState().open) {
++    pending = null;
++    return;
++  }
++  const stop = useCommandPaletteStore.subscribe((state) => {
++    if (state.open) return;
++    pending = null;
++    stop();
++  });
++}
++
++/** Whether the open palette picks a folder for an area: it then always starts a new thread. */
++export function hasAreaIntent(): boolean {
++  return pending !== null;
++}
++
++/** The area intent, once: the first project the palette starts a thread in is the one picked. */
++export function takeAreaIntent(): AreaIntent | null {
++  const intent = pending;
++  pending = null;
++  return intent;
++}
+diff --git a/apps/web/src/components/sidebar/pacedmindPlan.tsx b/apps/web/src/components/sidebar/pacedmindPlan.tsx
+new file mode 100644
+index 0000000000..c51d3b942b
+--- /dev/null
++++ b/apps/web/src/components/sidebar/pacedmindPlan.tsx
+@@ -0,0 +1,152 @@
++// PacedMind: the plan's areas as Execute shows them, shared by the thread list (PacedMindSidebar.tsx) and the thread's
++// header (ChatHeader.tsx): which area a T3 project belongs to, and the area's mark (its picture, its icon or its dot,
++// as AreaMark draws it in PacedMind's own sidebar).
++
++import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import { FolderIcon } from "lucide-react";
++import { createElement, lazy, Suspense, useSyncExternalStore } from "react";
++
++import { cn } from "~/lib/utils";
++import { usePrimaryEnvironmentId } from "../../state/environments";
++import { folderKey, type PlanArea, type PlanLink } from "./PacedMindNewThread";
++
++export interface Plan {
++  areas: PlanArea[];
++  links: PlanLink[];
++}
++
++// One copy for the whole page, read while anything shows it: at first, every half minute, when the window comes back
++// and after a thread starts somewhere new (`reload`).
++let shared: Plan | null = null;
++const listeners = new Set<() => void>();
++
++function load(): void {
++  fetch("/api/execute/plan", { cache: "no-store" })
++    .then((response) => (response.ok ? response.json() : null))
++    .then((body: Partial<Plan> | null) => {
++      if (!body?.areas) return;
++      shared = { areas: body.areas, links: body.links ?? [] };
++      for (const listener of listeners) listener();
++    })
++    .catch(() => {});
++}
++
++let timer: number | null = null;
++
++function subscribe(listener: () => void): () => void {
++  listeners.add(listener);
++  if (listeners.size === 1) {
++    load();
++    timer = window.setInterval(load, 30_000);
++    window.addEventListener("focus", load);
++  }
++  return () => {
++    listeners.delete(listener);
++    if (listeners.size === 0) {
++      if (timer !== null) window.clearInterval(timer);
++      timer = null;
++      window.removeEventListener("focus", load);
++    }
++  };
++}
++
++/** The plan's areas and the T3 projects linked to them. */
++export function usePlan(): { plan: Plan | null; reload: () => void } {
++  const plan = useSyncExternalStore(
++    subscribe,
++    () => shared,
++    () => null,
++  );
++  return { plan, reload: load };
++}
++
++function inside(root: string, folder: string): boolean {
++  return root === folder || root.startsWith(`${folder}/`);
++}
++
++/**
++ * The area a T3 project belongs to: the one it's linked to, else the one whose folder holds it (the longest folder
++ * wins: a project folder inside another area's workspace is that project's area). The plan's folders are this
++ * computer's, so another machine's paths say nothing.
++ */
++export function makeAreaOf(
++  areas: ReadonlyArray<PlanArea>,
++  links: ReadonlyArray<PlanLink>,
++  primary: string | null,
++): (project: EnvironmentProject | null | undefined) => PlanArea | null {
++  const areaById = new Map(areas.map((a) => [a.id, a]));
++  const linked = new Map(links.map((l) => [`${l.environmentId}:${l.projectId}`, l.areaId]));
++  const folders = areas.flatMap((area) =>
++    area.folders.map((folder) => ({ area, folder: folderKey(folder) })),
++  );
++  folders.sort((a, b) => b.folder.length - a.folder.length);
++  return (project) => {
++    if (!project) return null;
++    const link = linked.get(`${project.environmentId}:${project.id}`);
++    if (link) return areaById.get(link) ?? null;
++    if (!project.workspaceRoot || project.environmentId !== primary) return null;
++    const root = folderKey(project.workspaceRoot);
++    return folders.find((f) => inside(root, f.folder))?.area ?? null;
++  };
++}
++
++// All lucide icons load as one chunk, only once an area has an icon (as ProjectFavicon does).
++const LucideAreaIcon = lazy(() =>
++  import("../../lib/lucideIconByName").then(({ lucideIconByName }) => ({
++    default: function LucideAreaIcon(props: { name: string; color: string }) {
++      return createElement(lucideIconByName(props.name) ?? FolderIcon, {
++        className: "size-4",
++        style: { color: props.color },
++        strokeWidth: 1.75,
++      });
++    },
++  })),
++);
++
++/** An area's picture, its icon in its colour, or its dot: PacedMind's AreaMark. */
++export function AreaMark({ area }: { area: PlanArea }) {
++  if (area.picture) {
++    return (
++      <img
++        src={`/api/areas/${encodeURIComponent(area.id)}/picture?v=${encodeURIComponent(area.picture)}`}
++        alt=""
++        width={16}
++        height={16}
++        draggable={false}
++        className="size-4 shrink-0 rounded-[3px] object-cover"
++      />
++    );
++  }
++  if (area.icon) {
++    return (
++      <span className="flex size-4 shrink-0 items-center justify-center">
++        <Suspense fallback={<FolderIcon className="size-4" style={{ color: area.color }} />}>
++          <LucideAreaIcon name={area.icon} color={area.color} />
++        </Suspense>
++      </span>
++    );
++  }
++  return (
++    <span className="flex size-4 shrink-0 items-center justify-center rounded bg-foreground/[0.06]">
++      <span className="size-1.5 rounded-full" style={{ background: area.color }} />
++    </span>
++  );
++}
++
++/**
++ * A thread's mark in its header: its project's area's mark, else a plain folder in the muted icon colour (as
++ * PacedMind's page headers draw theirs), never T3's generated favicon.
++ */
++export function PacedMindProjectMark(props: { project: EnvironmentProject; className?: string }) {
++  const { plan } = usePlan();
++  const primary = usePrimaryEnvironmentId();
++  const area = plan ? makeAreaOf(plan.areas, plan.links, primary)(props.project) : null;
++  if (area) return <AreaMark area={area} />;
++  return (
++    <FolderIcon
++      aria-hidden
++      strokeWidth={1.75}
++      className={cn("size-4 shrink-0 text-muted-foreground", props.className)}
++    />
++  );
++}
 diff --git a/apps/web/src/composerPlaceholder.ts b/apps/web/src/composerPlaceholder.ts
 index 9bce08d6a9..921684accf 100644
 --- a/apps/web/src/composerPlaceholder.ts
@@ -1763,7 +2661,7 @@ index 2467d89091..33427a5469 100644
        window.removeEventListener("storage", handleStorageChange);
      };
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..fa2995e4e6 100644
+index 771c714b1f..0fba564414 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -1778,7 +2676,7 @@ index 771c714b1f..fa2995e4e6 100644
  }
  
  @theme inline {
-@@ -1277,6 +1277,130 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1277,140 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -1818,6 +2716,12 @@ index 771c714b1f..fa2995e4e6 100644
 +  --sidebar-row-selected: #e6e6ec;
 +  --sidebar-border: #e3e3e8;
 +  --sidebar-stage-fade: #f5f5f6;
++  /* PacedMind's strong and fg2 text, raised surface and line2, for its controls drawn here (the mode switch, the
++     new thread button). */
++  --pacedmind-strong: #202026;
++  --pacedmind-fg2: #41414c;
++  --pacedmind-raised: #fafafb;
++  --pacedmind-line2: #d6d6de;
 +  --terminal-cursor: #172f6f;
 +  --terminal-selection-background: rgb(23 47 111 / 18%);
 +
@@ -1854,6 +2758,10 @@ index 771c714b1f..fa2995e4e6 100644
 +    --sidebar-row-selected: #101012;
 +    --sidebar-border: #121214;
 +    --sidebar-stage-fade: #010101;
++    --pacedmind-strong: #ededef;
++    --pacedmind-fg2: #d4d4d8;
++    --pacedmind-raised: #08080a;
++    --pacedmind-line2: #17171a;
 +    --terminal-cursor: #95abd9;
 +    --terminal-selection-background: rgb(149 171 217 / 25%);
 +  }
@@ -1911,10 +2819,10 @@ index 771c714b1f..fa2995e4e6 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..2091eaf399
+index 0000000000..5dfb2354fb
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,157 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows.
 +
@@ -1971,27 +2879,75 @@ index 0000000000..2091eaf399
 +const PACEDMIND_SIDEBAR_KEY = "pacedmind:sidebar";
 +const THREAD_SIDEBAR_WIDTH_KEY = "chat_thread_sidebar_width";
 +
++// PacedMind's bounds for its sidebar (SIDEBAR_MIN and SIDEBAR_MAX there), which the thread list keeps too.
++export const PACEDMIND_SIDEBAR_MIN = 200;
++export const PACEDMIND_SIDEBAR_MAX = 480;
++const clampPacedMindWidth = (width: number) =>
++  Math.round(Math.min(PACEDMIND_SIDEBAR_MAX, Math.max(PACEDMIND_SIDEBAR_MIN, width)));
++
++function readPacedMindSidebarWidth(raw: string | null): number {
++  try {
++    const stored = JSON.parse(raw ?? "null") as { width?: unknown } | null;
++    return typeof stored?.width === "number" ? clampPacedMindWidth(stored.width) : 240;
++  } catch {
++    return 240;
++  }
++}
++
++/** PacedMind's sidebar width, which the thread list takes; null outside PacedMind. */
++export function pacedmindSidebarWidth(): number | null {
++  if (!isPacedMind) return null;
++  try {
++    return readPacedMindSidebarWidth(window.localStorage.getItem(PACEDMIND_SIDEBAR_KEY));
++  } catch {
++    return 240;
++  }
++}
++
 +/** The thread list takes PacedMind's sidebar width, so switching between Plan and Execute keeps the page in place. */
 +export function adoptPacedMindSidebarWidth(): void {
-+  if (!isPacedMind) return;
++  const width = pacedmindSidebarWidth();
++  if (width === null) return;
 +  try {
-+    const stored = JSON.parse(window.localStorage.getItem(PACEDMIND_SIDEBAR_KEY) ?? "null") as {
-+      width?: unknown;
-+    } | null;
-+    const width = typeof stored?.width === "number" ? stored.width : 240;
-+    window.localStorage.setItem(THREAD_SIDEBAR_WIDTH_KEY, JSON.stringify(Math.round(width)));
++    window.localStorage.setItem(THREAD_SIDEBAR_WIDTH_KEY, JSON.stringify(width));
 +  } catch {}
++}
++
++/**
++ * Calls `onChange` with PacedMind's sidebar width when it's dragged in Plan, while this frame stays loaded behind
++ * it (a storage event: the same origin, another window).
++ */
++export function onPacedMindSidebarWidth(onChange: (width: number) => void): () => void {
++  if (!isPacedMind) return () => {};
++  const onStorage = (event: StorageEvent) => {
++    if (event.key === PACEDMIND_SIDEBAR_KEY) onChange(readPacedMindSidebarWidth(event.newValue));
++  };
++  window.addEventListener("storage", onStorage);
++  return () => window.removeEventListener("storage", onStorage);
 +}
 +
 +/** A width the thread list is dragged to becomes PacedMind's sidebar width too. */
 +export function sharePacedMindSidebarWidth(width: number): void {
 +  if (!isPacedMind) return;
 +  try {
-+    const stored: unknown = JSON.parse(window.localStorage.getItem(PACEDMIND_SIDEBAR_KEY) ?? "null");
++    const stored: unknown = JSON.parse(
++      window.localStorage.getItem(PACEDMIND_SIDEBAR_KEY) ?? "null",
++    );
 +    const base = stored && typeof stored === "object" ? stored : { hidden: false };
-+    const next = { ...base, width: Math.round(Math.min(480, Math.max(200, width))) };
++    const next = { ...base, width: clampPacedMindWidth(width) };
 +    window.localStorage.setItem(PACEDMIND_SIDEBAR_KEY, JSON.stringify(next));
 +  } catch {}
++}
++
++/** Asks PacedMind's page to switch modes (its mode-stage.tsx takes this frame's messages). */
++export function requestPacedMindMode(mode: "plan" | "execute"): void {
++  if (!isPacedMind || window.parent === window) return;
++  window.parent.postMessage({ pacedmind: "mode", mode }, window.location.origin);
++}
++
++/** PacedMind's words for its own controls drawn here, in its language (its <html lang>). */
++export function pacedmindWord(en: string, pl: string): string {
++  return hostRoot()?.lang === "pl" ? pl : en;
 +}
 +
 +/** Brings PacedMind's @font-face rules (Geist, Geist Mono) into this document, so the default stacks find them. */
@@ -2011,7 +2967,10 @@ index 0000000000..2091eaf399
 +    for (const rule of Array.from(list)) {
 +      if (!rule.cssText.startsWith("@font-face")) continue;
 +      rules.push(
-+        rule.cssText.replace(/url\("([^"]+)"\)/g, (_, src: string) => `url("${new URL(src, base).href}")`),
++        rule.cssText.replace(
++          /url\("([^"]+)"\)/g,
++          (_, src: string) => `url("${new URL(src, base).href}")`,
++        ),
 +      );
 +    }
 +  }
@@ -2051,3 +3010,27 @@ index 83847db8c0..50227d529d 100644
      assetsInclude: ["**/*.wasm"],
      plugins: [
        bootstrapTitlePlugin(),
+diff --git a/packages/client-runtime/src/work-log/toolPresentation.ts b/packages/client-runtime/src/work-log/toolPresentation.ts
+index b9b4d46411..dfe3658786 100644
+--- a/packages/client-runtime/src/work-log/toolPresentation.ts
++++ b/packages/client-runtime/src/work-log/toolPresentation.ts
+@@ -108,6 +108,10 @@ function activitySource(value: unknown): ToolActivitySource | undefined {
+   return { key, name, kind, ...(icon ? { icon } : {}) };
+ }
+ 
++// PacedMind gives Claude and Codex threads Cua Driver (an MCP server named `cua-driver`) for computer use: its calls
++// read as computer use, like Codex's own.
++const CUA_DRIVER_SOURCE_KEY = "mcp:cua-driver";
++
+ export function extractToolActivityPresentation(
+   payloadValue: unknown,
+ ): ExtractedToolActivityPresentation {
+@@ -118,6 +122,8 @@ export function extractToolActivityPresentation(
+       ? payload.toolSurface
+       : retainedSource?.kind === "computer" || retainedSource?.kind === "browser"
+         ? retainedSource.kind
++        : retainedSource?.key === CUA_DRIVER_SOURCE_KEY
++          ? ("computer" as const)
+         : payload?.type === "dynamic_tool"
+           ? dynamicToolSurface(
+               typeof payload.toolName === "string" ? payload.toolName : undefined,

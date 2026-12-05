@@ -31,6 +31,7 @@ import { MarkdownEditor } from "./markdown-editor";
 import { AnswerForm, Gallery, ReportBody, RequestChangesForm, SessionPlan, SessionReport, sameText } from "./report";
 import { Button, IconButton, Menu, cx, useAction } from "./ui";
 import { FloatTaskButton } from "./float-task-button";
+import { useExecuteTask } from "./mode-switch";
 
 /** "in a terminal", "in the Claude app" or "in Claude Code on the web". */
 const placeOf = (agent: AgentId, surface: Surface, tx: Translator = createTranslator("en")) =>
@@ -194,6 +195,16 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
           });
         }} />
     </div>
+  );
+  // In the desktop app, Execute runs the agents (T3 Code's threads): the task's sessions start there, where you pick
+  // the computer, the model and the agent, so the planner's own controls for them step aside.
+  const execute = ctx.desktop;
+  const executeTask = useExecuteTask();
+  const executeButton = (
+    <button type="button" onClick={() => executeTask(task.id)} title={tx("Start a thread for {0} in Execute", [task.key])}
+      className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-ctl px-2.5 text-[12px] text-fg hover:bg-hover">
+      <Icon name="play" size={12} /><span>{tx("Execute")}</span>
+    </button>
   );
   const pager = reports.length > 1 && (
     <span className="flex shrink-0 items-center gap-0.5 text-[11.5px] text-mut2">
@@ -452,7 +463,7 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
               </button>}
               items={doerItems} onSelect={chooseDoer} /></> : tx("Session history")}
           </h3>}
-          {agent && <>
+          {agent && !execute && <>
             {chooseComputer && <Prop label={tx("Computer")}>
               <ComputerPicker value={task.deviceId} inherited={project?.deviceId} agent={agent} needs={task.needs} trigger={pv}
                 onChange={(deviceId) => save({ deviceId, modelSettings: null })} />
@@ -481,13 +492,14 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
             </Prop>
           )}
           {/* What its agent needs from the computer its session runs on: PacedMind offers one that has it. */}
-          {agent && (
+          {agent && !execute && (
             <Prop label={tx("Needs")}>
               <NeedsPicker deferred values={task.needs} agent={agent} trigger={pv} empty={tx("None")} onChange={(needs) => save({ needs })} />
             </Prop>
           )}
-          {agent && <Issues items={issues} className="col-start-2 px-2 pb-1" />}
-          {(agent || session) && <Prop label={session && !active ? tx("Last session") : tx("Session")}>
+          {agent && !execute && <Issues items={issues} className="col-start-2 px-2 pb-1" />}
+          {execute ? agent && <Prop label={tx("Session")}><div className="flex items-center px-2">{executeButton}</div></Prop>
+          : (agent || session) && <Prop label={session && !active ? tx("Last session") : tx("Session")}>
             {session ? (
               <a href={`/sessions?s=${session.id}`} className={pv}>
                 <AgentIcon agent={session.agent} size={13} /><span className="shrink-0 whitespace-nowrap">{tx(AGENT_LABEL[session.agent])}</span>
@@ -504,7 +516,7 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
             )}
           </Prop>}
           {/* A row of its own under Start, so Session stays level with the button. */}
-          {agent && !session && trustHint("col-start-2 px-2 pb-1")}
+          {agent && !session && !execute && trustHint("col-start-2 px-2 pb-1")}
           {/* What its sessions used, as their agents reported it. */}
           {hasUse(use) && (
             <Prop label={tx("Usage")}>

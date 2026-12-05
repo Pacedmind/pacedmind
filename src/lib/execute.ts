@@ -61,6 +61,23 @@ export interface ExecuteShareView {
   codes: { id: string; expiresAt: string }[];
 }
 
+/**
+ * Computer use for Execute's agents, as Settings → General shows it (src/server/execute/computer.ts): Cua Driver,
+ * which every Claude and Codex thread there gets to see the screen and use this computer's apps.
+ */
+export interface ComputerUseView {
+  /** Whether there's a driver for this system (Windows on x64 or Arm, macOS). */
+  available: boolean;
+  on: boolean;
+  /** Whether the driver is downloaded and unpacked here. */
+  installed: boolean;
+  installing: boolean;
+  version: string;
+  /** On a Mac the system asks once to let PacedMind use Accessibility and Screen Recording. */
+  platform: "windows" | "mac";
+  problem: string | null;
+}
+
 /** A pairing code for another computer, with the link to paste there for each of this computer's addresses. */
 export interface ExecutePairing {
   /** The code's id in T3 (ExecuteShareView.codes), gone once it's used. */
@@ -68,6 +85,23 @@ export interface ExecutePairing {
   code: string;
   expiresAt: string;
   links: { address: string; kind: "lan" | "tailnet"; url: string }[];
+}
+
+/** A task for Execute (/api/execute/tasks/[id]): attached in a mention, or started from its Execute button. */
+export interface ExecTaskBrief {
+  key: string;
+  title: string;
+  /** The task as a mention attaches it. */
+  text: string;
+  start: {
+    /** Its area (its own, else its project's), or null for an Inbox task. */
+    areaId: string | null;
+    planProjectId: string | null;
+    /** Its own folder on this computer, or null (its project's, then its area's). */
+    folder: string | null;
+    /** The new thread's first message, which you can still change before sending it. */
+    prompt: string;
+  };
 }
 
 /** A task the composer's # and @ offer (/api/execute/tasks). */

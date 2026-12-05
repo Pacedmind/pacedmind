@@ -44,7 +44,7 @@ import {
   type TerminalId,
 } from "@/lib/types";
 
-import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
+import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 
 type Result = { ok: boolean; error?: string; message?: string };
 
@@ -919,6 +919,22 @@ export async function unpairExecuteAction(sessionId: string): Promise<Result & {
     return { ok: false, error: errorOf(e) };
   }
   return done({ ok: true, message: "Disconnected", view: await shareView() });
+}
+
+/* ---------- computer use for Execute's agents (src/server/execute/computer.ts) ---------- */
+
+/**
+ * Lets every Claude and Codex thread in Execute see the screen and use this computer's apps without asking (Cua
+ * Driver, downloaded the first time), or stops it for the threads that start next. Only in this computer's window.
+ */
+export async function setComputerUseAction(on: boolean): Promise<Result & { view?: ComputerUseView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
+  const { setComputerUse } = await import("@/server/execute/computer");
+  const view = await setComputerUse(on);
+  if (view.problem && view.on !== on) return { ok: false, error: view.problem, view };
+  return done({ ok: true, message: on ? "Agents in Execute can use this computer" : "Computer use is off", view });
 }
 
 /* ---------- the account's computers ---------- */
