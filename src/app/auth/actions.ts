@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { createClient } from "@supabase/supabase-js";
 import { isNativeCompanion } from "@/lib/native-client";
-import { MODE, readAuthState, requireAal2, requirePlannerAccess, supabase } from "@/server/supabase";
+import { MODE, forgetVerifiedUser, readAuthState, requireAal2, requirePlannerAccess, supabase } from "@/server/supabase";
 import { supabaseConfig } from "@/server/supabase-config";
 import { nextStep, safeNext, takeNext, withNext } from "@/server/auth-flow";
 import { STEP_UP_REFUSED, refusedStepUp, verifyCode } from "@/server/step-up";
@@ -272,6 +272,8 @@ export async function removeFactorAction(factorId: string, code: string): Promis
   const wrong = await verifyCode(db, code, totp.find((f) => f.id !== factorId)!.id);
   if (wrong) return { ok: false, error: wrong };
   const { error } = await db.auth.mfa.unenroll({ factorId });
+  // The session keeps its token, so the desktop app's minute-old answer from Auth would still list it.
+  forgetVerifiedUser();
   if (error) return { ok: false, error: explain(error.message) };
   refresh();
   return { ok: true, message: "Authenticator removed." };

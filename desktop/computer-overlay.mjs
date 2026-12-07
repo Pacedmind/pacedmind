@@ -1,0 +1,284 @@
+import fs from "node:fs";
+import path from "node:path";
+
+/**
+ * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a soft black
+ * halo under the windows it works in, with a faint arc of the agent's color going round it, cut away wherever another
+ * window lies on top (so the windows you work in stay as they are), and who is acting, above the window. When the agent
+ * looks at the whole desktop, or works in a window that fills a screen, the halo lies along that screen's edges.
+ *
+ * The shim between each agent and Cua Driver (src/server/execute/cua-shim.ts) keeps a file in `activeDir` while the
+ * agent acts and for a moment after: which agent, its windows and the windows on screen. This draws while one is fresh.
+ * Its windows ignore the mouse, never take focus, and are left out of screenshots, so the agent never sees them.
+ *
+ * The desktop app runs it in its main process; `npm run dev` runs it in an Electron process of its own
+ * (scripts/computer-overlay.mjs).
+ */
+
+// The agents' colors, as globals.css has them.
+const COLORS = { claude: "#d97757", codex: "#7b8cff" };
+const NAMES = { claude: "Claude", codex: "Codex" };
+const FALLBACK = "#7b8cff";
+// After an agent's last call, how long it shows: the next step usually comes within it.
+const LINGER_MS = 2500;
+// A call in flight longer than this without a heartbeat is a shim that went away.
+const STALE_MS = 15_000;
+const FADE_MS = 350;
+// How far a halo reaches past its window, for the screens next to it.
+const REACH = 200;
+// This overlay's windows, and any other PacedMind's (the desktop app's and a development server's): never windows that
+// cover the agent's.
+const TITLE = "PacedMind computer use";
+
+const page = () => `<!doctype html><html><head><meta charset="utf-8"><title>${TITLE}</title><style>
+:root{--c:${FALLBACK}}
+@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;pointer-events:none;user-select:none}
+.fade{position:fixed;inset:0;opacity:0;transition:opacity ${FADE_MS}ms ease}
+.on .fade{opacity:1}
+.cover{position:absolute;inset:0}
+.halo{position:absolute;border-radius:8px;box-shadow:0 0 0 1px rgba(0,0,0,.92),0 0 44px 18px rgba(0,0,0,.86),0 0 170px 64px rgba(0,0,0,.58)}
+.ring{position:absolute;border-radius:9px;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 300deg,color-mix(in srgb,var(--c) 12%,transparent) 330deg,color-mix(in srgb,var(--c) 38%,transparent) 352deg,transparent 360deg);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 7s linear infinite}
+.edge{display:none;position:absolute;inset:0}
+.edge.show{display:block}
+.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
+.arc{position:absolute;inset:0;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 300deg,color-mix(in srgb,var(--c) 12%,transparent) 330deg,color-mix(in srgb,var(--c) 38%,transparent) 352deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 7s linear infinite}
+@keyframes spin{to{--a:360deg}}
+.pill{position:absolute;display:none;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;background:rgba(12,12,14,.9);color:#f4f4f5;font:500 12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;white-space:nowrap;transform:translateX(-50%);box-shadow:0 6px 22px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.06)}
+.pill.show{display:flex}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--c);opacity:.85;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.arc,.ring,.dot{animation:none}}
+</style></head><body><div class="fade"><div id="wins"></div><div class="edge" id="edge"><div class="shade"></div><div class="arc"></div></div><div class="pill" id="pill"><span class="dot"></span><span id="t"></span></div></div>
+<script>
+(function(){
+  var wins=document.getElementById("wins"),edge=document.getElementById("edge"),pill=document.getElementById("pill"),drawn="";
+  function px(v){return v+"px";}
+  function place(el,r,by){el.style.left=px(r.x-by);el.style.top=px(r.y-by);el.style.width=px(r.w+2*by);el.style.height=px(r.h+2*by);}
+  // Per window its halo and arc, inside one layer per window lying on top of it, each with that window cut out.
+  function draw(halos){
+    wins.textContent="";
+    for(var i=0;i<halos.length;i++){
+      var r=halos[i],host=wins,halo=document.createElement("div"),ring=document.createElement("div");
+      halo.className="halo";ring.className="ring";place(halo,r,0);place(ring,r,1);
+      for(var j=0;j<r.cuts.length;j++){
+        var c=r.cuts[j],cover=document.createElement("div");cover.className="cover";
+        cover.style.clipPath='path(evenodd,"M-99999 -99999H99999V99999H-99999Z M'+c.x+" "+c.y+"h"+c.w+"v"+c.h+"h"+(-c.w)+'Z")';
+        host.appendChild(cover);host=cover;
+      }
+      host.appendChild(halo);host.appendChild(ring);
+    }
+  }
+  window.pm=function(s){document.documentElement.style.setProperty("--c",s.color);document.body.classList.toggle("on",!!s.on);edge.classList.toggle("show",!!s.edge);
+    var key=JSON.stringify(s.halos);if(key!==drawn){drawn=key;draw(s.halos);}
+    if(s.pill){pill.classList.add("show");pill.style.left=px(s.pill.x);pill.style.top=px(s.pill.y);document.getElementById("t").textContent=s.label;}else pill.classList.remove("show");};
+})();
+</script></body></html>`;
+
+/** The latest agent acting on this computer, as its shim describes it, or null. */
+function readActive(activeDir) {
+  let names;
+  try {
+    names = fs.readdirSync(activeDir);
+  } catch {
+    return null;
+  }
+  const now = Date.now();
+  let newest = null;
+  for (const name of names) {
+    if (!/^\d+\.json$/.test(name)) continue;
+    let s;
+    try {
+      s = JSON.parse(fs.readFileSync(path.join(activeDir, name), "utf8"));
+    } catch {
+      continue;
+    }
+    const at = Number(s?.at) || 0;
+    const live = s?.busy ? now - at < STALE_MS : now - at < LINGER_MS;
+    if (!live || (newest && at <= newest.at)) continue;
+    newest = {
+      agent: Object.hasOwn(COLORS, s.agent) ? s.agent : null, at,
+      screen: s.screen !== false,
+      targets: Array.isArray(s.targets) ? s.targets.filter(Number.isFinite) : [],
+      windows: Array.isArray(s.windows) ? s.windows.filter((w) => w && [w.id, w.x, w.y, w.w, w.h].every(Number.isFinite)) : [],
+    };
+  }
+  return newest;
+}
+
+const area = (r) => Math.max(0, r.w) * Math.max(0, r.h);
+function overlap(a, b) {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+  return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y };
+}
+const grow = (r, by) => ({ x: r.x - by, y: r.y - by, w: r.w + 2 * by, h: r.h + 2 * by });
+const local = (r, d) => ({ x: Math.round(r.x - d.x), y: Math.round(r.y - d.y), w: Math.round(r.w), h: Math.round(r.h) });
+
+/**
+ * Watches `activeDir` and shows the halo while an agent acts. `text(name)` says who is using the computer (the agent's
+ * name, or null when it's unknown).
+ */
+export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, interval = 250 }) {
+  const windows = new Map();
+  const sent = new WeakMap();
+  let on = false;
+  let hideTimer = null;
+
+  // Cua's window ids are the system's (HWND on Windows, CGWindowID on macOS), and so are this overlay's.
+  const nativeId = (win) => {
+    try {
+      if (process.platform === "win32") {
+        const handle = win.getNativeWindowHandle();
+        return handle.length >= 8 ? Number(handle.readBigUInt64LE(0)) : handle.readUInt32LE(0);
+      }
+      const match = /^window:(\d+):/.exec(win.getMediaSourceId());
+      return match ? Number(match[1]) : null;
+    } catch {
+      return null;
+    }
+  };
+  // Cua gives pixels on Windows and points (as Electron) on macOS.
+  const toDip = (r) => {
+    if (process.platform !== "win32" || typeof screen.screenToDipRect !== "function") return r;
+    const d = screen.screenToDipRect(null, { x: r.x, y: r.y, width: r.w, height: r.h });
+    return { x: d.x, y: d.y, w: d.width, h: d.height };
+  };
+
+  function ensureWindows() {
+    const displays = screen.getAllDisplays();
+    for (const [id, win] of windows) {
+      if (win.isDestroyed() || !displays.some((d) => d.id === id)) {
+        if (!win.isDestroyed()) win.destroy();
+        windows.delete(id);
+      }
+    }
+    for (const d of displays) {
+      const known = windows.get(d.id);
+      if (known) {
+        known.setBounds(d.bounds);
+        continue;
+      }
+      const win = new BrowserWindow({
+        ...d.bounds, transparent: true, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
+        focusable: false, skipTaskbar: true, hasShadow: false, show: false, fullscreenable: false, enableLargerThanScreen: true,
+        backgroundColor: "#00000000", title: TITLE,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
+      });
+      win.setIgnoreMouseEvents(true);
+      // Left out of screenshots (Windows 10 2004 and later, macOS), so the agent never sees it.
+      win.setContentProtection(true);
+      win.setAlwaysOnTop(true, "screen-saver");
+      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      win.webContents.on("will-navigate", (e) => e.preventDefault());
+      win.webContents.on("did-finish-load", () => {
+        sent.delete(win);
+        tick();
+      });
+      win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page())}`);
+      windows.set(d.id, win);
+    }
+  }
+
+  /** What each screen shows for this agent's state. */
+  function layout(active) {
+    const displays = screen.getAllDisplays();
+    const primary = screen.getPrimaryDisplay();
+    const color = COLORS[active.agent] ?? FALLBACK;
+    const label = text(active.agent ? NAMES[active.agent] : null);
+    const own = new Set([...windows.values()].map(nativeId).filter((id) => id !== null));
+    const shown = active.windows.filter((w) => !own.has(w.id) && w.title !== TITLE).map((w) => ({ ...w, ...toDip(w) }));
+    const targets = active.targets.map((id) => shown.find((w) => w.id === id)).filter(Boolean);
+    // A window over a whole screen, taskbar and all, is nearly always an invisible overlay (other apps' like this one,
+    // input hosts): a maximized window stops at the taskbar. Those don't cover the agent's windows.
+    const overlayLike = (w) => displays.some((d) => area(overlap(w, { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height })) >= d.bounds.width * d.bounds.height - 4 * (d.bounds.width + d.bounds.height));
+    const out = new Map(displays.map((d) => [d.id, { on: true, color, label, edge: active.screen, halos: [], pill: null }]));
+    let pillAt = null;
+    if (!active.screen) {
+      for (const t of targets) {
+        // What lies on top of this window covers its halo too.
+        const above = shown.filter((w) => w.z > t.z && w.id !== t.id && !overlayLike(w) && area(overlap(w, grow(t, REACH))) > 0);
+        for (const d of displays) {
+          const screenArea = d.bounds.width * d.bounds.height;
+          const b = { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height };
+          const visible = area(overlap(t, b));
+          if (visible >= 0.97 * screenArea) {
+            out.get(d.id).edge = true;
+            continue;
+          }
+          if (area(overlap(grow(t, REACH), b)) <= 0) continue;
+          out.get(d.id).halos.push({ ...local(t, b), cuts: above.map((w) => local(w, b)) });
+        }
+        if (!pillAt) {
+          const center = { x: t.x + t.w / 2, y: t.y };
+          const d = screen.getDisplayNearestPoint({ x: Math.round(center.x), y: Math.round(t.y + Math.min(t.h, 40) / 2) });
+          const top = t.y - d.bounds.y >= 44 ? t.y - 38 : t.y + 10;
+          pillAt = { display: d.id, x: Math.round(center.x - d.bounds.x), y: Math.round(top - d.bounds.y) };
+        }
+      }
+    }
+    if (pillAt) out.get(pillAt.display).pill = { x: pillAt.x, y: pillAt.y };
+    else out.get(primary.id).pill = { x: Math.round(primary.bounds.width / 2), y: 12 };
+    return out;
+  }
+
+  const last = new WeakMap();
+  const send = (win, state) => {
+    if (win.isDestroyed()) return;
+    last.set(win, state);
+    const json = JSON.stringify(state);
+    if (sent.get(win) === json) return;
+    sent.set(win, json);
+    win.webContents.executeJavaScript(`window.pm&&window.pm(${json})`).catch(() => sent.delete(win));
+  };
+
+  function tick() {
+    const active = readActive(activeDir);
+    if (active) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+      if (!on) ensureWindows();
+      on = true;
+      const states = layout(active);
+      for (const [id, win] of windows) {
+        if (win.isDestroyed()) continue;
+        // Show desktop (Win+D) and the like minimize every window, this one too: it comes back while the agent acts.
+        if (win.isMinimized()) win.restore();
+        if (!win.isVisible()) win.showInactive();
+        const state = states.get(id);
+        if (state) send(win, state);
+      }
+    } else if (on) {
+      on = false;
+      // Fades out as it was.
+      for (const win of windows.values()) send(win, { ...(last.get(win) ?? { color: FALLBACK, label: "", edge: false, halos: [], pill: null }), on: false });
+      hideTimer = setTimeout(() => {
+        if (on) return;
+        for (const win of windows.values()) if (!win.isDestroyed()) win.hide();
+      }, FADE_MS + 50);
+    }
+  }
+
+  // Screens come and go: windows follow them the next time it shows.
+  const reset = () => {
+    for (const win of windows.values()) if (!win.isDestroyed()) win.destroy();
+    windows.clear();
+    on = false;
+  };
+  screen.on("display-added", reset);
+  screen.on("display-removed", reset);
+  screen.on("display-metrics-changed", reset);
+  const timer = setInterval(tick, interval);
+
+  return {
+    stop() {
+      clearInterval(timer);
+      clearTimeout(hideTimer);
+      screen.off("display-added", reset);
+      screen.off("display-removed", reset);
+      screen.off("display-metrics-changed", reset);
+      for (const win of windows.values()) if (!win.isDestroyed()) win.destroy();
+      windows.clear();
+    },
+  };
+}

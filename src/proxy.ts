@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { COOKIE_OPTIONS, supabaseConfig } from "@/server/supabase-config";
 import { UI_COOKIE, UI_HEADER, isUiKey, startedByApp, uiKey } from "@/server/ui-key";
+import { executeRemotes, remoteSources } from "@/server/execute/remotes";
 
 const WEB = process.env.ORGANIZER_MODE === "web";
 const DEV = process.env.NODE_ENV === "development";
@@ -50,10 +51,35 @@ function contentSecurityPolicy(nonce: string): string {
   ].join("; ");
 }
 
-function withHeaders(res: NextResponse, csp: string): NextResponse {
+/**
+ * Execute's UI (/execute-app/, PacedMind's fork of T3 Code's web app, src/app/execute-app): framed by the Execute
+ * page only, and it talks to T3's server on this computer (127.0.0.1, a port of its own) and runs WebAssembly.
+ */
+const EXECUTE_APP = /^\/execute-app(\/|$)/;
+function executeAppPolicy(nonce: string): string {
+  // The other computers paired with this one, by the addresses Execute's "Add a computer" put there (execute/remotes.ts).
+  const remotes = remoteSources(executeRemotes());
+  const plus = remotes ? ` ${remotes}` : "";
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob: http://127.0.0.1:*${plus}`,
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*${plus}${DEV ? " ws: wss:" : ""}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
+
+function withHeaders(res: NextResponse, csp: string, framedBySelf = false): NextResponse {
   res.headers.set("Content-Security-Policy", csp);
   res.headers.set("X-Content-Type-Options", "nosniff");
-  res.headers.set("X-Frame-Options", "DENY");
+  res.headers.set("X-Frame-Options", framedBySelf ? "SAMEORIGIN" : "DENY");
   // Sign-in links carry one-time codes; never send the URL on.
   res.headers.set("Referrer-Policy", "no-referrer");
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()");
@@ -103,6 +129,7 @@ export async function proxy(request: NextRequest) {
     if (!DESKTOP_OPEN.some((p) => p.test(path)) && !isUiKey(key)) {
       return withHeaders(new NextResponse(LOCKED, { status: 401, headers: { "Content-Type": "text/html; charset=utf-8" } }), csp);
     }
+    if (EXECUTE_APP.test(path)) return withHeaders(NextResponse.next({ request: { headers: forward() } }), executeAppPolicy(nonce), true);
     return withHeaders(NextResponse.next({ request: { headers: forward() } }), csp);
   }
 
@@ -132,7 +159,8 @@ export async function proxy(request: NextRequest) {
     if (path.startsWith("/api/")) return withHeaders(NextResponse.json({ error: "Sign in first" }, { status: 401 }), csp);
     const login = request.nextUrl.clone();
     login.pathname = "/login";
-    login.search = "";
+    // An invitation link comes back once signed in (or after creating an account).
+    login.search = /^\/join\/[0-9a-f]{64}$/.test(path) ? `?next=${encodeURIComponent(path)}` : "";
     return withHeaders(NextResponse.redirect(login), csp);
   }
   const result = withHeaders(response, csp);

@@ -8,6 +8,7 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { createComputerOverlay } from "./computer-overlay.mjs";
 import { createTaskWindows } from "./task-windows.mjs";
 import { nodeExecutable } from "./node-executable.mjs";
 import { registerTaskNoteControls } from "./task-note-controls.mjs";
@@ -29,6 +30,14 @@ function googleCalendarEnv() {
     const value = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "google-calendar-oauth.json"), "utf8"));
     if (typeof value.client_id !== "string" || typeof value.client_secret !== "string") return {};
     return { GOOGLE_CALENDAR_CLIENT_ID: value.client_id, GOOGLE_CALENDAR_CLIENT_SECRET: value.client_secret };
+  } catch { return {}; }
+}
+/** Where Execute's engine is on this computer, as the build recorded it (scripts/build-desktop.mjs); the environment wins. */
+function executeEngineEnv() {
+  if (process.env.ORGANIZER_T3_SERVER?.trim()) return {};
+  try {
+    const value = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "execute-engine.json"), "utf8"));
+    return typeof value.server === "string" && fs.existsSync(value.server) ? { ORGANIZER_T3_SERVER: value.server } : {};
   } catch { return {}; }
 }
 const THEME_COLORS = {
@@ -314,6 +323,7 @@ async function startServer() {
       ORGANIZER_UI_SECRET: UI_KEY,
       ...(dataKeyValue ? { ORGANIZER_DATA_KEY: dataKeyValue } : {}),
       ...googleCalendarEnv(),
+      ...executeEngineEnv(),
       NEXT_TELEMETRY_DISABLED: "1",
     },
     // stdin stays open as a lifeline: the server exits when it closes (see src/instrumentation.ts).
@@ -822,6 +832,11 @@ if (process.argv.includes("--install")) {
     appMenu();
     createTray();
     createWindow();
+    // The glow around the screens while an agent in Execute uses this computer (src/server/execute/computer.ts).
+    createComputerOverlay({
+      BrowserWindow, screen, activeDir: path.join(dataDir(), "cua-driver", "active"),
+      text: (name) => (name ? tx("{0} is using this computer", [name]) : tx("An agent is using this computer")),
+    });
     boot().then(watchSessions);
   });
 }

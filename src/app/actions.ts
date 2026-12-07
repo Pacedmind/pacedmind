@@ -28,6 +28,11 @@ import { changePreferences, type PreferenceChanges } from "@/server/preferences"
 import { approveFolder, isFolderApproval, refuseFolder } from "@/server/folder-requests";
 import { STEP_UP_REFUSED, codeFreshUntil, refusedStepUp, verifyCode } from "@/server/step-up";
 import { MODE, readAuthState, supabase } from "@/server/supabase";
+import { cloudOrigin } from "@/server/supabase-config";
+import { getTranslation } from "@/server/i18n";
+import { confirmWorkEmail, removeWorkEmail, requestWorkEmail } from "@/server/work-email";
+import { CLOUD_ONLY_WORKSPACES, inviteLink } from "@/server/store/shared";
+import { nextColor } from "@/lib/colors";
 import { guardAction as guard } from "@/server/guard";
 import { computerAccessProblem } from "@/server/computer-access";
 import { answerHere, askedHere, withdrawHere } from "@/server/asks";
@@ -39,10 +44,13 @@ import { READ_ONLY_MESSAGE, type BillingPeriod } from "@/lib/billing";
 import { areaPictureProblem } from "@/lib/area-picture";
 import { addDaysStr, dateOnly, dayDiff, fmtDay, parseLocal, timeOf, toDateTimeStr } from "@/lib/dates";
 import {
-  AGENT_LABEL, CONNECT_CARD_COOKIE, LIVE_STATUSES, agentOf, deviceOnline, isLiveSession,
+  AGENT_LABEL, CONNECT_CARD_COOKIE, JOIN_PROMPT_COOKIE, LIVE_STATUSES, WEBHOOK_EVENTS, agentOf, deviceOnline, isLiveSession,
+  type ProfileAvatarSource, type WebhookEvent, type WorkspaceRole,
   type AgentId, type Device, type LaunchRequestKind, type Project, type RemoteStart, type Settings, type Surface,
   type TerminalId,
 } from "@/lib/types";
+
+import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 
 type Result = { ok: boolean; error?: string; message?: string };
 
@@ -641,9 +649,19 @@ export async function createAreaAction(input: { name: string; color: string }): 
   return { ok: true, id: a.id, message: `Created ${a.name} (${a.key})` };
 }
 
+/** Whether you may change or delete an area: your own, or a team workspace's as its owner or admin. */
+async function mayManageArea(id: string): Promise<string | null> {
+  const area = (await repo.listAllAreas()).find((a) => a.id === id);
+  if (!area?.workspaceId) return null;
+  const role = (await repo.listWorkspaces()).find((w) => w.id === area.workspaceId)?.role;
+  return role === "owner" || role === "admin" ? null : "Only the workspace's owners and admins change or delete its areas.";
+}
+
 /** `icon: null` puts the area's dot back. */
 export async function updateAreaAction(id: string, patch: { name?: string; color?: string; icon?: string | null; hidden?: boolean }) {
   await guard();
+  const refusedHere = await mayManageArea(id);
+  if (refusedHere) return { ok: false, error: refusedHere };
   if (patch.icon != null && !isAreaIcon(patch.icon)) return { ok: false, error: "Pick one of the icons" };
   if (patch.hidden !== undefined && typeof patch.hidden !== "boolean") return { ok: false, error: "Choose whether to hide the area." };
   await repo.updateArea(id, { name: patch.name, color: patch.color, icon: patch.icon === undefined ? undefined : areaIconOf(patch.icon), hidden: patch.hidden });
@@ -704,8 +722,10 @@ export async function deleteAreaAction(id: string) {
   if (!a) return { ok: false, error: "Area not found" };
   const own = new Set(projects.filter((p) => p.areaId === id).map((p) => p.id));
   const kept = tasks.filter((t) => t.areaId === id || (t.projectId !== null && own.has(t.projectId))).length;
+  const refusedHere = await mayManageArea(id);
+  if (refusedHere) return { ok: false, error: refusedHere };
   await repo.deleteArea(id);
-  return done({ ok: true, message: kept ? `Deleted ${a.name}. Its tasks moved to the Inbox.` : `Deleted ${a.name}` });
+  return done({ ok: true, message: a.workspaceId ? `Deleted ${a.name} with its tasks` : kept ? `Deleted ${a.name}. Its tasks moved to the Inbox.` : `Deleted ${a.name}` });
 }
 
 const isIdList = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.every((id) => typeof id === "string");
@@ -864,6 +884,75 @@ export async function updateDeviceSettingsAction(patch: {
   // A new command can find a different tool: look again.
   if (patch.claudeCommand || patch.codexCommand) void checkThisDevice(mcpUrl()).catch(() => {});
   return done({ ok: true, message: "Saved" });
+}
+
+/* ---------- Execute on your other computers (src/server/execute/share.ts) ---------- */
+
+/** Why this computer's window can't change what its other computers may do here, or null. */
+async function shareRefusal(): Promise<string | null> {
+  await guard();
+  if (MODE !== "desktop") return "This is set in the PacedMind desktop app.";
+  return computerAccessProblem();
+}
+
+/** What Settings → General shows of Execute for your other computers (for its refresh while it's open). */
+export async function executeShareAction(): Promise<ExecuteShareView | null> {
+  if (await shareRefusal()) return null;
+  const { shareView } = await import("@/server/execute/share");
+  return shareView();
+}
+
+/** Lets your other computers pair with this one and use its Execute, or stops them (closing their connections). */
+export async function setExecuteShareAction(on: boolean): Promise<Result & { view?: ExecuteShareView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
+  const { setShare, shareView } = await import("@/server/execute/share");
+  await setShare(on);
+  return done({ ok: true, message: on ? "Your other computers can pair with this one" : "Closed to your other computers", view: await shareView() });
+}
+
+/** A one-time code (five minutes) and the links to paste on the other computer. */
+export async function pairExecuteAction(): Promise<Result & { pairing?: ExecutePairing }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const { pairingLinks } = await import("@/server/execute/share");
+  try {
+    return { ok: true, pairing: await pairingLinks() };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+/** Signs a paired computer out of this computer's Execute. */
+export async function unpairExecuteAction(sessionId: string): Promise<Result & { view?: ExecuteShareView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof sessionId !== "string" || !/^[\w.:-]{1,128}$/.test(sessionId)) return { ok: false, error: "Unknown computer" };
+  const { revokePairedClient } = await import("@/server/execute/engine");
+  const { shareView } = await import("@/server/execute/share");
+  try {
+    await revokePairedClient(sessionId);
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+  return done({ ok: true, message: "Disconnected", view: await shareView() });
+}
+
+/* ---------- computer use for Execute's agents (src/server/execute/computer.ts) ---------- */
+
+/**
+ * Lets every Claude and Codex thread in Execute see the screen and use this computer's apps without asking (Cua
+ * Driver, downloaded the first time), or stops it for the threads that start next. Only in this computer's window.
+ */
+export async function setComputerUseAction(on: boolean): Promise<Result & { view?: ComputerUseView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
+  const { setComputerUse } = await import("@/server/execute/computer");
+  const view = await setComputerUse(on);
+  if (view.problem && view.on !== on) return { ok: false, error: view.problem, view };
+  return done({ ok: true, message: on ? "Agents in Execute can use this computer" : "Computer use is off", view });
 }
 
 /* ---------- the account's computers ---------- */
@@ -1182,4 +1271,145 @@ export async function importLegacyAction(): Promise<Result> {
   } catch (e) {
     return { ok: false, error: errorOf(e) };
   }
+}
+
+/* ---------- team workspaces (PacedMind Cloud) ---------- */
+
+const ROLE_NAMES = new Set<string>(["owner", "admin", "member"]);
+
+/** Runs a workspace change and refreshes the page; what the database refuses comes back as the message. */
+async function changing<T>(fn: () => Promise<T>, message?: (value: T) => string): Promise<Result & { value?: T }> {
+  await guard();
+  if (!(await usesCloud())) return { ok: false, error: CLOUD_ONLY_WORKSPACES };
+  try {
+    const value = await fn();
+    return done({ ok: true, value, ...(message ? { message: message(value) } : {}) });
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+export async function setProfileAvatarAction(source: ProfileAvatarSource, picture: string | null = null): Promise<Result> {
+  const tx = await getTranslation();
+  return changing(async () => {
+    if (source === "custom") {
+      const problem = typeof picture === "string" ? areaPictureProblem(picture) : "That isn't a picture.";
+      if (problem) throw new Error(tx(problem));
+    } else if ((source !== "google" && source !== "initials") || picture !== null) {
+      throw new Error(tx("Choose how to show your profile picture."));
+    }
+    await repo.setProfileAvatar(source, picture);
+  }, () => tx("Profile picture updated."));
+}
+
+export async function createWorkspaceAction(name: string): Promise<Result & { id?: string }> {
+  if (typeof name !== "string" || !name.trim()) return { ok: false, error: "Give the workspace a name" };
+  const r = await changing(() => repo.createWorkspace(name), (w) => `Created ${w.name}`);
+  return { ok: r.ok, error: r.error, message: r.message, id: r.value?.id };
+}
+
+export async function renameWorkspaceAction(id: string, name: string): Promise<Result> {
+  if (typeof name !== "string" || !name.trim()) return { ok: false, error: "Give the workspace a name" };
+  return changing(() => repo.renameWorkspace(id, name));
+}
+
+/** Invites an email address and answers the invitation's link, which the person who invites sends: PacedMind emails nothing. */
+export async function inviteMemberAction(workspaceId: string, email: string, role: "admin" | "member"): Promise<Result & { link?: string }> {
+  if (typeof email !== "string" || !email.trim()) return { ok: false, error: "Enter their email address" };
+  if (role !== "admin" && role !== "member") return { ok: false, error: "Invite people as admin or member; make an owner from the members." };
+  const r = await changing(() => repo.inviteMember(workspaceId, email, role));
+  return { ok: r.ok, error: r.error, link: r.value ? inviteLink(cloudOrigin(), r.value.token) : undefined };
+}
+
+export async function revokeInviteAction(id: string): Promise<Result> {
+  return changing(() => repo.revokeInvite(id), () => "Invitation withdrawn");
+}
+
+export async function requestWorkEmailAction(email: string): Promise<Result> {
+  const tx = await getTranslation();
+  if (typeof email !== "string" || email.length > 254 || !email.trim()) {
+    return { ok: false, error: tx("Enter a valid work email address.") };
+  }
+  const result = await changing(() => requestWorkEmail(email.trim(), tx.language), () => tx("Verification code sent."));
+  return { ...result, error: result.error ? tx(result.error) : undefined };
+}
+
+export async function confirmWorkEmailAction(email: string, code: string): Promise<Result> {
+  const tx = await getTranslation();
+  if (typeof email !== "string" || email.length > 254 || typeof code !== "string" || code.length > 20) {
+    return { ok: false, error: tx("That verification code is incorrect.") };
+  }
+  const result = await changing(() => confirmWorkEmail(email, code), () => tx("Work email confirmed."));
+  return { ...result, error: result.error ? tx(result.error) : undefined };
+}
+
+export async function removeWorkEmailAction(): Promise<Result> {
+  const tx = await getTranslation();
+  const result = await changing(removeWorkEmail, () => tx("Work email removed."));
+  return { ...result, error: result.error ? tx(result.error) : undefined };
+}
+
+export async function setMemberRoleAction(workspaceId: string, userId: string, role: string): Promise<Result> {
+  if (!ROLE_NAMES.has(role)) return { ok: false, error: "A role is owner, admin or member." };
+  return changing(() => repo.setMemberRole(workspaceId, userId, role as WorkspaceRole));
+}
+
+/** Removes someone, or with your own id leaves the workspace. */
+export async function removeMemberAction(workspaceId: string, userId: string): Promise<Result> {
+  return changing(() => repo.removeMember(workspaceId, userId));
+}
+
+export async function addWorkspaceDomainAction(workspaceId: string, domain: string): Promise<Result> {
+  if (typeof domain !== "string" || !domain.trim()) return { ok: false, error: "Enter a domain like example.com." };
+  return changing(() => repo.addWorkspaceDomain(workspaceId, domain), () => `People at ${domain.trim().replace(/^@/, "").toLowerCase()} can join`);
+}
+
+export async function removeWorkspaceDomainAction(workspaceId: string, domain: string): Promise<Result> {
+  return changing(() => repo.removeWorkspaceDomain(workspaceId, domain));
+}
+
+/** Moves one of your own areas, with its projects and tasks, into a workspace you manage. */
+export async function shareAreaAction(areaId: string, workspaceId: string): Promise<Result> {
+  return changing(() => repo.shareArea(areaId, workspaceId), (n) => `Shared with the team: ${n.projects} projects and ${n.tasks} tasks`);
+}
+
+/** A new area of a workspace (its owners and admins). */
+export async function createWorkspaceAreaAction(workspaceId: string, name: string): Promise<Result & { id?: string }> {
+  if (typeof name !== "string" || !name.trim()) return { ok: false, error: "Give the area a name" };
+  const colors = (await repo.listAreas()).map((a) => a.color);
+  const r = await changing(() => repo.createArea({ name, color: nextColor(colors), workspaceId }), (a) => `Created ${a.name} (${a.key})`);
+  return { ok: r.ok, error: r.error, message: r.message, id: r.value?.id };
+}
+
+/** Adds one of your webhooks (answering its secret, shown once) or changes one. */
+export async function setWebhookAction(input: { workspaceId: string; url: string; events: string[]; id?: string; enabled?: boolean }): Promise<Result & { secret?: string | null }> {
+  const events = Array.isArray(input.events) ? input.events.filter((e): e is WebhookEvent => (WEBHOOK_EVENTS as readonly string[]).includes(e)) : [];
+  if (!events.length) return { ok: false, error: "Choose at least one event." };
+  if (typeof input.url !== "string" || !input.url.trim()) return { ok: false, error: "Enter the webhook's https address." };
+  const r = await changing(() => repo.setWebhook({ workspaceId: input.workspaceId, url: input.url, events, id: input.id, enabled: input.enabled }));
+  return { ok: r.ok, error: r.error, secret: r.value?.secret ?? null };
+}
+
+export async function deleteWebhookAction(id: string): Promise<Result> {
+  return changing(() => repo.deleteWebhook(id), () => "Webhook deleted");
+}
+
+/** Accepts an invitation using one of the signed-in account's confirmed addresses. */
+export async function acceptInviteAction(token: string): Promise<Result> {
+  if (typeof token !== "string") return { ok: false, error: "That invitation link is incomplete." };
+  const r = await changing(() => repo.acceptInvite(token));
+  if (!r.ok) return r;
+  redirect("/today");
+}
+
+/** Not now, for the prompt to join the team workspaces your email domain offers: this browser asks again in 30 days. */
+export async function dismissJoinPromptAction(): Promise<Result> {
+  await guard();
+  (await cookies()).set(JOIN_PROMPT_COOKIE, "1", { path: "/", maxAge: 30 * 24 * 60 * 60, httpOnly: true, sameSite: "lax", secure: MODE === "web" });
+  return done();
+}
+
+/** Joins a workspace that your confirmed email address's domain lets you into. */
+export async function joinWorkspaceAction(id: string): Promise<Result> {
+  return changing(() => repo.joinWorkspace(id), () => "You joined the team");
 }

@@ -31,6 +31,8 @@ import { MarkdownEditor } from "./markdown-editor";
 import { AnswerForm, Gallery, ReportBody, RequestChangesForm, SessionPlan, SessionReport, sameText } from "./report";
 import { Button, IconButton, Menu, cx, useAction } from "./ui";
 import { FloatTaskButton } from "./float-task-button";
+import { useExecuteTask } from "./mode-switch";
+import { PersonMark, assignable, useTaskPerson } from "./people";
 
 /** "in a terminal", "in the Claude app" or "in Claude Code on the web". */
 const placeOf = (agent: AgentId, surface: Surface, tx: Translator = createTranslator("en")) =>
@@ -114,6 +116,11 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
   const [newLabel, setNewLabel] = useState("");
   const area = ctx.areas.find((a) => a.id === task.areaId) ?? null;
   const project = ctx.projects.find((p) => p.id === task.projectId) ?? null;
+  const people = assignable(task, ctx);
+  // A team workspace's task stays in that workspace; your own can go anywhere, a shared area too.
+  const stays = (x: { workspaceId: string | null }) => !task.workspaceId || x.workspaceId === task.workspaceId;
+  const assignee = useTaskPerson(task.assigneeId, task.workspaceId, ctx);
+  const author = useTaskPerson(task.workspaceId ? task.authorId : null, task.workspaceId, ctx);
   const related = ctx.projects.find((p) => p.id === task.relatedProjectId) ?? null;
   const session = ctx.sessions[task.id] ?? null;
   const use = ctx.agentUse?.[task.id];
@@ -194,6 +201,16 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
           });
         }} />
     </div>
+  );
+  // In the desktop app with Execute, it runs the agents (T3 Code's threads): the task's sessions start there, where you
+  // pick the computer, the model and the agent, so the planner's own controls for them step aside.
+  const execute = !!ctx.execute;
+  const executeTask = useExecuteTask();
+  const executeButton = (
+    <button type="button" onClick={() => executeTask(task.id)} title={tx("Start a thread for {0} in Execute", [task.key])}
+      className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-ctl px-2.5 text-[12px] text-fg hover:bg-hover">
+      <Icon name="play" size={12} /><span>{tx("Execute")}</span>
+    </button>
   );
   const pager = reports.length > 1 && (
     <span className="flex shrink-0 items-center gap-0.5 text-[11.5px] text-mut2">
@@ -391,12 +408,13 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
           )}
           <Prop label={tx("Area")}>
             <Menu trigger={<button type="button" className={pv}>{area ? <AreaMark area={area} size={14} dot={8} /> : <Icon name="inbox" size={14} />}{area?.name ?? tx("Inbox")}</button>}
-              items={[{ value: null as string | null, label: tx("Inbox, no area") }, ...ctx.areas.map((a) => ({ value: a.id as string | null, label: a.name, icon: <AreaMark area={a} size={14} dot={8} /> }))]}
+              items={[...(task.workspaceId ? [] : [{ value: null as string | null, label: tx("Inbox, no area") }]),
+                ...ctx.areas.filter(stays).map((a) => ({ value: a.id as string | null, label: a.name, icon: <AreaMark area={a} size={14} dot={8} /> }))]}
               onSelect={(v) => save({ areaId: v, ...(project && project.areaId !== v ? { projectId: null } : {}) })} />
           </Prop>
           <Prop label={tx("Project")}>
             <Menu trigger={<button type="button" className={cx(pv, !project && "text-mut2")}><Icon name="layers" size={14} />{project?.name ?? tx("Add to project")}</button>}
-              items={[{ value: null as string | null, label: tx("No project") }, ...ctx.projects.map((p) => ({ value: p.id as string | null, label: p.name }))]}
+              items={[{ value: null as string | null, label: tx("No project") }, ...ctx.projects.filter(stays).map((p) => ({ value: p.id as string | null, label: p.name }))]}
               onSelect={(v) => save({ projectId: v, modelSettings: null, ...(v ? { areaId: ctx.projects.find((p) => p.id === v)?.areaId ?? task.areaId } : {}) })} />
           </Prop>
           {/* Outside a project, a task can still be about one: its page lists it under Related, and it counts nowhere there. */}
@@ -425,6 +443,25 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
               items={doerItems}
               onSelect={chooseDoer} />
           </Prop>
+          {task.workspaceId && <Prop label={tx("Created by")}>
+            <span className="inline-flex min-h-7 items-center gap-1.5 px-2 text-[12.5px] text-fg2">
+              {author && <PersonMark userId={author.avatarId} name={author.name} email={author.email} size={16} />}
+              {author ? (author.you ? tx("You") : author.name) : tx("Unknown author")}
+            </span>
+          </Prop>}
+          {/* Who among the people: a member of the task's team workspace, or for your own task you. */}
+          {people.length > 0 && <Prop label={tx("Assignee")}>
+            <Menu width={260}
+              trigger={<button type="button" disabled={pending} aria-label={tx("Change assignee")} className={cx(pv, !assignee && "text-mut2")}>
+                {assignee ? <PersonMark userId={assignee.avatarId} name={assignee.name || tx("You")} email={assignee.email} size={16} /> : <Icon name="user" size={14} />}
+                {assignee ? (assignee.you ? tx("You") : assignee.name) : tx("Nobody")}
+              </button>}
+              items={[{ value: null as string | null, label: tx("Nobody") }, ...people.map((p) => ({
+                value: p.userId as string | null, label: p.userId === ctx.people?.me ? tx("You") : p.name, hint: p.email,
+                icon: <PersonMark userId={p.userId} name={p.name || tx("You")} email={p.email} size={16} />,
+              }))]}
+              onSelect={(v) => save({ assigneeId: v })} />
+          </Prop>}
           <Prop label={tx("Labels")}>
             <div className="flex min-h-7 flex-wrap items-center gap-1.5 px-2">
               {task.labels.map((l) => (
@@ -452,7 +489,7 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
               </button>}
               items={doerItems} onSelect={chooseDoer} /></> : tx("Session history")}
           </h3>}
-          {agent && <>
+          {agent && !execute && <>
             {chooseComputer && <Prop label={tx("Computer")}>
               <ComputerPicker value={task.deviceId} inherited={project?.deviceId} agent={agent} needs={task.needs} trigger={pv}
                 onChange={(deviceId) => save({ deviceId, modelSettings: null })} />
@@ -481,13 +518,14 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
             </Prop>
           )}
           {/* What its agent needs from the computer its session runs on: PacedMind offers one that has it. */}
-          {agent && (
+          {agent && !execute && (
             <Prop label={tx("Needs")}>
               <NeedsPicker deferred values={task.needs} agent={agent} trigger={pv} empty={tx("None")} onChange={(needs) => save({ needs })} />
             </Prop>
           )}
-          {agent && <Issues items={issues} className="col-start-2 px-2 pb-1" />}
-          {(agent || session) && <Prop label={session && !active ? tx("Last session") : tx("Session")}>
+          {agent && !execute && <Issues items={issues} className="col-start-2 px-2 pb-1" />}
+          {execute ? agent && <Prop label={tx("Session")}><div className="flex items-center px-2">{executeButton}</div></Prop>
+          : (agent || session) && <Prop label={session && !active ? tx("Last session") : tx("Session")}>
             {session ? (
               <a href={`/sessions?s=${session.id}`} className={pv}>
                 <AgentIcon agent={session.agent} size={13} /><span className="shrink-0 whitespace-nowrap">{tx(AGENT_LABEL[session.agent])}</span>
@@ -504,7 +542,7 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
             )}
           </Prop>}
           {/* A row of its own under Start, so Session stays level with the button. */}
-          {agent && !session && trustHint("col-start-2 px-2 pb-1")}
+          {agent && !session && !execute && trustHint("col-start-2 px-2 pb-1")}
           {/* What its sessions used, as their agents reported it. */}
           {hasUse(use) && (
             <Prop label={tx("Usage")}>

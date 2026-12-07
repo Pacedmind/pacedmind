@@ -10,7 +10,9 @@ import {
   connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
+  executeShareAction, pairExecuteAction, setComputerUseAction, setExecuteShareAction, unpairExecuteAction,
 } from "@/app/actions";
+import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import {
   changePasswordAction, deleteAccountAction, removeFactorAction, sendDeletionLinkAction, signOutAction, signOutEverywhereAction,
 } from "@/app/auth/actions";
@@ -36,6 +38,7 @@ import { AreaWorkspace } from "../area-workspace";
 import { useExecution } from "../execution-context";
 import { FolderField } from "../folder-field";
 import { PushSettings, type PushDevice } from "../push-settings";
+import { ProfileAvatarSettings, type ProfileAvatarView } from "../profile-avatar-settings";
 import { ThemeSelector } from "../theme";
 import { TaskNoteColorSettings } from "../task-note-colors";
 import { Button, Dot, Menu, Segmented, Switch, cx, toast, useAction } from "../ui";
@@ -48,6 +51,7 @@ const TOOL_GROUPS = (tx: Translator): [string, string[]][] => ([
   [tx("Projects"), ["list_projects", "get_project", "create_project", "update_project", "delete_project", "reorder_tasks"]],
   [tx("Tasks"), ["list_tasks", "get_task", "create_task", "create_tasks", "update_task", "bulk_update_tasks", "connect_tasks", "disconnect_tasks", "delete_task"]],
   [tx("Calendar"), ["list_events", "create_event", "update_event", "delete_event", "get_agenda", "reschedule_day"]],
+  [tx("Team workspaces"), ["list_workspaces", "create_workspace", "get_workspace", "invite_member", "update_member", "remove_member", "set_workspace_domain", "remove_workspace_domain", "share_area", "list_webhooks", "set_webhook", "delete_webhook"]],
   [tx("Computers"), ["list_computers", "set_folder"]],
   [tx("Task notes"), ["list_task_note_displays", "show_task_note"]],
   [tx("Sessions"), ["list_sessions", "start_session", "close_session", "request_changes", "get_next_task", "start_task", "attach_image", "report_progress", "ask_user", "finish_task"]],
@@ -170,7 +174,7 @@ function ComputersLink() {
 }
 
 const PAGE_ICON: Record<SettingsSection, IconName> = {
-  account: "user", plan: "creditCard", security: "shield", computers: "laptop", data: "database",
+  account: "user", plan: "creditCard", security: "shield", team: "users", computers: "laptop", data: "database",
   appearance: "palette", notifications: "bell", planning: "calendar", calendar: "calendar", preferences: "target", "hidden-projects": "moon",
   computer: "laptop", sessions: "terminal", projects: "folder", mcp: "plug",
 };
@@ -248,13 +252,14 @@ export interface AccountView {
 }
 
 /** Settings → Account: signing in or out, the account's computers, deleting it. */
-export function AccountSettings({ account, devices, thisDeviceId }: {
+export function AccountSettings({ account, devices, thisDeviceId, avatar }: {
   /** The signed-in account; null without one, when the desktop app keeps this computer's own data. */
   account: AccountView | null;
   /** The computers signed in to the account, this one first. */
   devices: Device[];
   /** This computer's id in the account's list; null in the web app, or until it registered. */
   thisDeviceId: string | null;
+  avatar?: ProfileAvatarView | null;
 }) {
   const tx = useTranslation();
   const { run, pending } = useAction();
@@ -281,6 +286,11 @@ export function AccountSettings({ account, devices, thisDeviceId }: {
         <Button size="sm" onClick={() => confirm(tx("Sign out everywhere, including here?")) && run(() => signOutEverywhereAction())}>{tx("Sign out all")}</Button>
       </Row>
     </Section>
+
+    {avatar && <Section title={tx("Profile picture")}
+      note={tx("Your teammates can see this picture. PacedMind uses your Google profile photo by default when one is available.")}>
+      <ProfileAvatarSettings {...avatar} email={account.email} />
+    </Section>}
 
     {/* A summary: the Computers page shows each computer's agents and sessions, and manages them. */}
     <Section title={tx("Computers")} action={<ComputersLink />}
@@ -731,11 +741,15 @@ function PreferenceRow({ preference: p }: { preference: Preference }) {
 }
 
 /** Settings → This computer → General: its name, launch requests from elsewhere, and the agents it found. */
-export function ComputerSettings({ device, account, found }: {
+export function ComputerSettings({ device, account, found, execute = null, computerUse = null }: {
   device: DeviceSettings;
   account: boolean;
   /** This computer, with what it found of Claude Code and Codex. */
   found: Device;
+  /** Execute for your other computers; null where this computer has no Execute. */
+  execute?: ExecuteShareView | null;
+  /** Computer use for Execute's agents; null where this computer has no Execute or no driver for its system. */
+  computerUse?: ComputerUseView | null;
 }) {
   const tx = useTranslation();
   const { run } = useAction();
@@ -769,7 +783,146 @@ export function ComputerSettings({ device, account, found }: {
         </Row>
       ))}
     </Section>
+
+    {computerUse && <ComputerUseSection initial={computerUse} />}
+    {execute && <ExecuteShareSection initial={execute} />}
   </>;
+}
+
+/**
+ * Computer use for Execute's agents: Cua Driver, which every Claude and Codex thread there gets to see the screen and
+ * use this computer's apps without asking (src/server/execute/computer.ts).
+ */
+function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
+  const tx = useTranslation();
+  const { pending, run } = useAction();
+  const [view, setView] = useState(initial);
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setView(initial);
+  }
+  const toggle = (on: boolean) => run(async () => {
+    const r = await setComputerUseAction(on);
+    if (r.view) setView(r.view);
+    return r;
+  });
+  const state = pending || view.installing
+    ? (view.installed ? tx("Saving…") : tx("Downloading Cua Driver…"))
+    : view.on ? tx("On: Claude and Codex threads can see the screen and use apps") : tx("Off");
+  return (
+    <Section title={tx("Computer use")}
+      note={tx("Agents in Execute (Claude and Codex) can see this computer's screen, click, type and open apps, without asking you each time. It works through Cua Driver (open source, MIT), which PacedMind downloads from its GitHub releases by itself the first time and checks. On unless you switch it off here. Threads that started before keep what they had; new ones follow this switch.")}>
+      <Row label={tx("Computer use")}>
+        <span className="flex-1 text-[12.5px] text-fg3">{state}</span>
+        <Switch on={view.on} label={tx("Let Execute's agents use this computer")} onChange={toggle} />
+      </Row>
+      {view.problem && <Hint>{view.problem}</Hint>}
+      {view.on && view.platform === "mac" && (
+        <Hint>{tx("The first time an agent uses it, macOS asks to let PacedMind use Accessibility and Screen Recording (System Settings → Privacy & Security). Allow both, then start the thread again.")}</Hint>
+      )}
+      {view.on && (
+        <Hint>{tx("System prompts (administrator rights, installing software) stay yours to answer, and signed-in browser profiles stay out of reach. Cua Driver {0}.", [view.version])}</Hint>
+      )}
+    </Section>
+  );
+}
+
+/**
+ * Execute for your other computers: they pair once with a code from here, then reach this computer's engine over
+ * the private network (src/server/execute/share.ts).
+ */
+function ExecuteShareSection({ initial }: { initial: ExecuteShareView }) {
+  const tx = useTranslation();
+  const { pending, run } = useAction();
+  const [view, setView] = useState(initial);
+  const [pairing, setPairing] = useState<ExecutePairing | null>(null);
+  // The page read it again (a refresh): take what it says.
+  const [seen, setSeen] = useState(initial);
+  if (seen !== initial) {
+    setSeen(initial);
+    setView(initial);
+  }
+  // While a code waits, look whether the other computer used it (or it ran out).
+  useEffect(() => {
+    if (!pairing) return;
+    const timer = setInterval(async () => {
+      const next = await executeShareAction().catch(() => null);
+      if (next) setView(next);
+      if (next && !next.codes.some((c) => c.id === pairing.id)) {
+        setPairing(null);
+        toast(next.paired.length > view.paired.length ? tx("Paired") : tx("The code ran out"));
+      } else if (Date.parse(pairing.expiresAt) < Date.now()) {
+        setPairing(null);
+      }
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [pairing, tx, view.paired.length]);
+
+  const toggle = (on: boolean) => run(async () => {
+    const r = await setExecuteShareAction(on);
+    if (r.view) setView(r.view);
+    if (!on) setPairing(null);
+    return r;
+  });
+  const pair = () => run(async () => {
+    const r = await pairExecuteAction();
+    if (r.pairing) setPairing(r.pairing);
+    return r;
+  });
+  const unpair = (sessionId: string, label: string) => confirm(tx("Disconnect {0} from Execute here? It needs a new code to come back.", [label])) && run(async () => {
+    const r = await unpairExecuteAction(sessionId);
+    if (r.view) setView(r.view);
+    return r;
+  });
+  const where = view.addresses.length
+    ? view.addresses.map((a) => `${a.address}:${view.port}${a.kind === "tailnet" ? " (Tailscale)" : ""}`).join(", ")
+    : tx("No private network address found");
+
+  return (
+    <Section title={tx("Execute on your other computers")}
+      note={tx("Your other computers can start and follow Execute's threads here: the agents run on this computer, in its folders. They pair once with a code from this page and connect over your own network (Wi-Fi, a LAN or Tailscale), never from the internet.")}>
+      <Row label={tx("Other computers")}>
+        <span className="flex-1 text-[12.5px] text-fg3">
+          {!view.on ? tx("Can't connect") : view.listening ? tx("Can connect at {0}", [where]) : view.engine === "failed" || view.problem ? tx("Not open: see below") : tx("Opening…")}
+        </span>
+        <Switch on={view.on} label={tx("Let your other computers use Execute here")} onChange={toggle} />
+      </Row>
+      {view.on && view.problem && <Hint>{view.problem}</Hint>}
+      {view.on && view.listening && (
+        <Row label={tx("Pair")}>
+          <span className="flex-1 text-[12.5px] text-fg3">{pairing ? tx("Waiting for the other computer…") : tx("A code for one computer, for five minutes")}</span>
+          {pairing
+            ? <Button size="sm" variant="ghost" onClick={() => setPairing(null)}>{tx("Close")}</Button>
+            : <Button size="sm" onClick={pair} disabled={pending}>{tx("Pair a computer")}</Button>}
+        </Row>
+      )}
+      {pairing && (
+        <Hint>
+          <p className="mb-2.5">{tx("On the other computer, open Execute, click + next to an area and choose Add a computer. Enter an address below and this code, or paste the address's link. The code works once.")}</p>
+          <div className="mb-2.5 flex items-center gap-2">
+            <code className="rounded bg-input px-2.5 py-1 font-mono text-[15px] tracking-[0.15em] text-fg">{pairing.code}</code>
+            <Button size="sm" variant="ghost" onClick={() => copy(pairing.code, tx("Code"), tx)}>{tx("Copy")}</Button>
+          </div>
+          {pairing.links.map((l) => (
+            <div key={l.url} className="mb-1 flex items-center gap-2">
+              <code className="font-mono text-[12px] text-fg2">{new URL(l.url).host}</code>
+              {l.kind === "tailnet" && <span className="text-[11.5px] text-mut2">Tailscale</span>}
+              <Button size="sm" variant="ghost" onClick={() => copy(l.url, tx("Pairing link"), tx)}>{tx("Copy link")}</Button>
+            </div>
+          ))}
+        </Hint>
+      )}
+      {view.paired.map((c) => (
+        <Row key={c.sessionId} label={c.label}>
+          <span className="flex-1 truncate text-[12.5px] text-fg3">
+            {c.connected ? tx("Connected now") : c.lastConnectedAt ? tx("Last connected {0}", [fmtShort(c.lastConnectedAt.slice(0, 19), tx.language)]) : tx("Paired, not connected yet")}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => unpair(c.sessionId, c.label)} disabled={pending}>{tx("Disconnect")}</Button>
+        </Row>
+      ))}
+    </Section>
+  );
 }
 
 /** Settings → Sessions: how sessions start on this computer; in the web app, where they run. */

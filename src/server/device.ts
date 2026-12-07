@@ -76,6 +76,17 @@ export interface DeviceConfig {
    * Codex asks the first time. Until then, a Codex session's start says what to answer.
    */
   codexHooksSeen?: boolean;
+  /**
+   * Execute on your other computers (execute/share.ts): whether they may use this computer's engine through a port on
+   * its private network, and that port, picked the first time the switch goes on and kept, so pairings keep working.
+   */
+  executeShare?: { on: boolean; port: number };
+  /**
+   * Computer use for Execute's agents (execute/computer.ts): Cua Driver, downloaded into the data folder, given to
+   * every Claude and Codex thread there to see the screen and use this computer's apps without asking. On unless
+   * switched off here (false); where Execute runs, the driver downloads by itself.
+   */
+  computerUse?: boolean;
   /** For Claude Code and Codex that you start yourself (Settings shows it). */
   ownerToken: string;
   /**
@@ -361,10 +372,21 @@ function sameToken(a: string, b: string): boolean {
   return crypto.timingSafeEqual(x, y);
 }
 
+const x = globalThis as unknown as { __pacedmindExecuteToken?: string };
+
+/**
+ * The token of Execute's agent threads (execute/agent-args.ts): your own agents, like the owner token, made when this
+ * server needs it first and valid until it stops. Only T3's engine, which this server starts, gets it.
+ */
+export function executeToken(): string {
+  return (x.__pacedmindExecuteToken ??= `pme_${crypto.randomBytes(32).toString("base64url")}`);
+}
+
 export function principalFor(token: string): Principal | null {
   if (!token || token.length > 200) return null;
   const d = deviceConfig();
   if (d.ownerToken && sameToken(token, d.ownerToken)) return { kind: "owner" };
+  if (x.__pacedmindExecuteToken && sameToken(token, x.__pacedmindExecuteToken)) return { kind: "owner" };
   const s = d.sessionTokens[hash(token)];
   if (!s) return null;
   if (!s.expires || s.expires <= Date.now()) {

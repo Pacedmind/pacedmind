@@ -1,5 +1,6 @@
 import "server-only";
-import { computerAccessProblem } from "./computer-access";
+import { routineComputerAccessProblem } from "./computer-access";
+import { accountVersion } from "./account-version";
 import crypto from "node:crypto";
 import * as repo from "./repo";
 import {
@@ -204,7 +205,15 @@ const g = globalThis as unknown as {
   __pacedmindOthersSent?: string;
   /** Looking for folder requests failed once already: said once in the log. */
   __pacedmindFolderSyncFailed?: boolean;
+  /** The account's version when this computer last read the requests sent to it, and when. */
+  __pacedmindRequestsRead?: { user: string; version: number; at: number };
 };
+
+/**
+ * How long this computer goes without reading the requests sent to it while the account's version stays the same. A
+ * launch request raises the version (so it's read within seconds); a folder request doesn't, and waits up to this.
+ */
+const REQUESTS_QUIET_MS = 30_000;
 
 /**
  * This computer's sessions that PacedMind didn't start, for the Sessions page on the other computers and in the web app,
@@ -232,7 +241,7 @@ export async function syncDevice(): Promise<void> {
   if (MODE !== "desktop") return;
   const state = await authState();
   if (!state || state.aal !== "aal2") return;
-  if (await computerAccessProblem()) return;
+  if (await routineComputerAccessProblem()) return; // Starting anything asks again (startSession).
   let d = deviceFor(state.user.id);
 
   if (!d.deviceId) {
@@ -280,6 +289,11 @@ export async function syncDevice(): Promise<void> {
     g.__pacedmindSeen = now;
   }
 
+  // Nothing new for this computer while the account's data hasn't changed (and isn't due a look anyway).
+  const { version } = await accountVersion(state.user.id);
+  const read = g.__pacedmindRequestsRead;
+  if (read && read.user === state.user.id && read.version === version && now - read.at < REQUESTS_QUIET_MS) return;
+
   // Folders asked of this computer wait for you here, whatever its setting for sessions. A failure there (an account's
   // database from before folder requests, say) mustn't keep the sessions asked for below from being handled.
   await syncFolderRequests(d.deviceId!, now).catch((e) => {
@@ -301,6 +315,7 @@ export async function syncDevice(): Promise<void> {
     handledRequests().add(r.id);
     await handle(r, d, d.deviceId!, now);
   }
+  g.__pacedmindRequestsRead = { user: state.user.id, version, at: now };
 }
 
 /**

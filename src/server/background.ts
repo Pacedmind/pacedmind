@@ -12,7 +12,9 @@ import { usesCloud } from "./scope";
 import { MODE, NotSignedIn, authState } from "./supabase";
 import { checkSessionHealth } from "./session-health";
 import { canUsePlanner } from "@/lib/auth-access";
-import { computerAccessProblem } from "./computer-access";
+import { routineComputerAccessProblem } from "./computer-access";
+import { deviceConfig } from "./device";
+import { whenChanged } from "./account-version";
 
 const CHECK_EVERY = 30 * 60_000;
 
@@ -36,6 +38,13 @@ export function startBackground() {
   // The folders you work in with the agents, so the first page that offers them doesn't wait for the read.
   setTimeout(() => void refreshFolders(), 1_000);
   setInterval(check, CHECK_EVERY);
+  // Execute for your other computers, when this computer's switch says so (it starts the engine for them).
+  if (deviceConfig().executeShare?.on) setTimeout(() => void import("./execute/share").then((m) => m.startShare()), 4_000);
+  // Where Execute runs, its computer use: the driver downloads the first time (unless switched off), so the first
+  // thread already has it.
+  setTimeout(() => void import("./execute/engine").then(async (m) => {
+    if (m.engineAvailable()) await (await import("./execute/computer")).prepareComputerUse();
+  }).catch((e) => console.error("[organizer] computer use setup failed", e)), 5_000);
 
   /**
    * Runs `work` for the data in use: the signed-in account's once it passed its second factor (nothing while
@@ -49,7 +58,7 @@ export function startBackground() {
       busy = true;
       try {
         const state = await authState();
-        const allowed = !state || (planner ? canUsePlanner(state) : !(await computerAccessProblem()));
+        const allowed = !state || (planner ? canUsePlanner(state) : !(await routineComputerAccessProblem()));
         if (allowed && (!writes || (await cloudWritable()))) await work();
       } catch (e) {
         // Signed out halfway (e.g. from another device): the next round simply waits for a sign-in.
@@ -60,7 +69,9 @@ export function startBackground() {
     }, ms);
   };
   // Other computers get current account capabilities, even when nobody opens this computer's task picker.
-  every(10_000, "session health", checkSessionHealth, { writes: true });
+  // While no session runs here and nothing changed in the account, there's nothing to watch (a session that starts here
+  // changes the account; the five minutes are a safety net).
+  every(10_000, "session health", () => whenChanged("session health", 5 * 60_000, () => checkSessionHealth()), { writes: true });
   every(5 * 60_000, "agent models", () => Promise.all([refreshAgentModels("claude"), refreshAgentModels("codex")]));
   // What the agents here reach depends on the sign-in (PacedMind Cloud's MCP server counts only with it), so they're
   // checked again when that changes.
@@ -75,9 +86,11 @@ export function startBackground() {
     await saveToolsOnce();
   });
   // Codex cloud tasks don't report back; asking Codex tells which are ready.
-  g.__organizerCloud = every(60_000, "Codex cloud check", checkCodexCloud, { writes: true });
+  g.__organizerCloud = every(60_000, "Codex cloud check", () => whenChanged("Codex cloud", 10 * 60_000, checkCodexCloud), { writes: true });
   // Which repository each project is, for your other computers, and this computer's folders after merges elsewhere.
-  g.__organizerLinks = every(60_000, "project links", linkProjects, { writes: true });
+  // Again after a change in the account (a merge elsewhere) or in this computer's folders, else now and then.
+  const folders = () => JSON.stringify([deviceConfig().folders, deviceConfig().areaFolders]);
+  g.__organizerLinks = every(60_000, "project links", () => whenChanged(`project links ${folders()}`, 10 * 60_000, linkProjects), { writes: true });
   // Agents you allowed on PacedMind Cloud's MCP server: asking for them binds each approval to the sign-in that came of
   // it, also for an agent that signed in (codex mcp login) without calling the server yet. Nothing without an account.
   g.__organizerAgents = every(60_000, "agent sign-ins", async () => {

@@ -14,13 +14,16 @@ import type { Area, Project, Usage } from "@/lib/types";
 import { AreaMenu, AreasMenu, InlineName, MoreButton, ProjectMenu, ProjectsMenu, type OpenMenu } from "./entity-menu";
 import { AreaIconSvg, AreaPicture, Icon, ProgressRing, type IconName } from "./icons";
 import { anchorOf, type Anchor } from "./popover";
+import { ModeSwitch } from "./mode-switch";
 import { SIDEBAR_DEFAULT, SIDEBAR_MIN, clampWidth, setSidebarLayout, toggleSidebar, useSidebarLayout } from "./sidebar-layout";
 import { cx, useAction } from "./ui";
 import { ThemeToggle } from "./theme";
 
-const NAV = (tx: Translator): { href: string; label: string; icon: IconName; count?: "inbox" | "today" | "sessions" }[] => ([
+const NAV = (tx: Translator, assigned: boolean): { href: string; label: string; icon: IconName; count?: "inbox" | "today" | "sessions" | "assigned" }[] => ([
   { href: "/inbox", label: tx("Inbox"), icon: "inbox", count: "inbox" },
   { href: "/today", label: tx("Today"), icon: "sun", count: "today" },
+  // With a team workspace (or a task assigned to you): what's assigned to you, everywhere.
+  ...(assigned ? [{ href: "/assigned", label: tx("Assigned to me"), icon: "user" as IconName, count: "assigned" as const }] : []),
   { href: "/upcoming", label: tx("Upcoming"), icon: "clock" },
   { href: "/calendar", label: tx("Calendar"), icon: "calendar" },
   { href: "/timeline", label: tx("Timeline"), icon: "timeline" },
@@ -126,12 +129,14 @@ function MenuRow({ href, active, open, selected, dragged, drop, label, onMenu, o
 
 type Draft = { kind: "area" } | { kind: "project"; areaId: string } | null;
 
-export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, usage, desktop }: {
+export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, usage, desktop, execute = false }: {
   areas: Area[];
   projects: Project[];
-  counts: { inbox: number; today: number; sessions: number };
+  counts: { inbox: number; today: number; sessions: number; assigned: number; teams: boolean };
   usage: Usage;
   desktop: boolean;
+  /** The desktop app on a computer with Execute (server/execute/here.ts). */
+  execute?: boolean;
 }) {
   const tx = useTranslation();
   const path = usePathname();
@@ -408,26 +413,29 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
           setSelection(null);
         }}
         style={{ "--sidebar-w": `${width}px` } as CSSProperties}
-        className={cx("flex h-full w-[var(--sidebar-w)] shrink-0 flex-col gap-[18px] overflow-y-auto px-2.5 py-3",
+        className={cx("flex h-full w-[var(--sidebar-w)] shrink-0 flex-col gap-[18px] overflow-y-auto px-2.5 py-3 md:pt-2",
           "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-[280px] max-md:border-r max-md:border-line max-md:bg-bg max-md:transition-[transform,visibility] max-md:duration-200",
           !drawer && "max-md:invisible max-md:-translate-x-full",
           layout.hidden && "md:absolute md:inset-y-0 md:left-0 md:z-50 md:rounded-r-[10px] md:border md:border-l-0 md:border-line md:bg-bg md:shadow-[var(--shadow-popover)] md:transition-[transform,visibility] md:duration-150",
           layout.hidden && !peek && "md:invisible md:-translate-x-full")}>
+        <div className="flex flex-col gap-2">
+        {execute && <ModeSwitch />}
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => { setDrawer(false); window.dispatchEvent(new CustomEvent("organizer:palette")); }} aria-label={tx("Search (Ctrl+K)")} title={tx("Search (Ctrl+K)")}
             className="flex h-[30px] flex-1 items-center gap-2 rounded-md px-2 text-mut hover:bg-hover">
             <Icon name="search" size={14} />
             <span className="text-[12px]">{tx("Search")}</span>
-            <kbd className="ml-auto text-[10px] text-dim max-md:hidden">Ctrl K</kbd>
           </button>
           <button type="button" onClick={() => { setDrawer(false); openQuickAdd(); }} aria-label={tx("New task (C)")} title={tx("New task (C)")}
             className="flex h-[30px] w-[30px] items-center justify-center rounded-md border border-line2 bg-raised text-fg2 hover:bg-hover">
             <Icon name="pen" size={15} />
           </button>
         </div>
+        </div>
 
         <div className="flex flex-col gap-px">
-          {NAV(tx).map((n) => (
+          {/* With Execute, its threads are the sessions: its switch above replaces Sessions. */}
+          {NAV(tx, counts.teams || counts.assigned > 0).filter((n) => !(execute && n.href === "/sessions")).map((n) => (
             <Link key={n.href} href={n.href} className={cx(item, active(n.href) && "bg-sel text-strong")}>
               <Icon name={n.icon} />
               <span className="flex-1">{n.label}</span>
@@ -457,6 +465,10 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
                     group={{ expanded: !shut, onToggle: () => setCollapsed((c) => ({ ...c, [a.id]: !shut })), onAdd: () => newProject(a.id) }}>
                     <AreaDot area={a} />
                     <span className="flex-1 truncate">{a.name}</span>
+                    {/* Shared with a team workspace: everyone in it sees and changes what's inside. */}
+                    {a.workspaceId && <span title={tx("Shared with your team")} aria-label={tx("Shared with your team")} className="shrink-0 text-mut2">
+                      <Icon name="users" size={13} />
+                    </span>}
                   </MenuRow>
                 )}
                 {!shut && <div className="ml-7 flex flex-col gap-px border-l border-line pl-2" {...listDrop("project", a.id)}>
