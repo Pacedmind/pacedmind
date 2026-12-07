@@ -38,6 +38,9 @@ export function startBackground() {
   // The folders you work in with the agents, so the first page that offers them doesn't wait for the read.
   setTimeout(() => void refreshFolders(), 1_000);
   setInterval(check, CHECK_EVERY);
+  // Tailscale, when this computer's setting says to connect it as PacedMind starts (headless mode and starting
+  // with the computer rely on it to reach this computer from your other devices).
+  if (deviceConfig().tailscaleAtStart) setTimeout(() => void import("./tailscale").then((m) => m.connectAtStart()), 2_000);
   // Execute for your other computers, when this computer's switch says so (it starts the engine for them).
   if (deviceConfig().executeShare?.on) setTimeout(() => void import("./execute/share").then((m) => m.startShare()), 4_000);
   // Where Execute runs, its computer use: the driver downloads the first time (unless switched off), so the first

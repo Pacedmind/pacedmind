@@ -2,7 +2,7 @@ import { desktopText } from "./localization.mjs";
 // PacedMind desktop app. Runs the built Next.js server (server/server.js) with Electron's own Node,
 // shows it in a window and keeps running in the tray (the menu bar on macOS), so agents can still
 // report back after the window is closed. Built and installed by scripts/build-desktop.mjs.
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, nativeImage, nativeTheme, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import { spawn } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -279,6 +279,70 @@ ipcMain.handle("pacedmind:pick-folder", async (event, near) => {
   return canceled ? null : filePaths[0] ?? null;
 });
 
+/* ---------- starting with the computer, and headless mode ---------- */
+
+/*
+ * Headless mode: PacedMind runs on this computer for your other devices, in the tray (the menu bar on macOS) without
+ * its window. The window closes for good (not hidden, so its page stops), the computer stays awake (the display may
+ * still turn off), and PacedMind starts with the computer, straight into the tray. Your other devices reach it over
+ * Tailscale, which the window checks before it asks for headless mode (prepareHeadlessAction). It stays on until it's
+ * turned off, from the tray or the window's header; opening the window meanwhile doesn't end it.
+ */
+let keepAwake = null;
+
+const isHeadless = () => readState().headless === true;
+const startsAtLogin = () => app.getLoginItemSettings(loginArgs).openAtLogin;
+const startupState = () => ({ atLogin: startsAtLogin(), headless: isHeadless(), mac: MAC });
+
+function setStartAtLogin(on) {
+  app.setLoginItemSettings({ ...loginArgs, openAtLogin: !!on });
+  tray?.setContextMenu(trayMenu());
+}
+
+function holdAwake(on) {
+  if (on && keepAwake === null) keepAwake = powerSaveBlocker.start("prevent-app-suspension");
+  if (!on && keepAwake !== null) {
+    powerSaveBlocker.stop(keepAwake);
+    keepAwake = null;
+  }
+}
+
+function setHeadless(on) {
+  writeState({ headless: !!on });
+  holdAwake(!!on);
+  if (on) setStartAtLogin(true);
+  tray?.setContextMenu(trayMenu());
+  if (!on) return;
+  // After the answer reaches the page: the window goes, its page with it.
+  setTimeout(() => {
+    if (win && !win.isDestroyed()) win.close();
+  }, 150);
+  const title = tx("PacedMind runs headless");
+  const body = MAC
+    ? tx("It keeps running in the menu bar for your other devices. Open it again from the menu bar icon.")
+    : tx("It keeps running in the tray for your other devices. Open it again from the tray icon.");
+  if (WINDOWS) tray?.displayBalloon({ iconType: "info", title, content: body });
+  else if (Notification.isSupported()) new Notification({ title, body }).show();
+}
+
+/** Only the app's own page in its main window asks for these. */
+function fromPlanner(event) {
+  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return false;
+  try { return new URL(event.senderFrame.url).origin === ORIGIN; } catch { return false; }
+}
+
+ipcMain.handle("pacedmind:startup-state", (event) => (fromPlanner(event) ? startupState() : null));
+ipcMain.handle("pacedmind:set-start-at-login", (event, on) => {
+  if (!fromPlanner(event) || typeof on !== "boolean") return null;
+  setStartAtLogin(on);
+  return startupState();
+});
+ipcMain.handle("pacedmind:set-headless", (event, on) => {
+  if (!fromPlanner(event) || typeof on !== "boolean") return null;
+  setHeadless(on);
+  return startupState();
+});
+
 const wordmark = fs.readFileSync(path.join(SERVER_DIR, "public", "brand", "pacedmind-wordmark.png")).toString("base64");
 const loadingArrows = ["back", "forward"].map((direction) => `<button disabled aria-label="${tx(direction === "back" ? "Go back" : "Go forward")}" style="-webkit-app-region:no-drag;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:inherit;opacity:0.3"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(${direction === "back" ? 180 : 0}deg)"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>`).join("");
 const page = (text) =>
@@ -417,7 +481,8 @@ function createWindow() {
   });
   win.on("close", (e) => {
     writeState({ bounds: win.getNormalBounds(), maximized: win.isMaximized() });
-    if (quitting) return;
+    // Headless, the window closes for good and PacedMind runs on in the tray.
+    if (quitting || isHeadless()) return;
     e.preventDefault();
     win.hide();
     if (!readState().trayHintShown) {
@@ -483,18 +548,16 @@ function showWindow(url) {
 /* ---------- tray, menu, notifications ---------- */
 
 function trayMenu() {
-  const startsAtLogin = app.getLoginItemSettings(loginArgs).openAtLogin;
   return Menu.buildFromTemplate([
     { label: tx("Open PacedMind"), click: () => showWindow() },
     { type: "separator" },
+    // Turned on from the window's header, which checks Tailscale first; turned off here too.
+    ...(isHeadless() ? [{ label: tx("Headless mode"), type: "checkbox", checked: true, click: () => setHeadless(false) }] : []),
     {
       label: MAC ? tx("Open at Login") : tx("Start with Windows"),
       type: "checkbox",
-      checked: startsAtLogin,
-      click: (item) => {
-        app.setLoginItemSettings({ ...loginArgs, openAtLogin: item.checked });
-        tray.setContextMenu(trayMenu());
-      },
+      checked: startsAtLogin(),
+      click: (item) => setStartAtLogin(item.checked),
     },
     { label: tx("Open data folder"), click: () => shell.openPath(dataDir()) },
     { label: tx("Open server log"), click: () => shell.openPath(logFile()) },
@@ -842,11 +905,14 @@ if (process.argv.includes("--install")) {
   app.whenReady().then(() => {
     // Opened as a login item: stay in the menu bar, like the Windows login item's --hidden.
     if (MAC && app.getLoginItemSettings().wasOpenedAtLogin) hidden = true;
+    // Headless, no window at all until it's opened from the tray, and the computer stays awake.
+    const headless = isHeadless();
+    if (headless) holdAwake(true);
     nativeTheme.themeSource = activeTheme;
     session.defaultSession.setPermissionRequestHandler((_wc, permission, done) => done(permission === "clipboard-sanitized-write"));
     appMenu();
     createTray();
-    createWindow();
+    if (!headless) createWindow();
     // The glow around the screens while an agent in Execute uses this computer (src/server/execute/computer.ts).
     createComputerOverlay({ BrowserWindow, screen, activeDir: path.join(dataDir(), "cua-driver", "active") });
     boot().then(watchSessions);

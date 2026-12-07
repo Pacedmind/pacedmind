@@ -12,6 +12,8 @@ import { useAction } from "./ui";
 import { TaskNoteLayout } from "./task-note-layout";
 import { TaskNoteDisplayPicker } from "./task-note-display-picker";
 import { Popover, PopoverItem, PopoverLabel, PopoverSeparator, type Anchor } from "./popover";
+import { PersonMark } from "./people";
+import { RemoteAccess } from "./remote-access";
 
 type NavigationState = EventTarget & { canGoBack: boolean; canGoForward: boolean };
 const navigation = () => (window as Window & { navigation?: NavigationState }).navigation;
@@ -46,7 +48,7 @@ export function toggleMenu() {
  * Shared app header; Electron supplies the native window buttons over its right edge. On a phone it has the
  * menu button instead of back and forward, which the browser has.
  */
-export function AppHeader({ email }: { email: string | null }) {
+export function AppHeader({ email, userId = null }: { email: string | null; userId?: string | null }) {
   const tx = useTranslation();
   const history = useSyncExternalStore(subscribe, navigationSnapshot, initialNavigation);
   return (
@@ -71,14 +73,16 @@ export function AppHeader({ email }: { email: string | null }) {
         <TaskNotesToggle />
         <TaskNoteLayout />
         <TaskNoteDisplayPicker />
-        {email ? <AccountMenu email={email} /> : (
-          // No account (the desktop app with this computer's own data): the way to PacedMind Cloud.
-          <div className="app-titlebar__account">
+        <div className="app-titlebar__account flex items-center gap-0.5">
+          {/* Reaching this computer from your other devices: Tailscale and headless mode (desktop app). */}
+          <RemoteAccess />
+          {email ? <AccountMenu email={email} userId={userId} /> : (
+            // No account (the desktop app with this computer's own data): the way to PacedMind Cloud.
             <Link href="/login" title={tx("Your tasks are on this computer only. Sign in to PacedMind Cloud to use them on your other computers too.")}
-              className="flex h-7 items-center rounded-md border border-ctl px-2.5 text-[12.5px] text-fg2 hover:bg-hover">
+              className="ml-1 flex h-7 items-center rounded-md border border-ctl px-2.5 text-[12.5px] text-fg2 hover:bg-hover">
               {tx("Sign in")}</Link>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </header>
   );
@@ -121,20 +125,21 @@ function TaskNotesToggle() {
 }
 
 /** The signed-in account, with Settings and Sign out. A portal popover, because the header clips its overflow. */
-function AccountMenu({ email }: { email: string }) {
+function AccountMenu({ email, userId }: { email: string; userId: string | null }) {
   const tx = useTranslation();
   const router = useRouter();
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [pending, start] = useTransition();
   return (
-    <div className="app-titlebar__account">
+    <div>
       <button type="button" className="app-titlebar__button" aria-label={tx("Account: {0}", [email])} title={email} aria-haspopup="menu"
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           // Below the button, right-aligned with it.
           setAnchor(anchor ? null : { x: r.right - MENU_WIDTH - 6, y: r.bottom + 4 });
         }}>
-        <span className="flex h-6 w-6 items-center justify-center rounded-full border border-line2 text-[11px] font-medium uppercase text-fg2">{email[0]}</span>
+        {/* Your profile picture (Google's, or one you chose), else your initials. */}
+        <PersonMark userId={userId} name={email} email={email} size={24} className="border-line2 text-fg2" />
       </button>
       {anchor && (
         <Popover anchor={anchor} width={MENU_WIDTH} onClose={() => setAnchor(null)}>

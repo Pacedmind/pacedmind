@@ -93,6 +93,8 @@ export interface DeviceConfig {
    * which asks again later); true from then on; false once switched off in Settings, which refuses without asking.
    */
   browserUse?: boolean;
+  /** Whether PacedMind connects Tailscale when it starts, if it's installed here and disconnected (tailscale.ts). */
+  tailscaleAtStart?: boolean;
   /** For Claude Code and Codex that you start yourself (Settings shows it). */
   ownerToken: string;
   /**

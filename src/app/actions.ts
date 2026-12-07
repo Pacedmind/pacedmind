@@ -51,6 +51,7 @@ import {
 } from "@/lib/types";
 
 import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
+import type { TailscaleView } from "@/lib/tailscale";
 
 type Result = { ok: boolean; error?: string; message?: string };
 
@@ -969,6 +970,73 @@ export async function setBrowserUseAction(answer: "always" | "not-now" | "never"
     ok: true, view,
     message: answer === "always" ? "Agents can use your browser here" : answer === "never" ? "Agents can't use your browser here" : "Not now: the agent won't use your browser",
   });
+}
+
+/* ---------- Tailscale and headless mode (desktop app) ---------- */
+
+async function desktopRefusal(): Promise<string | null> {
+  await guard();
+  return MODE === "desktop" ? null : "This is set in the PacedMind desktop app.";
+}
+
+/** Tailscale here now, for the header's panel and Settings → Computers. */
+export async function tailscaleAction(): Promise<TailscaleView | null> {
+  if (await desktopRefusal()) return null;
+  return (await import("@/server/tailscale")).tailscaleStatus();
+}
+
+/** Connects Tailscale; `signIn` is the link to open when it needs you to sign in first. */
+export async function tailscaleConnectAction(): Promise<Result & { signIn?: string | null; view?: TailscaleView }> {
+  const refusal = await desktopRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const tailscale = await import("@/server/tailscale");
+  const result = await tailscale.tailscaleUp();
+  if (!result.ok) return { ok: false, error: result.error };
+  return { ok: true, signIn: result.signIn, view: await tailscale.tailscaleStatus(), message: result.signIn ? "Sign in to Tailscale in your browser" : "Tailscale is connected" };
+}
+
+export async function tailscaleDisconnectAction(): Promise<Result & { view?: TailscaleView }> {
+  const refusal = await desktopRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const tailscale = await import("@/server/tailscale");
+  const result = await tailscale.tailscaleDown();
+  if (!result.ok) return { ok: false, error: result.error };
+  return { ok: true, view: await tailscale.tailscaleStatus(), message: "Tailscale is disconnected" };
+}
+
+/** Opens Tailscale's own app, which starts its service and signs in. */
+export async function openTailscaleAction(): Promise<Result> {
+  const refusal = await desktopRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const opened = (await import("@/server/tailscale")).openTailscaleApp();
+  return opened ? { ok: true } : { ok: false, error: "Tailscale's app wasn't found on this computer." };
+}
+
+/** Whether PacedMind connects Tailscale when it starts (Settings → General → Startup). */
+export async function setTailscaleAtStartAction(on: boolean): Promise<Result> {
+  const refusal = await desktopRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
+  updateDevice({ tailscaleAtStart: on });
+  if (on) void import("@/server/tailscale").then((m) => m.connectAtStart());
+  return done({ ok: true });
+}
+
+/**
+ * Before the window closes for headless mode (desktop/main.mjs does the rest: the tray, keeping the computer awake,
+ * starting with it): Tailscale must be connected, so your other devices reach this computer, and Execute is shared
+ * with them over it.
+ */
+export async function prepareHeadlessAction(): Promise<Result> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const view = await (await import("@/server/tailscale")).tailscaleStatus();
+  if (view.state !== "running") return { ok: false, error: "Connect Tailscale first: your other devices reach this computer through it." };
+  if (!deviceConfig().executeShare?.on) {
+    const { engineAvailable } = await import("@/server/execute/engine");
+    if (engineAvailable()) await (await import("@/server/execute/share")).setShare(true);
+  }
+  return { ok: true };
 }
 
 /* ---------- the account's computers ---------- */

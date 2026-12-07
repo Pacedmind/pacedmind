@@ -10,9 +10,10 @@ import {
   connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
-  executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteShareAction, unpairExecuteAction,
+  executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteShareAction, setTailscaleAtStartAction, unpairExecuteAction,
 } from "@/app/actions";
 import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
+import type { StartupState } from "@/lib/theme";
 import {
   changePasswordAction, deleteAccountAction, removeFactorAction, sendDeletionLinkAction, signOutAction, signOutEverywhereAction,
 } from "@/app/auth/actions";
@@ -741,8 +742,10 @@ function PreferenceRow({ preference: p }: { preference: Preference }) {
 }
 
 /** Settings → This computer → General: its name, launch requests from elsewhere, and the agents it found. */
-export function ComputerSettings({ device, account, found, execute = null, computerUse = null }: {
+export function ComputerSettings({ device, account, found, execute = null, computerUse = null, tailscaleAtStart = false }: {
   device: DeviceSettings;
+  /** Whether PacedMind connects Tailscale when it starts here. */
+  tailscaleAtStart?: boolean;
   account: boolean;
   /** This computer, with what it found of Claude Code and Codex. */
   found: Device;
@@ -784,9 +787,66 @@ export function ComputerSettings({ device, account, found, execute = null, compu
       ))}
     </Section>
 
+    <StartupSection tailscaleAtStart={tailscaleAtStart} />
     {computerUse && <ComputerUseSection initial={computerUse} />}
     {execute && <ExecuteShareSection initial={execute} />}
   </>;
+}
+
+/**
+ * Starting with the computer (desktop app only, desktop/main.mjs): PacedMind opens in the tray, without its window, so
+ * your other devices can send it sessions; Tailscale connects too when the switch below says so. Headless mode is turned
+ * on from the header's button, where Tailscale is checked first; here it's only shown, and turned off.
+ */
+function StartupSection({ tailscaleAtStart }: { tailscaleAtStart: boolean }) {
+  const tx = useTranslation();
+  const { run } = useAction();
+  const [state, setState] = useState<StartupState | null>(null);
+  const [tailscale, setTailscale] = useState(tailscaleAtStart);
+  useEffect(() => {
+    let active = true;
+    window.pacedMindDesktop?.startupState?.().then((s) => { if (active) setState(s ?? null); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  if (!state) return null;
+  return (
+    <Section title={tx("Startup")}
+      note={state.mac
+        ? tx("Opened at login, PacedMind starts in the menu bar without its window, so your other devices can send it sessions and use Execute here.")
+        : tx("Started with Windows, PacedMind starts in the tray without its window, so your other devices can send it sessions and use Execute here.")}>
+      <Row label={state.mac ? tx("Open at login") : tx("Start with Windows")}>
+        <span className="flex-1 text-[12.5px] text-fg3">{state.atLogin ? tx("In the tray, without its window") : tx("Off")}</span>
+        <Switch on={state.atLogin} label={state.mac ? tx("Open at login") : tx("Start with Windows")}
+          onChange={(on) => run(async () => {
+            const next = await window.pacedMindDesktop?.setStartAtLogin?.(on);
+            if (!next) return { ok: false, error: tx("Couldn't change it. Try again.") };
+            setState(next);
+            return { ok: true };
+          })} />
+      </Row>
+      <Row label={tx("Tailscale")}>
+        <span className="flex-1 text-[12.5px] text-fg3">{tailscale ? tx("Connects when PacedMind starts") : tx("Left as it is")}</span>
+        <Switch on={tailscale} label={tx("Connect Tailscale when PacedMind starts")}
+          onChange={(on) => run(async () => {
+            const r = await setTailscaleAtStartAction(on);
+            if (r.ok) setTailscale(on);
+            return r;
+          })} />
+      </Row>
+      <Row label={tx("Headless mode")}>
+        <span className="flex-1 text-[12.5px] text-fg3">
+          {state.headless ? tx("On: runs for your other devices, and this computer stays awake") : tx("Off: turn it on with the header's server button")}</span>
+        {state.headless && (
+          <Button size="sm" onClick={() => run(async () => {
+            const next = await window.pacedMindDesktop?.setHeadless?.(false);
+            if (!next) return { ok: false, error: tx("Couldn't switch headless mode off. Try again.") };
+            setState(next);
+            return { ok: true, message: tx("Headless mode is off") };
+          })}>{tx("Turn off")}</Button>
+        )}
+      </Row>
+    </Section>
+  );
 }
 
 /**
@@ -921,7 +981,7 @@ function ExecuteShareSection({ initial }: { initial: ExecuteShareView }) {
           {pairing.links.map((l) => (
             <div key={l.url} className="mb-1 flex items-center gap-2">
               <code className="font-mono text-[12px] text-fg2">{new URL(l.url).host}</code>
-              {l.kind === "tailnet" && <span className="text-[11.5px] text-mut2">Tailscale</span>}
+              {l.kind === "tailnet" && <span className="text-[11.5px] text-mut2">{tx("Tailscale")}</span>}
               <Button size="sm" variant="ghost" onClick={() => copy(l.url, tx("Pairing link"), tx)}>{tx("Copy link")}</Button>
             </div>
           ))}

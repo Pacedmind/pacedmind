@@ -3,6 +3,9 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("pacedMindDesktop", {
+  startupState() { return ipcRenderer.invoke("pacedmind:startup-state"); },
+  setStartAtLogin(on) { return ipcRenderer.invoke("pacedmind:set-start-at-login", on === true); },
+  setHeadless(on) { return ipcRenderer.invoke("pacedmind:set-headless", on === true); },
   setLanguage(language) {
     if (language === "en" || language === "pl") ipcRenderer.send("pacedmind:set-language", language);
   },

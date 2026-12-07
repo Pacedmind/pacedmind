@@ -3,6 +3,8 @@ import type { NoteDisplayPrompt } from "./task-notes";
 export type Theme = "dark" | "light";
 export type ThemePreference = Theme | "system";
 export type TaskNotesState = { count: number; visible: boolean; ok?: boolean; error?: string; message?: string };
+/** Whether the desktop app starts with the computer (in the tray), and whether it runs headless (desktop/main.mjs). */
+export type StartupState = { atLogin: boolean; headless: boolean; mac: boolean };
 
 export const THEME_STORAGE_KEY = "pacedmind-theme";
 
@@ -30,6 +32,10 @@ declare global {
       onTaskNotesChanged?: (listener: (state: TaskNotesState) => void) => () => void;
       showFloatingTask?: (href: string) => Promise<boolean>;
       onTaskNoteVersion?: (listener: (version: string) => void) => () => void;
+      /** Starting with the computer and headless mode (desktop/main.mjs); missing in older desktop builds. */
+      startupState?: () => Promise<StartupState | null>;
+      setStartAtLogin?: (on: boolean) => Promise<StartupState | null>;
+      setHeadless?: (on: boolean) => Promise<StartupState | null>;
     };
   }
 }

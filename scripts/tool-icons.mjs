@@ -80,6 +80,7 @@ const BRANDS = {
   googlecloud: ["gcp"],
   cursor: [],
   python: [],
+  tailscale: [],
 };
 
 const key = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");

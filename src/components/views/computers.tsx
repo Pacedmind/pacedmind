@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { checkDeviceAction, connectAgentAction, renameDeviceAction, setDefaultDeviceAction, updateDeviceSettingsAction } from "@/app/actions";
 import { revokeDeviceAction } from "@/app/auth/actions";
+import { ago } from "@/lib/ago";
 import { parseLocal, toDateStr } from "@/lib/dates";
 import { REMOTE_START_LABEL, REMOTE_START_OPTIONS, fromElsewhereText, remoteCodeLabel } from "@/lib/from-elsewhere";
 import {
@@ -18,6 +19,8 @@ import { ConfirmDialog } from "../dialog";
 import { InlineName } from "../entity-menu";
 import { AgentIcon, Icon, SurfaceIcon, type IconName } from "../icons";
 import { ToolIcon } from "../tool-icon";
+import { TailscaleActions, TailscaleDeviceList, tailscaleStateText, useTailscale } from "../remote-access";
+import { sameComputer, type TailscaleDevice, type TailscaleView } from "@/lib/tailscale";
 import { Button, Segmented, Switch, cx, useAction } from "../ui";
 
 /* ---------- data from the server ---------- */
@@ -64,18 +67,6 @@ function methodName(m: string | undefined, tx: Translator = createTranslator("en
 
 const planName = (p: string | undefined) => (p ? p.charAt(0).toUpperCase() + p.slice(1) : null);
 
-/** "4 min ago", "3 h ago", "yesterday", "5 days ago" or "on 12 Sep". */
-function ago(iso: string, now: number, tx: Translator = createTranslator("en")): string {
-  const min = Math.floor((now - Date.parse(iso)) / 60_000);
-  if (min < 1) return tx("just now");
-  if (min < 60) return tx("{0} min ago", [min]);
-  const h = Math.floor(min / 60);
-  if (h < 24) return tx("{0} h ago", [h]);
-  const days = Math.floor(h / 24);
-  if (days < 7) return days === 1 ? tx("yesterday") : tx("{0} days ago", [days]);
-  return tx("on {0}", [tx.date(new Date(iso), "d MMM")]);
-}
-
 /** "14:02" today, else "24 Sep". Session times are local stamps. */
 const clock = (stamp: string, now: number, tx: Translator = createTranslator("en")) => {
   const d = parseLocal(stamp);
@@ -116,6 +107,13 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
   const [leaving, setLeaving] = useState<Device | null>(null);
   const now = Math.max(ticked, serverNow);
   const others = devices.some((d) => d.id !== hereId);
+  // Tailscale as this computer sees it (the desktop app): each computer on the tailnet, and the tailnet's devices.
+  const { view: tailnet, set: setTailnet } = useTailscale(hereId !== null);
+  const onTailnet = (d: Device): TailscaleDevice | null => {
+    if (tailnet?.state !== "running") return null;
+    if (d.id === hereId) return tailnet.self;
+    return tailnet.peers.find((p) => sameComputer(p, d.name)) ?? null;
+  };
 
   // "Last seen" moves on by itself. A computer says it's there every minute, which changes nothing else, so no other
   // page refreshes for it: this one does, while it's in view, to keep the online dots true.
@@ -154,6 +152,7 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
 
       {devices.map((d) => (
         <Computer key={d.id} d={d} here={d.id === hereId} desktop={hereId !== null} account={account} online={online(d)} now={now}
+          tailscale={onTailnet(d)}
           sessions={sessions.filter((s) => (account ? s.deviceId === d.id : d.id === hereId))}
           renaming={renaming === d.id} pending={pending}
           onRename={() => setRenaming(d.id)} onRenamed={() => setRenaming(null)}
@@ -164,6 +163,8 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
           onRemote={(patch) => run(() => updateDeviceSettingsAction(patch))}
           onSignOut={() => setLeaving(d)} />
       ))}
+
+      {hereId !== null && tailnet && <TailnetSection view={tailnet} computers={devices} set={setTailnet} />}
 
       {account && !devices.length && !registering && (
         <div className="flex flex-col items-center gap-3 px-6 py-20 text-center max-md:py-14">
@@ -207,8 +208,10 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
 
 /* ---------- one computer ---------- */
 
-function Computer({ d, here, desktop, account, online, now, sessions, renaming, pending, onRename, onRenamed, onSave, onDefault, onCheck, onConnect, onRemote, onSignOut }: {
+function Computer({ d, here, desktop, account, online, now, tailscale, sessions, renaming, pending, onRename, onRenamed, onSave, onDefault, onCheck, onConnect, onRemote, onSignOut }: {
   d: Device; here: boolean;
+  /** It on the tailnet, as this computer's Tailscale sees it (matched by its host name); null when it isn't, or unknown. */
+  tailscale: TailscaleDevice | null;
   /** Seen in the desktop app (which has a computer of its own), not the web app. */
   desktop: boolean;
   account: boolean; online: boolean; now: number;
@@ -262,6 +265,15 @@ function Computer({ d, here, desktop, account, online, now, sessions, renaming, 
               <span>{platformName(d.platform)}</span>
               <Sep />
               <span>{d.appVersion ? `PacedMind ${d.appVersion}` : tx("PacedMind version unknown")}</span>
+              {tailscale && (
+                <>
+                  <Sep />
+                  <span className="inline-flex items-center gap-1" title={[tailscale.dnsName, tailscale.address].filter(Boolean).join(" · ")}>
+                    <ToolIcon name="tailscale" size={11} />
+                    {here || tailscale.online ? tx("On Tailscale") : tx("Off Tailscale")}
+                  </span>
+                </>
+              )}
               {d.checkedAt && (
                 <>
                   <Sep />
@@ -313,6 +325,34 @@ function Computer({ d, here, desktop, account, online, now, sessions, renaming, 
 }
 
 const Sep = () => <span aria-hidden className="text-faint">·</span>;
+
+/** Tailscale on this computer, and every device on the tailnet: how your other devices reach this one (headless mode). */
+function TailnetSection({ view, computers, set }: { view: TailscaleView; computers: Device[]; set: (v: TailscaleView) => void }) {
+  const tx = useTranslation();
+  return (
+    <article aria-label={tx("Tailscale")} className="overflow-hidden rounded-lg border border-line2">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 max-md:px-3.5">
+        <ToolIcon name="tailscale" size={16} className="shrink-0 text-mut" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h3 className="text-[14px] font-semibold text-strong">{tx("Tailscale")}</h3>
+          <p className="truncate text-[12px] text-mut2">
+            {tailscaleStateText(view, tx)}
+            {view.self && ` · ${view.self.name}${view.self.address ? ` · ${view.self.address}` : ""}`}
+            {view.tailnet && ` · ${view.tailnet}`}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2"><TailscaleActions view={view} set={set} /></div>
+      </header>
+      <div className="border-t border-line px-4 py-3 max-md:px-3.5">
+        <p className="pb-2 text-[12px] leading-relaxed text-mut2">
+          {tx("Your other devices reach this computer over Tailscale: to send it sessions and use Execute here, also in headless mode. Devices marked PacedMind are your computers here.")}</p>
+        {view.state === "running"
+          ? <TailscaleDeviceList view={view} computers={computers} />
+          : <p className="text-[12.5px] text-fg3">{view.problem ?? tx("Connect Tailscale to see your tailnet's devices.")}</p>}
+      </div>
+    </article>
+  );
+}
 
 function Badge({ title, children }: { title?: string; children: ReactNode }) {
   return (

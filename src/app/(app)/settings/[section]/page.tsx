@@ -126,7 +126,8 @@ async function body(section: SettingsSection, state: Auth | null, desktop: boole
       const { engineAvailable } = await import("@/server/execute/engine");
       const execute = desktop && engineAvailable() ? await (await import("@/server/execute/share")).shareView() : null;
       const use = execute ? (await import("@/server/execute/computer")).computerUseView() : null;
-      return <ComputerSettings device={deviceSettings()} account={!!state} found={await thisDevice()} execute={execute} computerUse={use?.available ? use : null} />;
+      return <ComputerSettings device={deviceSettings()} account={!!state} found={await thisDevice()} execute={execute} computerUse={use?.available ? use : null}
+        tailscaleAtStart={desktop && !!deviceConfig().tailscaleAtStart} />;
     }
     case "sessions":
       return <SessionSettings device={desktop ? deviceSettings() : null} account={!!state} platform={process.platform} />;
