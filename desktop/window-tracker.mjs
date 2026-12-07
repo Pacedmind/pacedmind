@@ -156,13 +156,17 @@ function build(dir) {
 /**
  * `watch(ids, ignore)` says which windows to follow (Cua Driver's ids, which are HWNDs) and which to leave out of what
  * lies on top; `get(id)` gives what was last seen of one (`{ x, y, w, h, shows, above, gone }` in pixels, or undefined);
- * `onChange` is called when anything changes.
+ * `onChange` is called when anything changes; `works` is false once it's clear the helper can't run.
  */
 export function createWindowTracker({ dir, onChange }) {
   if (process.platform !== "win32") return null;
   let child = null;
   let starting = null;
   let broken = false;
+  // Built ahead where computer use is set up, so the first outline needn't wait for the compiler.
+  let built = null;
+  const helper = () => (built ??= build(dir));
+  if (fs.existsSync(dir)) helper().then((exe) => { if (!exe) broken = true; });
   let wanted = "";
   let idleTimer = null;
   let seen = new Map();
@@ -173,7 +177,7 @@ export function createWindowTracker({ dir, onChange }) {
   };
   const start = () => {
     if (child || starting || broken) return;
-    starting = build(dir).then((exe) => {
+    starting = helper().then((exe) => {
       starting = null;
       if (!exe) {
         broken = true;
@@ -231,6 +235,10 @@ export function createWindowTracker({ dir, onChange }) {
       if (child) child.stdin.write(`${line}\n`);
     },
     get: (id) => seen.get(id),
+    /** Whether it can tell where windows are (until it knows it can't, it's about to). */
+    get works() {
+      return !broken;
+    },
     stop() {
       clearTimeout(idleTimer);
       stopChild();

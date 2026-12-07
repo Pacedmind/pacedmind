@@ -3,11 +3,11 @@ import path from "node:path";
 import { createWindowTracker } from "./window-tracker.mjs";
 
 /**
- * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a line of the
- * agent's color round each window it works in, with a black edge shading into the window and a brighter arc going
- * round, cut away wherever another window lies on top, and who is acting, above the window. When the agent looks at
- * the whole desktop, or works in a window that fills a screen, the same edge runs along that screen's edges. On
- * Windows it follows those windows as they move, minimize or go behind others (window-tracker.mjs).
+ * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a black edge
+ * shading into each window it works in, with a thin line of the agent's color round it and a brighter arc going round,
+ * cut away wherever another window lies on top, and who is acting, above the window. When the agent looks at the whole
+ * desktop, or works in a window that fills a screen, the same edge runs along that screen's edges. On Windows it
+ * follows those windows as they move, minimize or go behind others (window-tracker.mjs).
  *
  * The shim between each agent and Cua Driver (src/server/execute/cua-shim.ts) keeps a file in `activeDir` while the
  * agent acts and for a moment after: which agent, its windows and the windows on screen. This draws while one is fresh.
@@ -37,12 +37,12 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .fade{position:fixed;inset:0;opacity:0;transition:opacity ${FADE_MS}ms ease}
 .on .fade{opacity:1}
 .cover{position:absolute;inset:0}
-.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 2px var(--c),inset 0 0 0 4px rgba(0,0,0,.96),inset 0 0 48px 22px rgba(0,0,0,.86),inset 0 0 170px 64px rgba(0,0,0,.55)}
-.ring{position:absolute;border-radius:8px;padding:2px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 6s linear infinite}
+.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 80%,transparent),inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 48px 22px rgba(0,0,0,.86),inset 0 0 170px 64px rgba(0,0,0,.55)}
+.ring{position:absolute;border-radius:8px;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 6s linear infinite}
 .edge{display:none;position:absolute;inset:0}
 .edge.show{display:block}
-.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px var(--c),inset 0 0 0 5px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
-.arc{position:absolute;inset:0;padding:3px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
+.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 80%,transparent),inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
+.arc{position:absolute;inset:0;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
 @keyframes spin{to{--a:360deg}}
 .pill{position:absolute;display:none;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;background:rgba(12,12,14,.9);color:#f4f4f5;font:500 12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;white-space:nowrap;transform:translateX(-50%);box-shadow:0 6px 22px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent)}
 .pill.show{display:flex}
@@ -197,9 +197,11 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     // Each window and what lies on top of it: as the system has them now, or as the shim last saw them.
     const targets = [];
     for (const id of active.targets) {
-      const live = tracker?.get(id);
-      if (live) {
-        if (!live.gone && live.shows) targets.push({ ...toDip(live), id, above: live.above.filter((w) => !own.has(w.id)).map(toDip) });
+      // Where the tracker works, only what it says: the shim's list can be half a second old, and a window that moved
+      // since would be outlined where it was. It answers within a few hundredths of a second.
+      if (tracker?.works) {
+        const live = tracker.get(id);
+        if (live && !live.gone && live.shows) targets.push({ ...toDip(live), id, above: live.above.filter((w) => !own.has(w.id)).map(toDip) });
         continue;
       }
       const t = shown.find((w) => w.id === id);
