@@ -1,8 +1,10 @@
 /**
  * The shim between an agent in Execute and Cua Driver's MCP server (computer.ts writes it next to the driver and
  * starts the driver through it). It speaks MCP's stdio framing (one JSON message per line) and passes everything
- * through, except for four things:
+ * through, except for five things:
  *
+ * - PacedMind's rules for agents (computer-rules.ts, in the file `--instructions` names): added to the driver's own
+ *   instructions when the agent connects (its `initialize`, or `server/discover` from MCP 2026-07-28);
  * - the person keeps their computer: input reaches windows in the background only (Cua's default delivery, which never
  *   raises a window or moves the pointer). Calls that would take the person's focus, pointer or keyboard (foreground
  *   delivery, bring_to_front, desktop-scope input, input aimed at no window, which would land in whatever the person
@@ -42,6 +44,15 @@ const THEME = opts.theme || "";
 // PacedMind's cursor rings a click itself: the driver's own ripple only with Cua's cursor.
 const MOTION = { style: "comet_swoop", effects: { glow: "on", trail: "on", ripple: THEME ? "off" : "on", squish: "on" } };
 const OURS = "pacedmind-";
+// PacedMind's rules for agents, added to the driver's own instructions when an agent connects.
+let RULES = "";
+try {
+  if (opts.instructions) RULES = fs.readFileSync(opts.instructions, "utf8").trim();
+} catch (e) {
+  RULES = "";
+}
+// The agent's requests whose answer carries the server's instructions.
+const introductions = new Set();
 // After the agent's last call, how long it still counts as acting (the overlay fades out after it).
 const LINGER_MS = 2500;
 // The same while its turn goes on (turns.json in --active, which PacedMind's server writes): it thinks between steps,
@@ -381,6 +392,9 @@ function call(msg, line, name, args) {
 lines(process.stdin, (line) => {
   const msg = parse(line);
   if (msg) noteMeta(msg);
+  if (msg && RULES && (msg.method === "initialize" || msg.method === "server/discover") && msg.id !== undefined && msg.id !== null) {
+    introductions.add(msg.id);
+  }
   if (msg && msg.method === "tools/call" && msg.id !== undefined && msg.id !== null) {
     const params = isObject(msg.params) ? msg.params : {};
     const name = String(params.name || "");
@@ -411,6 +425,11 @@ lines(child.stdout, (line) => {
       waitingStyle.delete(msg.id);
       if (session) style(session);
       else styleOwn();
+    }
+    if (introductions.delete(msg.id) && isObject(msg.result)) {
+      const own = typeof msg.result.instructions === "string" ? msg.result.instructions.trim() : "";
+      msg.result.instructions = own ? own + "\n\n" + RULES : RULES;
+      line = JSON.stringify(msg);
     }
   }
   process.stdout.write(line + "\n");

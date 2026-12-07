@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { dataDir, deviceConfig, updateDevice } from "@/server/device";
 import type { BrowserAsk, ComputerUseView } from "@/lib/execute";
+import { COMPUTER_RULES } from "./computer-rules";
 import { CUA_SHIM_SOURCE } from "./cua-shim";
 import { CURSOR_THEMES } from "./cursor-themes";
 
@@ -22,6 +23,10 @@ import { CURSOR_THEMES } from "./cursor-themes";
  * GitHub releases into this computer's data folder the first time (`prepareComputerUse`, unless the setting is off),
  * checks its size and SHA-256, and unpacks it. The same release and hashes as T3's own Cua Driver work
  * (pingdotgg/t3code#16527); to move to another, copy each size and SHA-256 from the release's assets.
+ *
+ * With it comes the release's skill pack (SKILLS), which Execute's Claude threads load as a plugin of their own
+ * (`claudeComputerExtras`); Codex threads read the same guidance through the driver's get_guide. PacedMind's own rules
+ * (computer-rules.ts) reach every agent in the driver's instructions.
  */
 
 export const CUA_DRIVER_VERSION = "0.38.0";
@@ -58,6 +63,14 @@ const ARCHIVES: Record<string, Archive> = {
   },
 };
 
+/** Cua's skill pack of the same release: SKILL.md and its guides, in one folder. */
+const SKILLS: Archive = {
+  name: `cua-driver-rs-v${CUA_DRIVER_VERSION}-skills.tar.gz`,
+  bytes: 94_636,
+  sha256: "0fe3d607e7212d6c58072a2419163342061dcf5cb89ba1243dea593d7e33be0f",
+  files: ["SKILL.md", "WORKFLOW.md", "BROWSER.md", "RUNTIME.md"],
+};
+
 /** The archive for this computer, or null where PacedMind's desktop app has none (it runs on Windows and macOS). */
 function archive(): Archive | null {
   if (process.platform === "darwin") return ARCHIVES.darwin;
@@ -92,16 +105,7 @@ function install(): Promise<string> {
     const download = path.join(driverRoot(), `${a.name}.${stamp}.part`);
     const unpacked = path.join(driverRoot(), `${CUA_DRIVER_VERSION}.${stamp}.part`);
     try {
-      const res = await fetch(releaseUrl(a), { redirect: "follow", signal: AbortSignal.timeout(10 * 60_000) });
-      if (!res.ok || !res.body) throw new Error(`Couldn't download Cua Driver (${res.status}).`);
-      const hash = crypto.createHash("sha256");
-      let bytes = 0;
-      const counted = Readable.fromWeb(res.body as never).on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        hash.update(chunk);
-      });
-      await pipeline(counted, fs.createWriteStream(download));
-      if (bytes !== a.bytes || hash.digest("hex") !== a.sha256) throw new Error("The downloaded Cua Driver isn't the release PacedMind expects, so it wasn't used.");
+      await fetchChecked(a, download, "Cua Driver");
       fs.mkdirSync(unpacked, { recursive: true });
       await untar(download, unpacked);
       const missing = a.files.filter((f) => !fs.existsSync(path.join(unpacked, f)));
@@ -120,6 +124,98 @@ function install(): Promise<string> {
     }
   })();
   return g.__pacedmindCuaInstall;
+}
+
+/** Downloads a release asset to `to`, keeping it only when its size and SHA-256 are the pinned ones. */
+async function fetchChecked(a: Archive, to: string, what: string) {
+  const res = await fetch(releaseUrl(a), { redirect: "follow", signal: AbortSignal.timeout(10 * 60_000) });
+  if (!res.ok || !res.body) throw new Error(`Couldn't download ${what} (${res.status}).`);
+  const hash = crypto.createHash("sha256");
+  let bytes = 0;
+  const counted = Readable.fromWeb(res.body as never).on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    hash.update(chunk);
+  });
+  await pipeline(counted, fs.createWriteStream(to));
+  if (bytes !== a.bytes || hash.digest("hex") !== a.sha256) throw new Error(`The downloaded ${what} isn't the release PacedMind expects, so it wasn't used.`);
+}
+
+const skillsDir = () => path.join(driverRoot(), `skills-${CUA_DRIVER_VERSION}`);
+const skillsReady = () => SKILLS.files.every((f) => fs.existsSync(path.join(skillsDir(), f)));
+
+/** Downloads, checks and unpacks the release's skill pack once (it's small, and optional: a failure only logs). */
+async function installSkills(): Promise<void> {
+  if (skillsReady()) return;
+  fs.mkdirSync(driverRoot(), { recursive: true });
+  const stamp = `${process.pid}-${Date.now()}`;
+  const download = path.join(driverRoot(), `${SKILLS.name}.${stamp}.part`);
+  const unpacked = path.join(driverRoot(), `skills.${stamp}.part`);
+  try {
+    await fetchChecked(SKILLS, download, "Cua's skill pack");
+    fs.mkdirSync(unpacked, { recursive: true });
+    await untar(download, unpacked);
+    // One folder named after the release holds the files.
+    const inner = path.join(unpacked, `cua-driver-rs-v${CUA_DRIVER_VERSION}-skills`);
+    if (!SKILLS.files.every((f) => fs.existsSync(path.join(inner, f)))) throw new Error("Cua's skill pack lacks its SKILL.md and guides.");
+    fs.rmSync(skillsDir(), { recursive: true, force: true });
+    fs.renameSync(inner, skillsDir());
+    for (const entry of fs.readdirSync(driverRoot())) {
+      if (entry !== path.basename(skillsDir()) && /^skills-\d+\.\d+\.\d+$/.test(entry)) fs.rmSync(path.join(driverRoot(), entry), { recursive: true, force: true });
+    }
+  } catch (e) {
+    console.error("[organizer] Cua's skill pack:", e instanceof Error ? e.message : e);
+  } finally {
+    fs.rmSync(download, { force: true });
+    fs.rmSync(unpacked, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The skill pack as a Claude Code plugin for Execute's threads (`--plugin-dir`), rewritten when the release changes.
+ * Its SKILL.md says to drive apps through the cua-driver CLI by default; here the description points to the MCP tools,
+ * which keep PacedMind's shim in between (the CLI would go around it). Null before the pack is here.
+ */
+function claudePlugin(): string | null {
+  if (!skillsReady()) return null;
+  const dir = path.join(dataDir(), "execute", "claude-plugin");
+  const source = `${CUA_DRIVER_VERSION} ${SKILLS.sha256}`;
+  const stamp = path.join(dir, ".source");
+  try {
+    if (fs.readFileSync(stamp, "utf8") === source) return dir;
+  } catch { /* not made yet */ }
+  const skill = path.join(dir, "skills", "cua-driver");
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(skill, { recursive: true });
+  fs.mkdirSync(path.join(dir, ".claude-plugin"));
+  fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), `${JSON.stringify({
+    name: "pacedmind-computer", version: CUA_DRIVER_VERSION,
+    description: "Computer use in PacedMind's Execute: Cua Driver's own skill for its MCP tools (MIT, github.com/trycua/cua).",
+  }, null, 2)}\n`);
+  for (const file of fs.readdirSync(skillsDir())) {
+    if (!/^[A-Z]+\.md$/.test(file)) continue;
+    let text = fs.readFileSync(path.join(skillsDir(), file), "utf8");
+    if (file === "SKILL.md") text = text.replace("via the cua-driver CLI (default) or MCP server", "through the cua-driver MCP server's tools (never its command line, which would go around PacedMind)");
+    fs.writeFileSync(path.join(skill, file), text);
+  }
+  fs.writeFileSync(stamp, source);
+  return dir;
+}
+
+/**
+ * What Execute's Claude threads get besides the driver while computer use is on: Cua's skill (a plugin folder, once the
+ * pack is here) and Claude in Chrome (`--chrome`), which works on websites in tabs of its own in your browser, unless
+ * you refused agents your browser. Null while computer use is off.
+ */
+export function claudeComputerExtras(): { pluginDir: string | null; chrome: boolean } | null {
+  if (!computerUseOn()) return null;
+  return { pluginDir: claudePlugin(), chrome: deviceConfig().browserUse !== false };
+}
+
+/** PacedMind's rules for agents (computer-rules.ts), in a file next to the shim, which adds them to the driver's. */
+function rulesPath(): string {
+  const file = path.join(driverRoot(), "pacedmind-rules.md");
+  if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== COMPUTER_RULES) fs.writeFileSync(file, COMPUTER_RULES);
+  return file;
 }
 
 /** Unpacks with the system's own tar (bsdtar, which reads zip too, on Windows 10 and later and on macOS). */
@@ -284,7 +380,10 @@ export function computerMcp(agent: Agent): ComputerMcp | null {
   const env: Record<string, string> = {
     ...DRIVER_ENV, CUA_DRIVER_CURSOR_THEME_DIR: cursorThemes(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
   };
-  const shim = [shimPath(), "--agent", agent, "--active", activeDir(), "--theme", CURSOR_THEMES[agent].id, "--consent", writeBrowserConsent()];
+  const shim = [
+    shimPath(), "--agent", agent, "--active", activeDir(), "--theme", CURSOR_THEMES[agent].id, "--consent", writeBrowserConsent(),
+    "--instructions", rulesPath(),
+  ];
   return { command: process.execPath, args: [...shim, "--", driver, ...mcp], env };
 }
 
@@ -349,6 +448,7 @@ export async function setComputerUse(on: boolean): Promise<ComputerUseView> {
       g.__pacedmindCuaProblem = e instanceof Error ? e.message : String(e);
       return computerUseView();
     }
+    await installSkills();
   }
   updateDevice({ computerUse: on });
   await tellEngine();
@@ -361,7 +461,7 @@ export async function setComputerUse(on: boolean): Promise<ComputerUseView> {
  * Settings (and the next start tries again).
  */
 export async function prepareComputerUse(): Promise<void> {
-  if (!computerUseOn() || !archive() || driverPath()) return;
+  if (!computerUseOn() || !archive() || (driverPath() && skillsReady())) return;
   g.__pacedmindCuaProblem = null;
   try {
     await install();
@@ -369,6 +469,7 @@ export async function prepareComputerUse(): Promise<void> {
     g.__pacedmindCuaProblem = e instanceof Error ? e.message : String(e);
     return;
   }
+  await installSkills();
   await tellEngine();
 }
 
