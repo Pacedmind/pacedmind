@@ -1,4 +1,4 @@
-import { noteCorner, noteLayout, noteMinimum } from "./task-note-layout.mjs";
+import { noteCapacity, noteCorner, noteLayout, noteMinimum } from "./task-note-layout.mjs";
 
 export const NOTE_COLORS = { blue: "#6A8DC3", teal: "#68AAB9", green: "#70B192", sand: "#C8A565", rose: "#B97C97", violet: "#9485C0" };
 export const DEFAULT_LAYOUT = { size: "medium", group: "none", arrangement: "grid", order: "manual", color: "none", emphasis: true, animation: "shuffle", regions: {}, fills: {} };
@@ -37,7 +37,10 @@ export function noteGroups(notes, settings, now = new Date()) {
   for (const n of notes) {
     const m = n.meta ?? {}, mode = settings.group;
     let key = "all", name = "All notes";
-    if (mode === "project") { key = `project:${m.projectId ?? "none"}`; name = m.projectName || "No project"; }
+    if (mode === "project") {
+      key = m.projectId ? `project:${m.projectId}` : `area:${m.areaId ?? "none"}:todos`;
+      name = m.projectName || m.areaName || "Inbox";
+    }
     if (mode === "area") { key = `area:${m.areaId ?? "none"}`; name = m.areaName || "Inbox"; }
     if (mode === "priority") { key = `priority:${m.priority ?? "none"}`; name = ({ urgent: "Urgent", high: "High priority", medium: "Medium priority", low: "Low priority", none: "No priority" })[m.priority ?? "none"]; }
     if (mode === "focus") {
@@ -61,7 +64,8 @@ export function noteGroups(notes, settings, now = new Date()) {
       (rank[b.meta?.priority] ?? 0) - (rank[a.meta?.priority] ?? 0) || (a.meta?.dueDate ?? "9999").localeCompare(b.meta?.dueDate ?? "9999") || a.id - b.id);
   }
   const sequence = settings.group === "focus" ? ["focus", "progress", "later"] : settings.group === "status" ? ["status:backlog", "status:todo", "status:in_progress", "status:in_review", "status:done", "status:canceled"] : settings.group === "deadline" ? ["overdue", "today", "week", "later", "no-date"] : null;
-  return [...groups.values()].sort((a, b) => sequence ? sequence.indexOf(a.key) - sequence.indexOf(b.key) : settings.group === "priority" ? (rank[b.key.split(":")[1]] ?? 0) - (rank[a.key.split(":")[1]] ?? 0) : a.name.localeCompare(b.name));
+  return [...groups.values()].sort((a, b) => sequence ? sequence.indexOf(a.key) - sequence.indexOf(b.key) : settings.group === "priority" ? (rank[b.key.split(":")[1]] ?? 0) - (rank[a.key.split(":")[1]] ?? 0) :
+    (settings.group === "project" ? (a.notes[0].meta?.areaName ?? "").localeCompare(b.notes[0].meta?.areaName ?? "") : 0) || a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
 }
 export function pixelRegion(area, r) {
   return { x: area.x + Math.round(r.x * area.width), y: area.y + Math.round(r.y * area.height), width: Math.floor(r.width * area.width), height: Math.floor(r.height * area.height) };
@@ -72,17 +76,24 @@ export function normalRegion(area, r) {
 const overlaps = (a, b) => a.x < b.x + b.width - .001 && b.x < a.x + a.width - .001 && a.y < b.y + b.height - .001 && b.y < a.y + a.height - .001;
 
 /** Partition along whole rows/columns, choosing only splits that keep every group readable. */
-function partition(groups, area, size, budget = { left: 500 }) {
+function partition(groups, area, size, budget = { left: 3000, failed: new Set() }) {
   if (--budget.left < 0) return null;
-  if (groups.length === 1) return noteLayout(area, groups[0].notes.length, size) ? [{ group: groups[0], area }] : null;
   const total = groups.reduce((s, g) => s + g.notes.length, 0);
+  if (total > noteCapacity(area, size)) return null;
+  if (groups.length === 1) return [{ group: groups[0], area }];
+  const cacheKey = `${groups[0].key}:${groups.length}:${area.width}:${area.height}`;
+  if (budget.failed.has(cacheKey)) return null;
   for (const axis of (area.width > area.height ? ["x", "y"] : ["y", "x"])) {
     const dimension = axis === "x" ? "width" : "height";
     for (let split = 1; split < groups.length; split++) {
       const left = groups.slice(0, split), right = groups.slice(split);
       const ratio = left.reduce((s, g) => s + g.notes.length, 0) / total;
-      for (const fraction of [ratio, .5, ratio - .08, ratio + .08]) {
-        const distance = Math.round(area[dimension] * fraction);
+      // Try exact card boundaries too: proportional splits often waste a whole
+      // column when one project has many more cards than its neighbours.
+      const cell = noteMinimum(size)[dimension] + 12;
+      const cuts = [ratio, .5].map(f => Math.round(area[dimension] * f));
+      for (let i = 1; i * cell + 20 < area[dimension]; i++) cuts.push(i * cell + 20, area[dimension] - i * cell - 20);
+      for (const distance of new Set(cuts)) {
         const minimum = noteMinimum(size)[dimension] + 32;
         if (distance < minimum || area[dimension] - distance < minimum) continue;
         const a = { ...area, [dimension]: distance }, b = { ...area, [axis]: area[axis] + distance, [dimension]: area[dimension] - distance };
@@ -93,25 +104,51 @@ function partition(groups, area, size, budget = { left: 500 }) {
       }
     }
   }
+  budget.failed.add(cacheKey);
   return null;
+}
+
+function strips(groups, area, size, arrangement) {
+  const axis = arrangement === "columns" ? "x" : "y", dimension = axis === "x" ? "width" : "height";
+  // Keep equal spaces when they fit; otherwise give the larger groups more room.
+  const minima = groups.map(g => {
+    let low = noteMinimum(size)[dimension] + 32, high = area[dimension];
+    if (g.notes.length > noteCapacity(area, size)) return high + 1;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (noteCapacity({ ...area, [dimension]: mid }, size) >= g.notes.length) high = mid;
+      else low = mid + 1;
+    }
+    return low;
+  });
+  if (minima.reduce((sum, n) => sum + n, 0) > area[dimension]) return null;
+  const lengths = [...minima];
+  let remaining = area[dimension], pending = groups.map((_, i) => i);
+  while (pending.length) {
+    const share = remaining / pending.length;
+    const fixed = pending.filter(i => minima[i] > share);
+    if (!fixed.length) { pending.forEach(i => { lengths[i] = share; }); break; }
+    for (const i of fixed) remaining -= minima[i];
+    pending = pending.filter(i => !fixed.includes(i));
+  }
+  let edge = 0;
+  return groups.map((group, i) => {
+    const start = Math.round(edge); edge += lengths[i];
+    return { group, area: { ...area, [axis]: area[axis] + start, [dimension]: Math.round(edge) - start } };
+  });
 }
 export function workspaceLayout(area, notes, settings) {
   if (!notes.length) return { groups: [], placements: [] };
   const groups = noteGroups(notes, settings);
-  // Bound the search for very fragmented project lists. A single grid keeps every note reachable.
-  let regions;
-  if (settings.arrangement === "columns" || settings.arrangement === "rows") {
-    const axis = settings.arrangement === "columns" ? "x" : "y", dimension = axis === "x" ? "width" : "height";
-    regions = groups.map((group, i) => {
-      const start = Math.round(area[dimension] * i / groups.length), end = Math.round(area[dimension] * (i + 1) / groups.length);
-      return { group, area: { ...area, [axis]: area[axis] + start, [dimension]: end - start } };
-    });
-    if (regions.some(r => !noteLayout(r.area, r.group.notes.length, settings.size, settings.arrangement))) regions = null;
-  } else regions = groups.length <= 10 ? partition(groups, area, settings.size) : null;
+  const explicit = groups.every(g => settings.regions[g.key]);
+  let regions = explicit ? groups.map(group => ({ group, area: pixelRegion(area, settings.regions[group.key]) })) :
+    (["columns", "rows"].includes(settings.arrangement) ? strips(groups, area, settings.size, settings.arrangement) : null) ?? partition(groups, area, settings.size);
+  const wrapped = !explicit && ["columns", "rows"].includes(settings.arrangement) && regions?.some(r => settings.arrangement === "columns" ? r.area.height !== area.height : r.area.width !== area.width);
   if (!regions) {
+    if (groups.some(g => settings.regions[g.key])) return null;
     const layout = noteLayout(area, notes.length, settings.size);
     if (!layout) return null;
-    return { groups: [], placements: groups.flatMap(g => g.notes).map((n, i) => ({ note: n, bounds: layout[i] })), compact: true };
+    return { groups: [], placements: groups.flatMap(g => g.notes).map((n, i) => ({ note: n, bounds: layout[i] })), compact: true, wrapped: false };
   }
   regions = regions.map(({ group, area: a }) => ({ group, area: settings.regions[group.key] ? pixelRegion(area, settings.regions[group.key]) : a }));
   if (regions.some((r, i) => regions.slice(i + 1).some(other => overlaps(r.area, other.area)))) return null;
@@ -123,14 +160,16 @@ export function workspaceLayout(area, notes, settings) {
     if (!layout) return null;
     r.group.notes.forEach((note, i) => placements.push({ note, bounds: layout[i] }));
   }
-  return { groups: regions.map(r => ({ key: r.group.key, name: r.group.name, count: r.group.notes.length, ...normalRegion(area, r.area) })), placements };
+  return { groups: regions.map(r => ({ key: r.group.key, name: r.group.name, count: r.group.notes.length, ...normalRegion(area, r.area) })), placements, wrapped: !!wrapped };
 }
 
 /** Whole wave stays under 180 ms even on a monitor with dozens of notes. */
 export function animationDelays(notes, mode, random = Math.random) {
   const list = [...notes];
   if (mode === "shuffle") for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
-  const bounds = n => n.window.getBounds();
+  const spatial = ["right", "diagonal", "cascade", "center"].includes(mode);
+  const positions = spatial ? new Map(list.map(n => [n, n.window.getBounds()])) : null;
+  const bounds = n => positions.get(n);
   if (mode === "right") list.sort((a, b) => bounds(b).x - bounds(a).x || bounds(a).y - bounds(b).y);
   if (mode === "diagonal") list.sort((a, b) => bounds(a).x + bounds(a).y - bounds(b).x - bounds(b).y);
   if (mode === "cascade") list.sort((a, b) => bounds(a).y - bounds(b).y || bounds(a).x - bounds(b).x);

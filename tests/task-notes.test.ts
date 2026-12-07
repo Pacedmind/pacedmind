@@ -100,3 +100,33 @@ test("live divider previews resize neighbours and show overflow before an invali
   assert.ok(overflow.preview.clearance!.right < 0);
   assert.equal(display.groups[0].width, .5);
 });
+
+test("moving a space pushes the adjacent edge and stops before consuming its neighbour", () => {
+  const display = previewDisplay(), first = display.groups[0], second = display.groups[1];
+  const moved = spaceRegions(display, first.key, { ...first, x: .15 });
+  assert.ok(Math.abs(moved[second.key].x - .65) < .000001);
+  assert.ok(Math.abs(moved[second.key].width - .35) < .000001);
+  assert.equal(moved[first.key].width, first.width);
+  assert.ok(spacePreviews(display, moved).every(g => !g.overlap));
+  const stopped = spaceRegions(display, first.key, { ...first, x: .5 });
+  assert.ok(stopped[first.key].x < .5);
+  assert.ok(stopped[second.key].width >= .01 - .000001);
+  assert.equal(stopped[first.key].width, first.width);
+  assert.ok(spacePreviews(display, stopped).every(g => !g.overlap));
+});
+
+test("irregular neighbours and four-way dividers remain disjoint during moves and resizing", () => {
+  const display = previewDisplay();
+  display.groups = [
+    { key: "a", name: "A", count: 1, x: 0, y: 0, width: .5, height: .5 },
+    { key: "b", name: "B", count: 1, x: .5, y: 0, width: .5, height: .5 },
+    { key: "c", name: "C", count: 1, x: 0, y: .5, width: .3, height: .5 },
+    { key: "d", name: "D", count: 1, x: .3, y: .5, width: .7, height: .5 },
+  ];
+  for (const x of [0, .1, .3, .5]) for (const y of [0, .1, .3, .5]) for (const width of [.2, .5, .7]) for (const height of [.2, .5, .7]) {
+    if (x + width > 1 || y + height > 1) continue;
+    const regions = spaceRegions(display, "a", { x, y, width, height });
+    assert.ok(spacePreviews(display, regions).every(g => !g.overlap), JSON.stringify({ x, y, width, height, regions }));
+    assert.ok(Object.values(regions).every(r => r.width >= .01 - .000001 && r.height >= .01 - .000001 && r.x >= 0 && r.y >= 0 && r.x + r.width <= 1.000001 && r.y + r.height <= 1.000001));
+  }
+});

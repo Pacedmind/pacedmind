@@ -380,6 +380,79 @@ test("hidden project notes close only for the matching account and task creation
   assert.deepEqual(notes.tasks("local"), [{ id: 2, createdAt }]);
 });
 
+test("uneven projects get enough room and overflowing strips wrap without losing groups", () => {
+  const cards = counts => counts.flatMap((count, project) => Array.from({ length: count }, (_, id) => ({ id: project * 100 + id, meta: { projectId: String(project), projectName: `Project ${project}` } })));
+  const cases = [
+    [{ x: -1280, y: 0, width: 1280, height: 720 }, [9, 1], "columns"],
+    [{ x: 0, y: -1280, width: 720, height: 1280 }, [8, 1], "rows"],
+    [{ x: -1280, y: 0, width: 1280, height: 720 }, [2, 2, 2, 2, 2], "columns"],
+    [{ x: 0, y: 0, width: 1920, height: 1080 }, Array(12).fill(1), "grid"],
+  ];
+  for (const [area, counts, arrangement] of cases) {
+    const notes = cards(counts);
+    const plan = workspaceLayout(area, notes, layoutSettings({ group: "project", arrangement }));
+    assert.ok(plan && !plan.compact, `${counts}: groups should fit`);
+    assert.equal(plan.groups.length, counts.length);
+    assert.equal(plan.placements.length, notes.length);
+    for (const [i, a] of plan.groups.entries()) {
+      assert.ok(a.x >= 0 && a.y >= 0 && a.x + a.width <= 1 && a.y + a.height <= 1);
+      for (const b of plan.groups.slice(i + 1)) assert.ok(a.x + a.width <= b.x + .00001 || b.x + b.width <= a.x + .00001 || a.y + a.height <= b.y + .00001 || b.y + b.height <= a.y + .00001);
+    }
+    for (const p of plan.placements) {
+      const g = plan.groups.find(g => g.key === `project:${p.note.meta.projectId}`);
+      assert.ok(p.bounds.x >= area.x + g.x * area.width - 1 && p.bounds.y >= area.y + g.y * area.height - 1);
+      assert.ok(p.bounds.x + p.bounds.width <= area.x + (g.x + g.width) * area.width + 1);
+      assert.ok(p.bounds.y + p.bounds.height <= area.y + (g.y + g.height) * area.height + 1);
+    }
+  }
+  const wrapped = workspaceLayout(cases[2][0], cards(cases[2][1]), layoutSettings({ group: "project", arrangement: "columns" }));
+  assert.equal(wrapped.wrapped, true);
+});
+
+test("project grouping keeps loose tasks in their own areas and orders projects with their area", () => {
+  const notes = [
+    { id: 1, meta: { areaId: "work", areaName: "Work" } },
+    { id: 2, meta: { areaId: "personal", areaName: "Personal" } },
+    { id: 3, meta: { areaId: "work", areaName: "Work", projectId: "app", projectName: "App" } },
+    { id: 4, meta: {} },
+    { id: 5, meta: { areaId: "personal", areaName: "Personal" } },
+  ];
+  const groups = noteGroups(notes, layoutSettings({ group: "project" }));
+  assert.deepEqual(groups.map(g => [g.key, g.notes.map(n => n.id)]), [["area:none:todos", [4]], ["area:personal:todos", [2, 5]], ["project:app", [3]], ["area:work:todos", [1]]]);
+});
+
+test("note colors persist per display, update without moving cards, and turn off cleanly", async () => {
+  const { notes, windows, event, layouts } = fixture();
+  notes.show(1, "local", createdAt, "1");
+  const meta = { title: "A task", projectColor: "#6A8DC3", areaColor: "#70B192" };
+  notes.report(event(windows[0]), meta);
+  await new Promise(r => setTimeout(r, 200));
+  notes.moveNote("local", "1", `1:${createdAt}`, { x: .2, y: .2, width: .3, height: .4 });
+  const position = windows[0].getBounds();
+  const color = () => windows[0].messages.filter(([name]) => name === "pacedmind:task-note-style").at(-1)[1].color;
+  for (const [mode, expected] of [["project", "#6A8DC3"], ["area", "#70B192"], ["rose", "#B97C97"], ["none", null]]) {
+    assert.equal(notes.configure("local", { displayId: "1", settings: { color: mode } }).ok, true);
+    assert.equal(color(), expected);
+    assert.equal(layoutSettings(JSON.parse(JSON.stringify(layouts.get("local:1")))).color, mode);
+    assert.deepEqual(windows[0].getBounds(), position);
+    assert.equal(notes.workspace(account).displays[0].settings.color, "none");
+  }
+  notes.configure("local", { displayId: "1", settings: { color: "project" } });
+  notes.configure("local", { displayId: "1", preset: { action: "save", name: "Colors" } });
+  notes.configure("local", { displayId: "1", settings: { color: "none" } });
+  notes.configure("local", { displayId: "1", preset: { action: "load", name: "Colors" } });
+  assert.equal(color(), "#6A8DC3");
+  notes.moveNote("local", "1", `1:${createdAt}`, { x: .2, y: .2, width: .3, height: .4 });
+  notes.report(event(windows[0]), { ...meta, projectColor: "#9485C0" });
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(color(), "#9485C0");
+  assert.deepEqual(windows[0].getBounds(), position);
+  assert.equal(noteColor({ areaColor: "#70B192" }, "project"), "#70B192");
+  assert.equal(noteColor({ projectColor: "url(https://example.com)" }, "project"), null);
+  assert.equal(layoutSettings({ color: "invalid" }).color, "none");
+  notes.keepScope(account);
+});
+
 test("layout settings and custom spaces cannot put cards outside a display or overlap groups", () => {
   const area = { x: -2560, y: -200, width: 2560, height: 1392 };
   const notes = Array.from({ length: 23 }, (_, i) => ({ id: i + 1, createdAt, meta: { priority: i % 3 ? "medium" : "high", projectId: String(i % 3), projectName: `Project ${i % 3}` } }));
@@ -460,6 +533,84 @@ test("motion sequencing is spatial, bounded for 46 notes, and urgency uses local
   assert.equal(importance({ status: "done", priority: "urgent" }), "quiet");
 });
 
+function motionFixture() {
+  let time = 0, tick, scheduled = 0;
+  const calls = { bounds: 0, position: 0, opacity: 0 };
+  const motion = createNoteMotion({ now: () => time, schedule: callback => { tick = callback; scheduled++; return 0; }, unschedule: () => { tick = null; } });
+  const note = () => {
+    let bounds = { x: 0, y: 0, width: 280, height: 200 }, opacity = 1;
+    return { ready: true, window: { isDestroyed: () => false, getBounds: () => ({ ...bounds }), getOpacity: () => opacity,
+      setBounds: value => { bounds = { ...value }; calls.bounds++; },
+      setPosition: (x, y) => { bounds = { ...bounds, x, y }; calls.position++; },
+      setOpacity: value => { opacity = value; calls.opacity++; } } };
+  };
+  return { motion, note, calls, scheduled: () => scheduled, advance: ms => { time = ms; tick?.(); } };
+}
+
+test("rearranging 46 stationary cards performs no native mutations and starts no timer", () => {
+  const { motion, note, calls, scheduled } = motionFixture();
+  let completed = 0;
+  for (let i = 0; i < 46; i++) {
+    const n = note();
+    motion.run(n, { bounds: n.window.getBounds(), opacity: 1, done: () => completed++ });
+    assert.equal(motion.has(n), false);
+  }
+  assert.deepEqual(calls, { bounds: 0, position: 0, opacity: 0 });
+  assert.equal(scheduled(), 0); assert.equal(completed, 46);
+});
+
+test("46 moving cards share a clock, resize once each and never reset unchanged opacity", () => {
+  const { motion, note, calls, scheduled, advance } = motionFixture();
+  const notes = Array.from({ length: 46 }, note);
+  const target = { x: 700, y: 400, width: 360, height: 280 };
+  for (const n of notes) motion.run(n, { bounds: target, opacity: 1 });
+  for (let time = 16; time <= 256; time += 16) advance(time);
+  assert.equal(scheduled(), 1);
+  assert.equal(calls.bounds, 46); assert.ok(calls.position > 46); assert.equal(calls.opacity, 0);
+  for (const n of notes) { assert.deepEqual(n.window.getBounds(), target); assert.equal(motion.has(n), false); }
+});
+
+test("identical targets do not restart movement; retargeting starts at the current position", () => {
+  const { motion, note, calls, advance } = motionFixture(), n = note();
+  const target = { x: 700, y: 400, width: 280, height: 200 };
+  motion.run(n, { bounds: target }); advance(80);
+  motion.run(n, { bounds: { ...target } }); advance(240);
+  assert.equal(motion.has(n), false); assert.deepEqual(n.window.getBounds(), target);
+  motion.run(n, { bounds: { ...target, x: 200 } }); advance(320);
+  const current = n.window.getBounds();
+  motion.run(n, { bounds: { ...target, x: 100 } }); advance(320);
+  assert.deepEqual(n.window.getBounds(), current);
+  motion.cancel(n); advance(600); assert.deepEqual(n.window.getBounds(), current);
+  assert.equal(calls.bounds, 0); assert.equal(calls.opacity, 0);
+});
+
+test("spatial animation sequencing reads each native position once", () => {
+  for (const mode of ["right", "diagonal", "cascade", "center", "none", "together", "shuffle"]) {
+    let reads = 0;
+    const notes = Array.from({ length: 46 }, (_, id) => ({ window: { getBounds: () => { reads++; return { x: id % 8 * 300, y: Math.floor(id / 8) * 200 }; } } }));
+    animationDelays(notes, mode);
+    assert.equal(reads, ["right", "diagonal", "cascade", "center"].includes(mode) ? 46 : 0);
+  }
+});
+
+test("style messages skip unchanged cards and initialize after renderer reload", () => {
+  const { notes, windows, event } = fixture(); notes.open(1, "local", createdAt);
+  const window = windows[0], owner = event(window), meta = { title: "Card", priority: 2, status: "todo" };
+  notes.report(owner, meta);
+  const count = channel => window.messages.filter(([name]) => name === channel).length;
+  const styles = count("pacedmind:task-note-style");
+  notes.report(owner, { ...meta, title: "New title" }); notes.configure("local", { displayId: "1", rearrange: true });
+  assert.equal(count("pacedmind:task-note-style"), styles);
+  window.webContents.emit("did-start-loading");
+  notes.configure("local", { displayId: "1", rearrange: true });
+  const loadingStyles = count("pacedmind:task-note-style");
+  // A style sent before hydration cannot stand in for the first delivery after
+  // the renderer has registered its listener and reports its metadata.
+  notes.report(owner, meta);
+  assert.equal(count("pacedmind:task-note-style"), loadingStyles + 1);
+  notes.keepScope(null);
+});
+
 test("interrupting an animation cannot execute an old hide callback", async () => {
   const { Window } = fixture(), window = new Window({ x: 0, y: 0, width: 280, height: 200 });
   const note = { window, ready: true }, motion = createNoteMotion();
@@ -467,7 +618,7 @@ test("interrupting an animation cannot execute an old hide callback", async () =
   motion.run(note, { opacity: 0, delay: 80, done: () => { hidden = true; } });
   motion.run(note, { opacity: 1 });
   await new Promise(r => setTimeout(r, 360));
-  assert.equal(hidden, false); assert.equal(window.opacity, 1);
+  assert.equal(hidden, false); assert.equal(window.getOpacity(), 1);
   note.reducedMotion = true;
   motion.run(note, { opacity: 0, delay: 100, done: () => { hidden = true; } });
   assert.equal(hidden, true); assert.equal(window.opacity, 0);
@@ -667,34 +818,18 @@ test("first hydration preserves saved manual positions until a real task change"
   assert.notDeepEqual(windows[1].getBounds(), saved);
 });
 
-test("note colors persist per display, update without moving cards, and turn off cleanly", async () => {
-  const { notes, windows, event, layouts } = fixture();
-  notes.show(1, "local", createdAt, "1");
-  const meta = { title: "A task", projectColor: "#6A8DC3", areaColor: "#70B192" };
-  notes.report(event(windows[0]), meta);
+test("live rearrangement waits for a native drag to finish", async () => {
+  const { notes, windows, event } = fixture(); notes.show(1, "local", createdAt, "1");
+  const window = windows[0]; window.emit("ready-to-show");
+  notes.report(event(window), { status: "todo", priority: 4 });
   await new Promise(r => setTimeout(r, 200));
-  notes.moveNote("local", "1", `1:${createdAt}`, { x: .2, y: .2, width: .3, height: .4 });
-  const position = windows[0].getBounds();
-  const color = () => windows[0].messages.filter(([name]) => name === "pacedmind:task-note-style").at(-1)[1].color;
-  for (const [mode, expected] of [["project", "#6A8DC3"], ["area", "#70B192"], ["rose", "#B97C97"], ["none", null]]) {
-    assert.equal(notes.configure("local", { displayId: "1", settings: { color: mode } }).ok, true);
-    assert.equal(color(), expected);
-    assert.equal(layoutSettings(JSON.parse(JSON.stringify(layouts.get("local:1")))).color, mode);
-    assert.deepEqual(windows[0].getBounds(), position);
-    assert.equal(notes.workspace(account).displays[0].settings.color, "none");
-  }
-  notes.configure("local", { displayId: "1", settings: { color: "project" } });
-  notes.configure("local", { displayId: "1", preset: { action: "save", name: "Colors" } });
-  notes.configure("local", { displayId: "1", settings: { color: "none" } });
-  notes.configure("local", { displayId: "1", preset: { action: "load", name: "Colors" } });
-  assert.equal(color(), "#6A8DC3");
-  notes.moveNote("local", "1", `1:${createdAt}`, { x: .2, y: .2, width: .3, height: .4 });
-  notes.report(event(windows[0]), { ...meta, projectColor: "#9485C0" });
-  await new Promise(r => setTimeout(r, 200));
-  assert.equal(color(), "#9485C0");
-  assert.deepEqual(windows[0].getBounds(), position);
-  assert.equal(noteColor({ areaColor: "#70B192" }, "project"), "#70B192");
-  assert.equal(noteColor({ projectColor: "url(https://example.com)" }, "project"), null);
-  assert.equal(layoutSettings({ color: "invalid" }).color, "none");
-  notes.keepScope(account);
+  window.emit("will-move");
+  const dragged = { ...window.getBounds(), x: -1200, y: 400 }; window.setBounds(dragged);
+  notes.report(event(window), { status: "in_progress", priority: 4 });
+  await new Promise(r => setTimeout(r, 220));
+  assert.deepEqual(window.getBounds(), dragged);
+  window.emit("moved");
+  await new Promise(r => setTimeout(r, 500));
+  assert.notDeepEqual(window.getBounds(), dragged);
+  notes.keepScope(null);
 });

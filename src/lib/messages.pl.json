@@ -2225,5 +2225,8 @@
   "Sand": "Piaskowy",
   "Colors for Show notes, saved for each screen on this computer.": "Kolory kartek z „Pokaż notatki”, zapamiętywane dla każdego ekranu na tym komputerze.",
   "Rose": "Różowy",
-  "Task note color screen": "Ekran dla kolorów notatek"
+  "Task note color screen": "Ekran dla kolorów notatek",
+  "Delete preset: {0}": "Usuń układ: {0}",
+  "Groups wrap to fit this screen while staying separate.": "Grupy są rozmieszczone w kilku rzędach, aby zmieściły się na ekranie i pozostały rozdzielone.",
+  "Apply preset: {0}": "Zastosuj układ: {0}"
 }

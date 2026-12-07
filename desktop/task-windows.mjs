@@ -24,6 +24,8 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
     restore = restore && (pending?.restore ?? true);
     const timer = setTimeout(() => {
       layoutTimers.delete(key);
+      // A live status update must not fight a native drag or resize in progress.
+      if (onDisplay(displayId, scope).some(n => n.manualMove)) { scheduleArrange(scope, displayId, restore); return; }
       const settings = config(scope, displayId);
       save(scope, displayId, settings, !restore);
       arrange(scope, displayId, settings, true, restore);
@@ -32,10 +34,13 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
   }
   const delayFor = (group) => {
     const result = new Map();
+    const displays = new Map();
     for (const note of group) {
-      const same = group.filter(n => n.scope === note.scope && displayOf(n) === displayOf(note));
-      if (!result.has(note)) for (const [n, delay] of animationDelays(same, config(note.scope, displayOf(note)).animation)) result.set(n, delay);
+      const key = `${note.scope}:${displayOf(note)}`;
+      if (!displays.has(key)) displays.set(key, []);
+      displays.get(key).push(note);
     }
+    for (const same of displays.values()) for (const [n, delay] of animationDelays(same, config(same[0].scope, displayOf(same[0])).animation)) result.set(n, delay);
     return result;
   };
   const validScope = (scope) => typeof scope === "string" && /^(local|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i.test(scope);
@@ -63,7 +68,10 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
   function publish(note) {
     if (note.window.isDestroyed()) return;
     const settings = config(note.scope, displayOf(note));
-    note.window.webContents.send("pacedmind:task-note-style", { size: settings.size, emphasis: settings.emphasis ? importance(note.meta) : "normal", color: noteColor(note.meta, settings.color) });
+    const style = { size: settings.size, emphasis: settings.emphasis ? importance(note.meta) : "normal", color: noteColor(note.meta, settings.color) };
+    if (note.rendererReady && note.style?.size === style.size && note.style?.emphasis === style.emphasis && note.style?.color === style.color) return;
+    if (note.rendererReady) note.style = style;
+    note.window.webContents.send("pacedmind:task-note-style", style);
   }
   function reveal(note, delay) {
     if (!note.ready || note.hidden) return;
@@ -88,7 +96,10 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
         if (previous.width >= minimum.width && previous.height >= minimum.height) bounds = previous;
       }
       note.targetBounds = bounds;
-      note.window.setMinimumSize?.(minimum.width, minimum.height);
+      if (note.minimum?.width !== minimum.width || note.minimum?.height !== minimum.height) {
+        note.window.setMinimumSize?.(minimum.width, minimum.height);
+        note.minimum = minimum;
+      }
       motion.run(note, { bounds, opacity: note.hidden ? 0 : 1, delay: delays.get(note), immediate: !animated || note.hidden || settings.animation === "none" });
       // A live update can replace a pending hide animation. Finish hiding the native window too.
       if (note.hidden) note.window.hide();
@@ -133,7 +144,7 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
         const settings = config(scope, d.id), group = onDisplay(d.id, scope);
         const grouped = noteGroups(group, settings);
         const plan = workspaceLayout(d, group, settings) ?? workspaceLayout(d, group, { ...settings, regions: {} });
-        return { ...d, settings, presets: presets(scope, d.id), groups: plan?.groups ?? [], compact: !!plan?.compact,
+        return { ...d, settings, presets: presets(scope, d.id), groups: plan?.groups ?? [], compact: !!plan?.compact, wrapped: !!plan?.wrapped,
           notes: grouped.flatMap(g => g.notes.map(n => ({ ref: refOf(n), groupKey: g.key, title: n.meta?.title ?? `Task ${n.id}`, ...normalRegion(d, n.targetBounds ?? n.window.getBounds()) }))) };
       }) };
     },
@@ -194,6 +205,7 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
       if (!note || !meta || typeof meta !== "object") return false;
       const text = key => typeof meta[key] === "string" ? meta[key].replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, key === "title" ? 300 : 100) : null;
       const first = !note.meta;
+      note.rendererReady = true;
       note.meta = Object.fromEntries(["title", "projectId", "projectName", "areaId", "areaName", "priority", "status", "dueDate", "plannedDate"].map(k => [k, text(k)]));
       for (const key of ["projectColor", "areaColor"]) note.meta[key] = typeof meta[key] === "string" && /^#[\da-f]{6}$/i.test(meta[key]) ? meta[key] : null;
       if (Number.isInteger(meta.priority)) note.meta.priority = ["none", "urgent", "high", "medium", "low"][meta.priority] ?? "none";
@@ -289,10 +301,11 @@ export function createTaskWindows({ BrowserWindow, screen, origin, preload, them
         },
       });
       const url = `${origin}/floating/task/${id}?${new URLSearchParams({ scope, createdAt })}`;
-      const note = { window, url, scope, createdAt, id, hidden: false, ready: false };
+      const note = { window, url, scope, createdAt, id, hidden: false, ready: false, minimum };
       notes.set(key, note);
       place(note);
       window.setMenuBarVisibility(false);
+      window.webContents.on("did-start-loading", () => { note.style = null; note.rendererReady = false; });
       // A Mac panel can cover full-screen apps without hiding the planner's Dock icon.
       if (platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       window.once("ready-to-show", () => {

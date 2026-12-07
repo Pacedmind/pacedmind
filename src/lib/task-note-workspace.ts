@@ -12,7 +12,7 @@ export type NoteLayoutSettings = {
   fills: Record<string, NoteFill>;
 };
 export type NoteDisplay = NoteRegion & {
-  id: string; label: string; primary: boolean; openCount: number; settings: NoteLayoutSettings; compact: boolean;
+  id: string; label: string; primary: boolean; openCount: number; settings: NoteLayoutSettings; compact: boolean; wrapped?: boolean;
   groups: (NoteRegion & { key: string; name: string; count: number })[];
   notes: (NoteRegion & { ref: string; groupKey: string; title: string })[];
   presets: { name: string; settings: NoteLayoutSettings }[];
