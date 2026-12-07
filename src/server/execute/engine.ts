@@ -20,7 +20,7 @@ import {
   type ServerConfig,
 } from "./t3/contracts/index.ts";
 import { applyShellStreamEvent } from "./t3/client-runtime/shellReducer.ts";
-import { computerMcp, prepareComputerUse, syncOverlayHost } from "./computer";
+import { activeDir, computerMcp, prepareComputerUse, syncOverlayHost } from "./computer";
 import { EXECUTE_TOKEN_ENV, withAgentArgs } from "./agent-args";
 import { t3ServerPath } from "./here";
 import { dataDir, executeToken } from "@/server/device";
@@ -311,6 +311,7 @@ function stop() {
   if (settingsFiber) Effect.runFork(Fiber.interrupt(settingsFiber));
   if (scope) Effect.runFork(Scope.close(scope, Exit.void));
   if (child && child.exitCode === null) child.kill();
+  noteTurns(false);
 }
 
 // PacedMind's server going away takes T3's along.
@@ -325,8 +326,30 @@ function followShell(client: Client) {
     client[V2.subscribeShell]({}).pipe(Stream.runForEach((item) => Effect.sync(() => {
       if (item.kind === "snapshot") engine.shell = item.snapshot;
       else if ("sequence" in item && engine.shell) engine.shell = applyShellStreamEvent(engine.shell, item);
+      noteTurns(!!engine.shell?.threads.some((t) => WORKING.has(t.status)));
     }))),
   );
+}
+
+// A thread whose agent is at work: its turn goes on, and it isn't waiting for you.
+const WORKING: ReadonlySet<string> = new Set(["preparing", "starting", "running"]);
+let turnsNoted: boolean | null = null;
+/**
+ * Tells computer use's glow (desktop/computer-overlay.mjs and the shim, cua-shim.ts) whether an agent's turn goes on:
+ * `turns.json` in its active folder. While one does, the glow stays up between the agent's steps, which come seconds
+ * apart while it thinks, instead of going out and back each time; once the turn ends it fades as before.
+ */
+function noteTurns(working: boolean) {
+  if (working === turnsNoted) return;
+  turnsNoted = working;
+  try {
+    const file = path.join(activeDir(), "turns.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ working, at: Date.now() }));
+    fs.renameSync(`${file}.tmp`, file);
+  } catch {
+    turnsNoted = null; // The glow fades between steps, as without this; the next change tries again.
+  }
 }
 
 /**
