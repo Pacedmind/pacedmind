@@ -763,7 +763,7 @@ index be3144efb4..db12dced2a 100644
                          ? "Searching workspace skills..."
                          : "Searching workspace files..."
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
-index 22e02b228a..6519412660 100644
+index 22e02b228a..e27df000f5 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
 +++ b/apps/web/src/components/chat/ChatHeader.tsx
 @@ -43,6 +43,8 @@ import { cn } from "~/lib/utils";
@@ -882,7 +882,7 @@ index 22e02b228a..6519412660 100644
 -            <WorkspaceBreadcrumbSeparator>
 -              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
 +            <WorkspaceBreadcrumbSeparator className={isPacedMind ? "text-[13px]" : ""}>
-+              <WorkspaceBreadcrumbText>{isPacedMind ? "â€ş" : "/"}</WorkspaceBreadcrumbText>
++              <WorkspaceBreadcrumbText>{isPacedMind ? "›" : "/"}</WorkspaceBreadcrumbText>
              </WorkspaceBreadcrumbSeparator>
            </>
          ) : null}
@@ -4628,6 +4628,29 @@ index 9bce08d6a9..921684accf 100644
 +export const DEFAULT_COMPOSER_PLACEHOLDER = isPacedMind
 +  ? "Ask anything. # tasks, @ files, $ skills, / commands"
 +  : "Ask anything. @ files, $ skills, / commands";
+diff --git a/apps/web/src/connection/platform.ts b/apps/web/src/connection/platform.ts
+index 98335f5090..19f9e8b56a 100644
+--- a/apps/web/src/connection/platform.ts
++++ b/apps/web/src/connection/platform.ts
+@@ -170,7 +170,7 @@ const layerWakeups = Wakeups.layer({
+ });
+ 
+ export function currentClientMetadata() {
+-  return clientPresentationMetadata({
++  const metadata = clientPresentationMetadata({
+     appVersion: APP_VERSION,
+     hosted: isHostedStaticApp(),
+     identity: {
+@@ -180,6 +180,9 @@ export function currentClientMetadata() {
+     },
+     desktopBridge: window.desktopBridge,
+   });
++  // PacedMind: the computer it pairs with lists it by this computer's name, not "T3 Code Web".
++  const computer = window.__PACEDMIND__?.computer?.trim();
++  return computer ? { ...metadata, label: computer } : metadata;
+ }
+ 
+ function sshPreparationError(cause: unknown) {
 diff --git a/apps/web/src/environments/primary/desktopAuth.ts b/apps/web/src/environments/primary/desktopAuth.ts
 index 325773d910..7463919d5e 100644
 --- a/apps/web/src/environments/primary/desktopAuth.ts
@@ -4753,7 +4776,7 @@ index 2467d89091..1b35a03766 100644
        window.removeEventListener("storage", handleStorageChange);
      };
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..d6ce66b2c3 100644
+index 771c714b1f..0065084c1e 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -4768,7 +4791,7 @@ index 771c714b1f..d6ce66b2c3 100644
  }
  
  @theme inline {
-@@ -1277,6 +1277,147 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1277,170 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -4911,6 +4934,29 @@ index 771c714b1f..d6ce66b2c3 100644
 +    --workspace-controls-top: calc(0.5rem + 1px);
 +    --workspace-controls-right: calc(env(safe-area-inset-right) + 0.5rem + 1px + 0.75rem);
 +  }
++}
++
++/* PacedMind: menus (T3's DOM menu, contextMenuFallback.ts, which writes its sizes inline) in the type of PacedMind's
++   own (src/components/popover.tsx there): 12.5px rows 32px high, 14px icons, 11.5px details and headers. */
++html[data-pacedmind] [data-context-menu] [role^="menuitem"] {
++  min-height: 2rem !important;
++  gap: 0.625rem !important;
++  border-radius: 6px !important;
++  font-family: var(--font-sans) !important;
++  font-size: 12.5px !important;
++  line-height: 1rem !important;
++}
++
++html[data-pacedmind] [data-context-menu] [role^="menuitem"] > svg,
++html[data-pacedmind] [data-context-menu] [role^="menuitem"] > span[aria-hidden="true"] {
++  width: 14px !important;
++  height: 14px !important;
++  margin-inline: 1px;
++}
++
++html[data-pacedmind] [data-context-menu] [role^="menuitem"] > span.ms-auto,
++html[data-pacedmind] [data-context-menu][role="menu"] > div > div:not([role]) {
++  font-size: 11.5px !important;
 +}
 +
  /* Modified files get a muted blue so added and deleted files lead. Built from the info token,
@@ -5437,10 +5483,10 @@ index ad04d04d29..f759e27ff5 100644
        context.authGateState.status !== "authenticated" &&
        context.authGateState.status !== "hosted-static"
 diff --git a/apps/web/src/vite-env.d.ts b/apps/web/src/vite-env.d.ts
-index 63f7cca9cb..9413d052c5 100644
+index 63f7cca9cb..da5338c857 100644
 --- a/apps/web/src/vite-env.d.ts
 +++ b/apps/web/src/vite-env.d.ts
-@@ -26,6 +26,12 @@ interface ImportMeta {
+@@ -26,6 +26,14 @@ interface ImportMeta {
  declare global {
    interface Window {
      desktopBridge?: DesktopBridge;
@@ -5449,6 +5495,8 @@ index 63f7cca9cb..9413d052c5 100644
 +      readonly httpBaseUrl: string;
 +      readonly wsBaseUrl: string;
 +      readonly token: string;
++      /** This computer's name in PacedMind, which pairing gives the computers it pairs with. */
++      readonly computer?: string;
 +    };
      /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
      t3dev?: {

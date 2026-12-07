@@ -6,6 +6,8 @@ import { MODE } from "@/server/supabase";
 import { computerAccessProblem } from "@/server/computer-access";
 import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import { pairCode } from "@/lib/pair-code";
+import { platformName } from "@/lib/types";
+import * as repo from "@/server/repo";
 import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients } from "./engine";
 
 /**
@@ -172,6 +174,22 @@ export async function setShare(on: boolean): Promise<void> {
 
 const at = (v: unknown) => (v == null ? null : String(v));
 
+/** The names T3 gives its own clients, which say nothing about the computer. */
+const T3_LABELS = new Set(["T3 Code Web", "T3 Code Desktop"]);
+
+/**
+ * What a paired device is called. Execute's frame names itself after its computer; one paired before it did goes by
+ * the account's one other computer on its system, else its browser and system.
+ */
+function namer(others: { name: string; platform: string }[]) {
+  return (client: { label?: string | null; browser?: string | null; os?: string | null }) => {
+    if (client.label && !T3_LABELS.has(client.label)) return client.label;
+    const names = [...new Set(others.filter((d) => client.os && platformName(d.platform) === client.os).map((d) => d.name))];
+    if (names.length === 1) return names[0];
+    return [client.browser, client.os].filter(Boolean).join(" on ") || client.label || "A computer";
+  };
+}
+
 /** What Settings shows: the switch, where the port is, and the computers paired with this one. */
 export async function shareView(): Promise<ExecuteShareView> {
   const want = deviceConfig().executeShare;
@@ -183,11 +201,16 @@ export async function shareView(): Promise<ExecuteShareView> {
   };
   try {
     const { clients, codes } = engine.state === "ready" ? await pairedClients() : { clients: [], codes: [] };
+    const here = deviceConfig().deviceId;
+    const others = clients.length
+      ? (await repo.listDevices().catch(() => [])).filter((d) => d.id !== here && !d.revokedAt)
+      : [];
+    const name = namer(others);
     return {
       ...base,
       paired: clients.map((c) => ({
         sessionId: String(c.sessionId),
-        label: c.client.label ?? ([c.client.browser, c.client.os].filter(Boolean).join(" on ") || "A computer"),
+        label: name(c.client),
         connected: c.connected, lastConnectedAt: at(c.lastConnectedAt), issuedAt: at(c.issuedAt) ?? "", expiresAt: at(c.expiresAt) ?? "",
       })),
       codes: codes.map((l) => ({ id: l.id, expiresAt: at(l.expiresAt) ?? "" })),

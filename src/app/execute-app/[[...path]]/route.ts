@@ -4,6 +4,7 @@ import { MODE, authState } from "@/server/supabase";
 import { nextStep } from "@/server/auth-flow";
 import { computerAccessProblem } from "@/server/computer-access";
 import { engineConnection, ensureEngine } from "@/server/execute/engine";
+import { deviceConfig } from "@/server/device";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,8 @@ async function page(request: Request, root: string) {
     httpBaseUrl: t3.origin,
     wsBaseUrl: t3.origin.replace(/^http/, "ws"),
     token: t3.token,
+    // The name a device it pairs with knows it by (Devices → Connected here there).
+    computer: deviceConfig().name,
   };
   const config = `<script nonce="${nonce}">window.__PACEDMIND__=${JSON.stringify(host).replace(/</g, "\\u003c")};</script>`;
   const html = fs.readFileSync(/* turbopackIgnore: true */ path.join(root, "index.html"), "utf8")
