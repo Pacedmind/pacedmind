@@ -174,13 +174,16 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, interv
         ...d.bounds, transparent: true, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
         focusable: false, skipTaskbar: true, hasShadow: false, show: false, fullscreenable: false, enableLargerThanScreen: true,
         backgroundColor: "#00000000", title: TITLE,
+        ...(process.platform === "darwin" ? { type: "panel" } : {}),
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
       });
       win.setIgnoreMouseEvents(true);
       // Left out of screenshots (Windows 10 2004 and later, macOS), so the agent never sees it.
       win.setContentProtection(true);
       win.setAlwaysOnTop(true, "screen-saver");
-      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      // A Mac panel covers full-screen apps by itself. Without skipTransformProcessType, Electron hides the Dock icon
+      // (app.dock.hide()) to get there, and PacedMind drops out of the Dock and ⌘Tab as if it had quit.
+      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (e) => e.preventDefault());
       win.webContents.on("did-finish-load", () => {
