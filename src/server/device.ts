@@ -87,6 +87,12 @@ export interface DeviceConfig {
    * switched off here (false); where Execute runs, the driver downloads by itself.
    */
   computerUse?: boolean;
+  /**
+   * Whether computer use may also work in your own browser here (Chrome, Edge or Brave, with the accounts signed in to
+   * it): Cua Driver attaches to it. Unset until an agent first tries, when the window asks (Allow always, or Not now,
+   * which asks again later); true from then on; false once switched off in Settings, which refuses without asking.
+   */
+  browserUse?: boolean;
   /** For Claude Code and Codex that you start yourself (Settings shows it). */
   ownerToken: string;
   /**

@@ -6,7 +6,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { dataDir, deviceConfig, updateDevice } from "@/server/device";
-import type { ComputerUseView } from "@/lib/execute";
+import type { BrowserAsk, ComputerUseView } from "@/lib/execute";
 import { CUA_SHIM_SOURCE } from "./cua-shim";
 import { CURSOR_THEMES } from "./cursor-themes";
 
@@ -15,8 +15,8 @@ import { CURSOR_THEMES } from "./cursor-themes";
  * screen and uses the apps on this computer (Windows UI Automation, macOS Accessibility), which Execute's engine
  * gives T3's Claude and Codex threads as `cua-driver` (agent-args.ts) while this computer's setting is on, as it is
  * unless switched off. It runs in Cua's `standard` mode: no prompts for looking, clicking, typing or opening apps; the
- * system's own security prompts (UAC, Gatekeeper) and a signed-in browser profile stay refused. The setting is this
- * computer's own (device.ts), changed only in its window.
+ * system's own security prompts (UAC, Gatekeeper) stay refused, and your own browser waits for your yes (below). The
+ * setting is this computer's own (device.ts), changed only in its window.
  *
  * The driver isn't shipped with PacedMind: where Execute runs, the server downloads the release pinned here from Cua's
  * GitHub releases into this computer's data folder the first time (`prepareComputerUse`, unless the setting is off),
@@ -171,6 +171,98 @@ function cursorThemes(): string {
 /** This computer's setting: on unless switched off here. */
 const computerUseOn = () => deviceConfig().computerUse !== false;
 
+/*
+ * Computer use in your own browser (device.ts `browserUse`): Chrome, Edge or Brave with the accounts signed in to it,
+ * which Cua Driver attaches to through the browser's remote debugging. Cua's standard mode allows that only with a
+ * launch grant (`--grant existing-profile`), which the driver gets unless you switched it off here. Whether an agent
+ * goes ahead is asked in the shim (cua-shim.ts), through files in `consent/`: `browser.json` holds your answer
+ * ({"allowed": true | false}; none before you gave one), which only this server writes, and a shim whose agent wants to
+ * attach while there's none writes `ask-<its pid>.json` ({agent, app, title, at}) and waits. The window shows the ask
+ * (pendingBrowserAsk, in the app's frame and /api/state) until you answer, it's ASK_MS old or its shim is gone; "Not
+ * now" removes the asks, which their shims take as a no. It keeps to what you said, but it isn't a wall: an agent with
+ * a shell on this computer could reach the browser other ways.
+ */
+const consentDir = () => path.join(driverRoot(), "consent");
+const ASK_MS = 5 * 60_000;
+const ASK_FILE = /^ask-(\d+)\.json$/;
+
+function browserSetting(): ComputerUseView["browser"] {
+  const v = deviceConfig().browserUse;
+  return v === true ? "allowed" : v === false ? "refused" : "ask";
+}
+
+/** Writes your answer where the shims read it, when it changed; gives the folder. */
+function writeBrowserConsent(): string {
+  const dir = consentDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "browser.json");
+  const v = deviceConfig().browserUse;
+  if (v === undefined) {
+    fs.rmSync(file, { force: true });
+    return dir;
+  }
+  const text = JSON.stringify({ allowed: v });
+  if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return dir;
+  const partial = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(partial, text);
+  fs.renameSync(partial, file);
+  return dir;
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+const asks = () => {
+  try {
+    return fs.readdirSync(consentDir()).filter((name) => ASK_FILE.test(name));
+  } catch {
+    return [];
+  }
+};
+
+/** The newest agent waiting for you to let it into your browser, while you haven't answered; null otherwise. */
+export function pendingBrowserAsk(): BrowserAsk | null {
+  if (!archive() || browserSetting() !== "ask") return null;
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 200) : null);
+  let latest: BrowserAsk | null = null;
+  for (const name of asks()) {
+    const pid = Number(ASK_FILE.exec(name)![1]);
+    const file = path.join(consentDir(), name);
+    if (!alive(pid)) {
+      fs.rmSync(file, { force: true });
+      continue;
+    }
+    let ask: Record<string, unknown> | null = null;
+    try {
+      ask = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch { /* being written */ }
+    const at = typeof ask?.at === "number" ? ask.at : 0;
+    if (!ask || Date.now() - at > ASK_MS || (latest && latest.at >= at)) continue;
+    latest = { id: `browser-${pid}-${at}`, agent: ask.agent === "claude" || ask.agent === "codex" ? ask.agent : null, app: text(ask.app), title: text(ask.title), at };
+  }
+  return latest;
+}
+
+/**
+ * Your answer: "always" lets every agent here work in your browser from now on, "never" (Settings) refuses without
+ * asking, "not-now" refuses the agents waiting now and asks again later. The driver's grant follows (new threads).
+ */
+export async function setBrowserUse(answer: "always" | "not-now" | "never"): Promise<ComputerUseView> {
+  const granted = deviceConfig().browserUse !== false;
+  if (answer !== "not-now") updateDevice({ browserUse: answer === "always" });
+  writeBrowserConsent();
+  // Written after the answer, which the shims read first.
+  for (const name of asks()) fs.rmSync(path.join(consentDir(), name), { force: true });
+  if (granted !== (deviceConfig().browserUse !== false)) await tellEngine();
+  return computerUseView();
+}
+
 type Agent = "claude" | "codex";
 export type ComputerMcp = { command: string; args: string[]; env: Record<string, string> };
 
@@ -184,12 +276,16 @@ export function computerMcp(agent: Agent): ComputerMcp | null {
   if (!computerUseOn()) return null;
   const driver = driverPath();
   if (!driver) return null;
-  // The agent's cursor from its first move (a theme that isn't there leaves Cua's).
-  const mcp = [...(process.platform === "darwin" ? ["mcp", "--direct"] : ["mcp"]), "--cursor-theme", CURSOR_THEMES[agent].id];
+  // The agent's cursor from its first move (a theme that isn't there leaves Cua's); your browser unless you refused it.
+  const mcp = [
+    ...(process.platform === "darwin" ? ["mcp", "--direct"] : ["mcp"]), "--cursor-theme", CURSOR_THEMES[agent].id,
+    ...(deviceConfig().browserUse !== false ? ["--grant", "existing-profile"] : []),
+  ];
   const env: Record<string, string> = {
     ...DRIVER_ENV, CUA_DRIVER_CURSOR_THEME_DIR: cursorThemes(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
   };
-  return { command: process.execPath, args: [shimPath(), "--agent", agent, "--active", activeDir(), "--theme", CURSOR_THEMES[agent].id, "--", driver, ...mcp], env };
+  const shim = [shimPath(), "--agent", agent, "--active", activeDir(), "--theme", CURSOR_THEMES[agent].id, "--consent", writeBrowserConsent()];
+  return { command: process.execPath, args: [...shim, "--", driver, ...mcp], env };
 }
 
 const h = globalThis as typeof globalThis & { __pacedmindOverlayHost?: ChildProcess | null };
@@ -236,6 +332,7 @@ export function computerUseView(): ComputerUseView {
     version: CUA_DRIVER_VERSION,
     platform: process.platform === "darwin" ? "mac" : "windows",
     problem: g.__pacedmindCuaProblem ?? null,
+    browser: browserSetting(),
   };
 }
 

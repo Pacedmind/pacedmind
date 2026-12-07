@@ -1,7 +1,7 @@
 /**
  * The shim between an agent in Execute and Cua Driver's MCP server (computer.ts writes it next to the driver and
  * starts the driver through it). It speaks MCP's stdio framing (one JSON message per line) and passes everything
- * through, except for three things:
+ * through, except for four things:
  *
  * - the person keeps their computer: input reaches windows in the background only (Cua's default delivery, which never
  *   raises a window or moves the pointer). Calls that would take the person's focus, pointer or keyboard (foreground
@@ -14,7 +14,12 @@
  * - the glow: while the agent acts, and for a moment after, it keeps a file named after its process in `--active`:
  *   which agent, the windows it works in (the ones its calls name, from the last minute and a half) and the windows on
  *   screen with their bounds and stacking (Cua's `list_windows`, asked twice a second while it acts), or that it looks
- *   at the whole screen. The desktop app's overlay (desktop/computer-overlay.mjs) draws from it.
+ *   at the whole screen. The desktop app's overlay (desktop/computer-overlay.mjs) draws from it;
+ * - your own browser: attaching to it (`browser_prepare` on a running browser, with the accounts signed in to it) waits
+ *   for your yes, which PacedMind keeps in `--consent` (computer.ts). Without an answer yet, it leaves an ask there for
+ *   the window and holds the call until you answer, or tells the agent to try again; "Not now" or a no is an error the
+ *   agent can act on. Once you allowed it, the attach may bring the browser to the front for a moment (the driver puts
+ *   your app back).
  *
  * Plain CommonJS for Node or Electron's Node, with no dependencies. No backticks or template placeholders in it: it's
  * kept here as a string.
@@ -97,6 +102,85 @@ function refusal(name, a) {
   if (deep(a, desktopScope, 0)) return KEEPS + " Desktop-scope input moves their own pointer: aim at the window instead (pid and window_id, or target kind \"window\"). move_cursor without scope \"desktop\" moves only your agent cursor.";
   if (INPUT.has(name) && !aimed(a)) return KEEPS + " Input aimed at no window would land in whatever the person is using: pass pid and window_id, or an element_token.";
   return null;
+}
+
+// --- Your own browser: attaching to it waits for the person's yes (computer.ts keeps it in --consent).
+const CONSENT = opts.consent || "";
+const askFile = CONSENT ? path.join(CONSENT, "ask-" + process.pid + ".json") : null;
+// An ask stays up this long; a call waits this long for the answer (Codex gives a tool a minute); after "Not now",
+// attaching is refused without asking again this long.
+const ASK_MS = 300000;
+const HOLD_MS = 50000;
+const NOT_NOW_MS = 120000;
+let askedAt = 0;
+let notNowAt = 0;
+// A driver-owned browser with a throwaway or named profile of its own needs no yes: anything else that attaches does.
+const attaches = (name, a) => name === "browser_prepare" && (isObject(a.strategy) || !(isObject(a.profile) && /^isolated_/.test(String(a.profile.mode || ""))));
+function browserAnswer() {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(CONSENT, "browser.json"), "utf8"));
+    return isObject(v) && typeof v.allowed === "boolean" ? v.allowed : null;
+  } catch {
+    return null;
+  }
+}
+const ALT = " Work through the browser window itself instead (get_window_state and input aimed at it), or ask the person.";
+const BROWSER_OFF = "The person switched off agents' use of their own browser on this computer (PacedMind: Settings, This computer, General, Computer use), so you can't attach to it." + ALT;
+const BROWSER_NOT_NOW = "The person said not now to letting you use their own browser. Don't call browser_prepare on it again unless they ask you to." + ALT;
+const BROWSER_WAITING = "PacedMind is asking the person, in its window, to let agents use their own browser, and they haven't answered yet. Tell them it's waiting there; once they allow it, call browser_prepare again.";
+function askBrowser(a) {
+  const id = num(a.window_id);
+  const pid = num(a.pid);
+  const w = windows.find((o) => (id != null && o.id === id) || (id == null && pid != null && o.pid === pid && o.title)) || null;
+  const partial = askFile + ".tmp";
+  try {
+    fs.mkdirSync(CONSENT, { recursive: true });
+    fs.writeFileSync(partial, JSON.stringify({ agent: opts.agent || null, app: w ? w.app : null, title: w ? w.title : null, at: askedAt }));
+    fs.renameSync(partial, askFile);
+  } catch {}
+}
+function clearAsk() {
+  if (!askedAt) return;
+  askedAt = 0;
+  try { fs.rmSync(askFile, { force: true }); } catch {}
+}
+// Calls go() once the person allowed it, else no(text) with what to tell the agent.
+function gate(a, go, no) {
+  const verdict = browserAnswer();
+  if (verdict !== null) clearAsk();
+  if (verdict === true) return go();
+  if (verdict === false) return no(BROWSER_OFF);
+  const now = Date.now();
+  if (now - notNowAt < NOT_NOW_MS) return no(BROWSER_NOT_NOW);
+  if (askedAt && now - askedAt < ASK_MS && !fs.existsSync(askFile)) {
+    // The person said "Not now" since the last call (that removes the ask).
+    askedAt = 0;
+    notNowAt = now;
+    return no(BROWSER_NOT_NOW);
+  }
+  if (!askedAt || now - askedAt >= ASK_MS) {
+    askedAt = now;
+    askBrowser(a);
+  }
+  const since = now;
+  const wait = () => {
+    const v = browserAnswer();
+    if (v !== null) clearAsk();
+    if (v === true) return go();
+    if (v === false) return no(BROWSER_OFF);
+    if (!askedAt || !fs.existsSync(askFile)) {
+      if (askedAt) notNowAt = Date.now();
+      askedAt = 0;
+      return no(BROWSER_NOT_NOW);
+    }
+    if (Date.now() - askedAt >= ASK_MS) {
+      clearAsk();
+      return no(BROWSER_WAITING);
+    }
+    if (Date.now() - since >= HOLD_MS) return no(BROWSER_WAITING);
+    setTimeout(wait, 400);
+  };
+  setTimeout(wait, 400);
 }
 
 // --- Where the agent works.
@@ -228,6 +312,7 @@ function finished(id) {
 }
 function gone() {
   if (file) try { fs.rmSync(file, { force: true }); } catch {}
+  if (askFile) clearAsk();
 }
 
 // --- The cursor's look, once per session, after the agent's first call in it (a session the agent starts exists then).
@@ -270,6 +355,15 @@ function lines(stream, onLine, onEnd) {
 }
 const parse = (line) => { try { return JSON.parse(line); } catch { return null; } };
 
+const refuse = (id, text) => toAgent({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } });
+function call(msg, line, name, args) {
+  aim(name, args, 0);
+  if (name === "launch_app") launching.add(msg.id);
+  if (name !== "set_agent_cursor_motion") waitingStyle.set(msg.id, typeof args.session === "string" ? args.session : "");
+  started(msg.id);
+  child.stdin.write(line + "\n");
+}
+
 lines(process.stdin, (line) => {
   const msg = parse(line);
   if (msg) noteMeta(msg);
@@ -277,15 +371,12 @@ lines(process.stdin, (line) => {
     const params = isObject(msg.params) ? msg.params : {};
     const name = String(params.name || "");
     const args = isObject(params.arguments) ? params.arguments : {};
+    // Once allowed, an attach may come to the front for a moment (its delivery_mode), which refusal() keeps from other
+    // calls.
+    if (CONSENT && attaches(name, args)) return gate(args, () => call(msg, line, name, args), (text) => refuse(msg.id, text));
     const no = refusal(name, args);
-    if (no) {
-      toAgent({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: no }], isError: true } });
-      return;
-    }
-    aim(name, args, 0);
-    if (name === "launch_app") launching.add(msg.id);
-    if (name !== "set_agent_cursor_motion") waitingStyle.set(msg.id, typeof args.session === "string" ? args.session : "");
-    started(msg.id);
+    if (no) return refuse(msg.id, no);
+    return call(msg, line, name, args);
   }
   child.stdin.write(line + "\n");
 }, () => child.stdin.end());

@@ -76,6 +76,18 @@ export interface ComputerUseView {
   /** On a Mac the system asks once to let PacedMind use Accessibility and Screen Recording. */
   platform: "windows" | "mac";
   problem: string | null;
+  /** Whether it may work in your own browser here: allowed, refused, or not asked yet (an agent asks the first time). */
+  browser: "allowed" | "refused" | "ask";
+}
+
+/** An agent in Execute waiting for you to let computer use work in your own browser (computer.ts). */
+export interface BrowserAsk {
+  id: string;
+  agent: "claude" | "codex" | null;
+  /** The browser window it wants, as Cua Driver named it: the app and its title (the page). */
+  app: string | null;
+  title: string | null;
+  at: number;
 }
 
 /** A pairing code for another computer, with the link to paste there for each of this computer's addresses. */

@@ -568,6 +568,7 @@ function watchSessions() {
   let known = null;
   let heard = null;
   let asked = new Set();
+  let browserAsked = null;
   let checking = false;
   const check = async () => {
     if (!serverReady || checking) return;
@@ -583,10 +584,13 @@ function watchSessions() {
       // Once per event: a session that waits again later tells you again.
       if (heard) for (const s of attention) if (!heard.has(`${s.id}:${s.eventId}`)) notifyAttention(s);
       for (const a of approvals) if (!asked.has(a.id)) notifyApproval(a);
+      const browser = state.browserAsk ?? null;
+      if (browser && browser.id !== browserAsked) notifyBrowserAsk(browser);
+      browserAsked = browser?.id ?? null;
       known = new Set(waiting.map((s) => s.id));
       heard = new Set(attention.map((s) => `${s.id}:${s.eventId}`));
       asked = new Set(approvals.map((a) => a.id));
-      const count = waiting.length + attention.length + approvals.length;
+      const count = waiting.length + attention.length + approvals.length + (browser ? 1 : 0);
       tray?.setToolTip(count ? tx("PacedMind · {0} waiting for you", [count]) : "PacedMind");
       await syncTaskNotes(state.floatingScope);
     } catch (error) {
@@ -645,6 +649,17 @@ function notifyApproval(a) {
     body: [a.kind === "folder" ? a.folder : a.title, tx("Asked by {0}. Open PacedMind to allow or refuse it.", [a.from])].filter(Boolean).join("\n"),
     icon: ICON_PNG,
   });
+  notifications.add(n);
+  n.on("click", () => showWindow());
+  n.on("close", () => notifications.delete(n));
+  n.show();
+}
+
+/** An agent in Execute waits for your yes to work in your own browser: the window asks. */
+function notifyBrowserAsk(a) {
+  if (!Notification.isSupported()) return;
+  const who = a.agent === "claude" ? "Claude" : a.agent === "codex" ? "Codex" : tx("An agent");
+  const n = new Notification({ title: tx("Let {0} use your browser?", [who]), body: tx("Open PacedMind to allow or refuse it."), icon: ICON_PNG });
   notifications.add(n);
   n.on("click", () => showWindow());
   n.on("close", () => notifications.delete(n));

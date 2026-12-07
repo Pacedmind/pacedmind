@@ -13,6 +13,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { LiveRefresh } from "@/components/live-refresh";
 import { GoogleCalendarPoll } from "@/components/google-calendar-poll";
 import { Approvals } from "@/components/approvals";
+import { BrowserUseAsk } from "@/components/browser-use-ask";
 import { RemoteStart } from "@/components/remote-start";
 import { ImportOffer } from "@/components/import-projects";
 import { CloudConnectOffer } from "@/components/cloud-connect-offer";
@@ -78,6 +79,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
     teams: teams.length > 0,
   };
   const approvals = MODE === "desktop" ? approvalItems(tasks, new Set(projects.map((p) => p.id)), new Set(areas.map((a) => a.id))) : [];
+  // An agent in Execute waiting for your yes to work in your own browser (computer use).
+  const browserAsk = executeHere() ? (await import("@/server/execute/computer")).pendingBrowserAsk() : null;
   // Signed in on the desktop, after the import's first offer: the agents here not yet on PacedMind Cloud's MCP server.
   const offer = MODE === "desktop" && state && deviceConfig().importOffered && !deviceConfig().cloudConnectOffered;
   const found = offer ? localTools() : null;
@@ -111,6 +114,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         {children}
       </ModeStage>
       {approvals.length > 0 && <Approvals items={approvals} />}
+      {browserAsk && <BrowserUseAsk ask={browserAsk} />}
       <RemoteStart devices={devices} tasks={tasks.map((t) => ({
         id: t.id, key: t.key, title: t.title, needs: t.needs, runsOn: t.deviceId ?? projects.find((p) => p.id === t.projectId)?.deviceId ?? null,
       }))} />

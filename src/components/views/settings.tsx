@@ -10,7 +10,7 @@ import {
   connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
-  executeShareAction, pairExecuteAction, setComputerUseAction, setExecuteShareAction, unpairExecuteAction,
+  executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteShareAction, unpairExecuteAction,
 } from "@/app/actions";
 import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import {
@@ -807,6 +807,11 @@ function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
     if (r.view) setView(r.view);
     return r;
   });
+  const toggleBrowser = (on: boolean) => run(async () => {
+    const r = await setBrowserUseAction(on ? "always" : "never");
+    if (r.view) setView(r.view);
+    return r;
+  });
   const state = pending || view.installing
     ? (view.installed ? tx("Saving…") : tx("Downloading Cua Driver…"))
     : view.on ? tx("On: Claude and Codex threads can see the screen and use apps") : tx("Off");
@@ -822,7 +827,16 @@ function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
         <Hint>{tx("The first time an agent uses it, macOS asks to let PacedMind use Accessibility and Screen Recording (System Settings → Privacy & Security). Allow both, then start the thread again.")}</Hint>
       )}
       {view.on && (
-        <Hint>{tx("System prompts (administrator rights, installing software) stay yours to answer, and signed-in browser profiles stay out of reach. Cua Driver {0}.", [view.version])}</Hint>
+        <Row label={tx("Your browser")}>
+          <span className="flex-1 text-[12.5px] text-fg3">
+            {view.browser === "allowed" ? tx("Allowed: agents can work in pages in Chrome, Edge or Brave")
+              : view.browser === "refused" ? tx("Not allowed") : tx("Asks you the first time an agent needs it")}
+          </span>
+          <Switch on={view.browser === "allowed"} label={tx("Let agents use your browser")} onChange={toggleBrowser} />
+        </Row>
+      )}
+      {view.on && (
+        <Hint>{tx("In your browser an agent works with the accounts you're signed in to there: it reads pages and clicks and types in them. System prompts (administrator rights, installing software) stay yours to answer. Threads that started before keep what they had. Cua Driver {0}.", [view.version])}</Hint>
       )}
     </Section>
   );

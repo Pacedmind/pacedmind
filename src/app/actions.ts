@@ -955,6 +955,22 @@ export async function setComputerUseAction(on: boolean): Promise<Result & { view
   return done({ ok: true, message: on ? "Agents in Execute can use this computer" : "Computer use is off", view });
 }
 
+/**
+ * Whether computer use may work in your own browser here: "always" from the window's ask or Settings, "not-now" from
+ * the ask (refuses the agents waiting, asks again later), "never" from Settings. Only in this computer's window.
+ */
+export async function setBrowserUseAction(answer: "always" | "not-now" | "never"): Promise<Result & { view?: ComputerUseView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (answer !== "always" && answer !== "not-now" && answer !== "never") return { ok: false, error: "Unknown setting" };
+  const { setBrowserUse } = await import("@/server/execute/computer");
+  const view = await setBrowserUse(answer);
+  return done({
+    ok: true, view,
+    message: answer === "always" ? "Agents can use your browser here" : answer === "never" ? "Agents can't use your browser here" : "Not now: the agent won't use your browser",
+  });
+}
+
 /* ---------- the account's computers ---------- */
 
 /**

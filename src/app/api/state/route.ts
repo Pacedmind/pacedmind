@@ -8,6 +8,7 @@ import { codeFreshUntil } from "@/server/step-up";
 import { askedHere } from "@/server/asks";
 import { readPlan } from "@/server/billing";
 import { floatingTaskScope } from "@/server/floating-tasks";
+import { executeHere } from "@/server/execute/here";
 import { attentionOf } from "@/lib/dates";
 import { LIVE_STATUSES, type AskView, type LaunchRequestView } from "@/lib/types";
 
@@ -79,7 +80,8 @@ function snapshot(scope: string, version: number): Promise<Snapshot> {
  * "Waiting for X", "Started on X", "Refused by X"; empty without an account), and `codeFreshUntil`, until when (ms
  * since the epoch) a request may skip asking for a two-factor code because one was entered in this session (a hint:
  * the database decides); `plan`, the account's PacedMind Cloud plan once billing is on (its state, whether it may still
- * write, when its trial ends), else null.
+ * write, when its trial ends), else null; `browserAsk` (desktop, with Execute), an agent waiting for your yes to work
+ * in your own browser (computer use), else null.
  */
 export async function GET() {
   const noStore = { headers: { "Cache-Control": "no-store" } };
@@ -124,7 +126,8 @@ export async function GET() {
     note: r.note, createdAt: r.requestedAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt,
   }));
   const approvals = MODE === "desktop" ? approvalItems(tasks, new Set(projects.map((p) => p.id)), new Set(areas.map((a) => a.id))) : [];
-  const approvalKey = approvals.map((a) => a.id).join(",");
+  const browserAsk = executeHere() ? (await import("@/server/execute/computer")).pendingBrowserAsk() : null;
+  const approvalKey = [...approvals.map((a) => a.id), browserAsk?.id ?? ""].join(",");
   return Response.json(
     {
       version: `${boot}-${state ? state.user.id.slice(0, 8) : "local"}-${version}-${crypto.createHash("sha1").update(approvalKey).digest("hex").slice(0, 8)}`,
@@ -132,6 +135,7 @@ export async function GET() {
       attention,
       asks,
       approvals: approvals.map((a) => ({ id: a.id, kind: a.kind, key: a.key, title: a.title, agent: a.agent, from: a.from, ...(a.kind === "folder" ? { folder: a.folder } : {}) })),
+      browserAsk,
       requests,
       codeFreshUntil: state ? codeFreshUntil(state) : null,
       signedIn: !!state,
