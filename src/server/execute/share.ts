@@ -209,3 +209,14 @@ export async function pairingLinks(): Promise<ExecutePairing> {
     links: shareAddresses().map((a) => ({ ...a, url: `http://${a.address}:${want.port}/pair#token=${encodeURIComponent(issued.credential)}` })),
   };
 }
+
+/**
+ * Where your other computers reach this one's Execute, for its entry in the account (execute/pairing.ts): the port and
+ * up to eight private addresses, while the port is open; null otherwise.
+ */
+export function sharedAt(): { port: number; addresses: string[] } | null {
+  const want = deviceConfig().executeShare;
+  if (!want?.on || !share.server || share.port !== want.port) return null;
+  const addresses = shareAddresses().map((a) => a.address).slice(0, 8);
+  return addresses.length ? { port: want.port, addresses } : null;
+}

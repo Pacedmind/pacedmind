@@ -2,6 +2,7 @@ import "server-only";
 import { calendarDetails, type CalendarDetails } from "@/lib/calendar-sync";
 import type { CalendarConnectionRow } from "@/lib/google-calendar";
 import type { NoteDisplays, TaskNoteInput, TaskNoteRequest } from "@/lib/task-notes";
+import type { ExecutePairRequest, ExecuteShareReport } from "@/lib/execute";
 import { localNoteDisplays, publishNoteDisplays } from "../task-note-displays";
 import { checkedModelSelection, modelSelectionOf } from "@/lib/agent-models";
 import crypto from "node:crypto";
@@ -869,6 +870,23 @@ export async function createLaunchRequest(): Promise<LaunchRequest> {
 }
 
 export async function settleLaunchRequest() {}
+
+/** Execute on your other computers through the account: none without one (pairing by code still works). */
+export async function listExecuteShares(): Promise<Record<string, ExecuteShareReport>> {
+  return {};
+}
+
+export async function saveExecuteShare() {}
+
+export async function createExecutePairRequest(): Promise<ExecutePairRequest> {
+  throw new Error("Sign in to PacedMind Cloud to use your other computers.");
+}
+
+export async function listExecutePairRequests(): Promise<ExecutePairRequest[]> {
+  return [];
+}
+
+export async function answerExecutePairRequest() {}
 
 /** Folders asked of other computers: there are none without an account. */
 export async function createFolderRequest(): Promise<FolderRequest> {

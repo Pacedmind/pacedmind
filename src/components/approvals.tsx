@@ -11,8 +11,8 @@ import { Button, useAction } from "./ui";
 export interface ApprovalView {
   modelSettings?: import("@/lib/agent-models").ModelSelection | null;
   id: string;
-  /** Start a session, resume one, or send one back with changes (src/server/requests.ts); or use a folder here. */
-  kind?: LaunchRequestKind | "folder";
+  /** Start a session, resume one, or send one back with changes (src/server/requests.ts); use a folder here; or pair. */
+  kind?: LaunchRequestKind | "folder" | "pair";
   key: string;
   title: string;
   /** The agent and where it runs, in words ("Claude Code · Terminal"). */
@@ -35,6 +35,7 @@ function ago(ms: number, now: number, tx: Translator = createTranslator("en")) {
 
 function question(a: ApprovalView, tx: Translator = createTranslator("en")): string {
   if (a.kind === "folder") return tx("Use a folder on this computer?");
+  if (a.kind === "pair") return tx("Let {0} use Execute here?", [a.title]);
   if (a.kind === "changes") return tx("Send a session back with changes?");
   if (a.kind === "resume") {
     if (a.surface === "cloud") return tx("Pull a cloud session into a terminal here?");
@@ -72,7 +73,11 @@ export function Approvals({ items }: { items: ApprovalView[] }) {
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
             {question(a, tx)}
           </div>
-          {a.kind === "folder" ? (
+          {a.kind === "pair" ? (
+            <p className="text-[12.5px] leading-relaxed text-fg3">
+              {tx("{0} asks to run Execute's threads on this computer, with its agents, folders and apps, for 30 days. Allow it only if you asked from there.", [a.title])}
+            </p>
+          ) : a.kind === "folder" ? (
             <div className="text-[12.5px] leading-relaxed text-fg3">
               {tx("For")}{a.title}:
               <br />
@@ -103,7 +108,7 @@ export function Approvals({ items }: { items: ApprovalView[] }) {
           <div className="text-[12px] text-mut2">{tx("Asked by")}{" "}{asker(a)} · {ago(a.requestedAt, now, tx)}</div>
           <div className="flex justify-end gap-2">
             <Button onClick={() => run(() => denyLaunchAction(a.id), tx("Refused"))}>{tx("Refuse")}</Button>
-            <Button variant="primary" onClick={() => run(() => approveLaunchAction(a.id))}>{a.kind === "folder" ? tx("Use it") : tx("Allow")}</Button>
+            <Button variant="primary" onClick={() => run(() => approveLaunchAction(a.id))}>{a.kind === "folder" ? tx("Use it") : a.kind === "pair" ? tx("Let it in") : tx("Allow")}</Button>
           </div>
         </div>
       ))}

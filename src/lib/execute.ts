@@ -127,3 +127,67 @@ export interface ExecTask {
   /** Its area (its own, else its project's), whose mark the menu shows; null in the Inbox. */
   areaId: string | null;
 }
+
+/**
+ * Where a computer of the account shares its Execute, as that computer said (devices.execute_share): its private
+ * addresses and the port, nothing else. The database takes only private IPv4 addresses and a port, from that computer.
+ */
+export interface ExecuteShareReport {
+  port: number;
+  addresses: string[];
+}
+
+/** RFC 1918 or a tailnet's 100.64.0.0/10, as the database checks it (private.execute_share_ok). */
+function privateV4(a: string): boolean {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return false;
+  const [x, y, ...rest] = a.split(".").map(Number);
+  if ([x, y, ...rest].some((o) => o > 255)) return false;
+  return x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y <= 127);
+}
+
+/** A share as the account holds it, checked again; null for anything else. */
+export function executeShareOf(v: unknown): ExecuteShareReport | null {
+  if (!v || typeof v !== "object") return null;
+  const { port, addresses } = v as { port?: unknown; addresses?: unknown };
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1024 || port > 65535) return null;
+  if (!Array.isArray(addresses) || !addresses.length || addresses.length > 8) return null;
+  const ok = addresses.filter((a): a is string => typeof a === "string" && privateV4(a));
+  return ok.length === addresses.length ? { port, addresses: ok } : null;
+}
+
+export type ExecutePairStatus = "pending" | "sent" | "refused" | "expired" | "withdrawn";
+
+/**
+ * One computer asking another for its Execute (execute_pair_requests): answered once by the computer asked, with T3's
+ * pairing sealed to the key the asking computer made for it (src/server/execute/pairing.ts).
+ */
+export interface ExecutePairRequest {
+  id: string;
+  deviceId: string;
+  fromDeviceId: string;
+  publicKey: string;
+  freshCode: boolean;
+  requestedAt: string;
+  expiresAt: string;
+  status: ExecutePairStatus;
+  sealed: string | null;
+  note: string | null;
+}
+
+/** Another computer of the account, as Execute's Run on menu offers it (/api/execute/computers). */
+export interface ExecuteAccountComputer {
+  id: string;
+  name: string;
+  platform: "windows" | "macos" | "linux";
+  online: boolean;
+  /** The addresses its Execute is reached at ("http://192.168.1.5:41234"), or null when it doesn't share it. */
+  origins: string[] | null;
+  /** Whether asking it takes a two-factor code you haven't entered in the last few minutes. */
+  needsCode: boolean;
+}
+
+/** What became of asking a computer for its Execute (GET /api/execute/pair?id=). */
+export type ExecutePairAnswer =
+  | { state: "waiting"; asks: boolean }
+  | { state: "sent"; url: string; name: string }
+  | { state: "refused" | "expired" | "failed"; note: string };

@@ -26,6 +26,7 @@ import { findWork, importAreas, importProjects, keyOf, type FoundArea, type Foun
 import { linkFolder, mergeProjects } from "@/server/project-links";
 import { changePreferences, type PreferenceChanges } from "@/server/preferences";
 import { approveFolder, isFolderApproval, refuseFolder } from "@/server/folder-requests";
+import { approvePair, isPairApproval, refusePair } from "@/server/execute/pairing";
 import { STEP_UP_REFUSED, codeFreshUntil, refusedStepUp, verifyCode } from "@/server/step-up";
 import { MODE, readAuthState, supabase } from "@/server/supabase";
 import { cloudOrigin } from "@/server/supabase-config";
@@ -587,6 +588,7 @@ export async function approveLaunchAction(id: string): Promise<Result> {
   if (access) return { ok: false, error: access };
   if (MODE !== "desktop") return { ok: false, error: "Only the desktop app starts sessions." };
   if (isFolderApproval(id)) return done(await approveFolder(id));
+  if (isPairApproval(id)) return done(await approvePair(id));
   const r = await approve(id);
   return done(r.ok ? { ok: true, message: r.message ?? "Session started" } : { ok: false, error: r.error });
 }
@@ -594,6 +596,7 @@ export async function approveLaunchAction(id: string): Promise<Result> {
 export async function denyLaunchAction(id: string): Promise<Result> {
   await guard();
   if (isFolderApproval(id)) await refuseFolder(id);
+  else if (isPairApproval(id)) await refusePair(id);
   else await deny(id);
   return done();
 }

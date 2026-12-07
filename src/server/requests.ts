@@ -9,6 +9,7 @@ import {
 import { deviceConfig, deviceFor, revokeAllSessionTokens, thisPlatform, updateDevice } from "./device";
 import { approvals, clearApprovals, handledRequests, type Approval, type ApprovalFrom } from "./approval-store";
 import { pendingFolderApprovals, syncFolderRequests } from "./folder-requests";
+import { pendingPairApprovals, publishShare, syncPairRequests } from "./execute/pairing";
 import { APP_VERSION, deviceIdFor, runsHere, toolsHere } from "./devices";
 import { missingFrom } from "@/lib/needs";
 import { changesProblem, requestChanges } from "./ops";
@@ -52,8 +53,8 @@ export function pendingApprovals(): Approval[] {
 export interface ApprovalItem {
   modelSettings: import("@/lib/agent-models").ModelSelection | null;
   id: string;
-  /** Start a session, resume one, or send one back to its agent with changes; or use a folder here. */
-  kind: LaunchRequestKind | "folder";
+  /** Start a session, resume one, or send one back to its agent with changes; use a folder here; or pair with Execute. */
+  kind: LaunchRequestKind | "folder" | "pair";
   key: string;
   title: string;
   /** The agent and where it runs, in words ("Claude Code · Terminal"). */
@@ -92,7 +93,12 @@ export function approvalItems(tasks: Task[], visibleProjectIds: ReadonlySet<stri
     id: a.id, kind: "folder", key: "", title: a.name, agent: "", surface: "terminal", folder: a.folder, modelSettings: null,
     from: FROM_TEXT[a.from], changes: null, missing: [], requestedAt: a.requestedAt, expiresAt: a.expiresAt,
   }));
-  return [...sessions, ...folders].sort((a, b) => a.requestedAt - b.requestedAt);
+  // Another of your computers asking for this one's Execute: `title` is its name.
+  const pairs: ApprovalItem[] = pendingPairApprovals().map((a) => ({
+    id: a.id, kind: "pair", key: "", title: a.name, agent: "", surface: "terminal", folder: "", modelSettings: null,
+    from: a.name, changes: null, missing: [], requestedAt: a.requestedAt, expiresAt: a.expiresAt,
+  }));
+  return [...sessions, ...folders, ...pairs].sort((a, b) => a.requestedAt - b.requestedAt);
 }
 
 const excerpt = (text: string) => (text.length > 200 ? `${text.slice(0, 200).trimEnd()}…` : text);
@@ -295,6 +301,9 @@ export async function syncDevice(): Promise<void> {
     g.__pacedmindSeen = now;
   }
 
+  // Where this computer shares its Execute, within seconds of it changing.
+  await publishShare(d.deviceId!);
+
   // Nothing new for this computer while the account's data hasn't changed (and isn't due a look anyway).
   const { version } = await accountVersion(state.user.id);
   const read = g.__pacedmindRequestsRead;
@@ -306,6 +315,9 @@ export async function syncDevice(): Promise<void> {
     if (!g.__pacedmindFolderSyncFailed) console.error("[organizer] folder requests", e);
     g.__pacedmindFolderSyncFailed = true;
   });
+
+  // Other computers asking for this one's Execute, by the same setting as sessions asked from elsewhere.
+  await syncPairRequests(d.deviceId!, { remoteStart: d.remoteStart, remoteCode: d.remoteCode !== false }, now);
 
   const pending = await repo.listLaunchRequests({ deviceId: d.deviceId!, status: ["pending"] });
   const open = new Set(pending.map((r) => r.id));
