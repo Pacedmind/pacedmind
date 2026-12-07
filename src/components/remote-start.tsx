@@ -14,6 +14,7 @@ import {
 import { REMOTE_START_LABEL } from "@/lib/from-elsewhere";
 import { deviceWithNeeds, missingOn, needList, toolsOn } from "@/lib/needs";
 import { AgentIcon, Icon, SurfaceIcon, type IconName } from "./icons";
+import { executeTaskNow } from "./mode-switch";
 import { RUN_SHEET, noteSentRequest, publishComputers, useClock, useLaunchState } from "./request-status";
 import { Button, IconButton, cx, toast } from "./ui";
 
@@ -68,6 +69,11 @@ const open = (ask: RunAsk) => window.dispatchEvent(new CustomEvent<RunAsk>(RUN_S
 export async function startSessionOrAsk(taskId: number, agent?: Doer | null, surface?: Surface | null) {
   const wanted = agent === "claude" || agent === "codex" ? agent : null;
   const r = await startSessionAction(taskId, wanted, surface ?? undefined);
+  // Execute runs the agents here: the task starts as a thread there.
+  if (r.ok && r.execute) {
+    executeTaskNow(taskId);
+    return { ok: true };
+  }
   if (!r.remote) return r;
   open({ kind: "start", taskId, agent: wanted, surface, deviceId: r.deviceId ?? null, pinned: !!r.pinned, missingHere: r.missingHere });
   return { ok: true };
@@ -274,11 +280,16 @@ function RunSheet({ ask, devices, task, hereId, onClose }: {
   const startHere = async () => {
     if (ask.kind !== "start") return;
     setStartingHere(true);
-    const r: { ok: boolean; error?: string; message?: string } = await startSessionAction(ask.taskId, who, surface ?? undefined, true)
+    const r: { ok: boolean; error?: string; message?: string; execute?: boolean } = await startSessionAction(ask.taskId, who, surface ?? undefined, true)
       .catch(() => ({ ok: false, error: tx("That didn't go through. Try again.") }));
     setStartingHere(false);
     if (!r.ok) {
       setError(r.error ?? tx("That didn't go through. Try again."));
+      return;
+    }
+    if (r.execute) {
+      onClose();
+      executeTaskNow(ask.taskId);
       return;
     }
     toast(r.message ?? tx("Session started"));

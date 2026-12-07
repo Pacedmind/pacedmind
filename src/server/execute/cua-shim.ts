@@ -1,8 +1,10 @@
 /**
  * The shim between an agent in Execute and Cua Driver's MCP server (computer.ts writes it next to the driver and
  * starts the driver through it). It speaks MCP's stdio framing (one JSON message per line) and passes everything
- * through, except for four things:
+ * through, except for five things:
  *
+ * - PacedMind's rules for agents (computer-rules.ts, in the file `--instructions` names): added to the driver's own
+ *   instructions when the agent connects (its `initialize`, or `server/discover` from MCP 2026-07-28);
  * - the person keeps their computer: input reaches windows in the background only (Cua's default delivery, which never
  *   raises a window or moves the pointer). Calls that would take the person's focus, pointer or keyboard (foreground
  *   delivery, bring_to_front, desktop-scope input, input aimed at no window, which would land in whatever the person
@@ -11,7 +13,8 @@
  *   driver to move that session's cursor PacedMind's way and to draw it with PacedMind's cursor in the agent's color
  *   (`--theme`, which computer.ts installs: Cua's own `set_agent_cursor_motion` and `set_agent_cursor_theme`), on its
  *   own request ids, whose replies it keeps to itself;
- * - the glow: while the agent acts, and for a moment after, it keeps a file named after its process in `--active`:
+ * - the glow: while the agent acts, and for a moment after (while its turn in Execute goes on, a minute, so the glow
+ *   doesn't go out between steps: `turns.json` there, from engine.ts), it keeps a file named after its process in `--active`:
  *   which agent, the windows it works in (the ones its calls name, from the last minute and a half) and the windows on
  *   screen with their bounds and stacking (Cua's `list_windows`, asked twice a second while it acts), or that it looks
  *   at the whole screen. The desktop app's overlay (desktop/computer-overlay.mjs) draws from it;
@@ -41,8 +44,20 @@ const THEME = opts.theme || "";
 // PacedMind's cursor rings a click itself: the driver's own ripple only with Cua's cursor.
 const MOTION = { style: "comet_swoop", effects: { glow: "on", trail: "on", ripple: THEME ? "off" : "on", squish: "on" } };
 const OURS = "pacedmind-";
+// PacedMind's rules for agents, added to the driver's own instructions when an agent connects.
+let RULES = "";
+try {
+  if (opts.instructions) RULES = fs.readFileSync(opts.instructions, "utf8").trim();
+} catch (e) {
+  RULES = "";
+}
+// The agent's requests whose answer carries the server's instructions.
+const introductions = new Set();
 // After the agent's last call, how long it still counts as acting (the overlay fades out after it).
 const LINGER_MS = 2500;
+// The same while its turn goes on (turns.json in --active, which PacedMind's server writes): it thinks between steps,
+// and the glow shouldn't go out and back each time.
+const TURN_LINGER_MS = 60000;
 // A window the agent named this recently is still one it works in.
 const TARGET_MS = 90000;
 // After the agent looks at the whole desktop, the glow covers every screen this long.
@@ -259,11 +274,21 @@ function resolve(now) {
 // Windows that never show anything (input hosts, overlays) don't count as covering the agent's.
 const UNSEEN = /^(textinputhost|cua-driver|nvidia overlay|shellexperiencehost|searchhost|startmenuexperiencehost|lockapp)(\.exe)?$/i;
 
+function turnGoing() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(opts.active, "turns.json"), "utf8")).working === true;
+  } catch {
+    return false;
+  }
+}
+
 function note() {
   if (!file) return;
-  const now = Date.now();
-  const r = resolve(now);
-  const screen = now - screenAt < SCREEN_MS || !r.any;
+  // Between steps the glow stays on what the last one left (its windows, or the whole screen), so a pause doesn't
+  // change it; the windows' places still follow.
+  const at = inFlight.size > 0 ? Date.now() : activity;
+  const r = resolve(at);
+  const screen = at - screenAt < SCREEN_MS || !r.any;
   const shown = screen ? [] : windows.filter((w) => r.ids.indexOf(w.id) >= 0 || (w.title && !UNSEEN.test(w.app)));
   try {
     fs.mkdirSync(opts.active, { recursive: true });
@@ -284,7 +309,7 @@ function poll() {
   if (polling) return;
   polling = true;
   const tick = () => {
-    if (inFlight.size === 0 && Date.now() - activity > LINGER_MS + POLL_MS) {
+    if (inFlight.size === 0 && Date.now() - activity > (turnGoing() ? TURN_LINGER_MS : LINGER_MS) + POLL_MS) {
       polling = false;
       note();
       return;
@@ -367,6 +392,9 @@ function call(msg, line, name, args) {
 lines(process.stdin, (line) => {
   const msg = parse(line);
   if (msg) noteMeta(msg);
+  if (msg && RULES && (msg.method === "initialize" || msg.method === "server/discover") && msg.id !== undefined && msg.id !== null) {
+    introductions.add(msg.id);
+  }
   if (msg && msg.method === "tools/call" && msg.id !== undefined && msg.id !== null) {
     const params = isObject(msg.params) ? msg.params : {};
     const name = String(params.name || "");
@@ -397,6 +425,11 @@ lines(child.stdout, (line) => {
       waitingStyle.delete(msg.id);
       if (session) style(session);
       else styleOwn();
+    }
+    if (introductions.delete(msg.id) && isObject(msg.result)) {
+      const own = typeof msg.result.instructions === "string" ? msg.result.instructions.trim() : "";
+      msg.result.instructions = own ? own + "\n\n" + RULES : RULES;
+      line = JSON.stringify(msg);
     }
   }
   process.stdout.write(line + "\n");

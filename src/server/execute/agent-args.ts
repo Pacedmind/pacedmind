@@ -1,7 +1,7 @@
 import "server-only";
 import fs from "node:fs";
 import path from "node:path";
-import { computerMcp, type ComputerMcp } from "./computer";
+import { claudeComputerExtras, computerMcp, type ComputerMcp } from "./computer";
 import { dataDir, executeToken } from "@/server/device";
 import { claudeMcpEntry, codexMcpTable } from "@/server/devices";
 import { mcpUrl } from "@/server/launcher";
@@ -16,7 +16,9 @@ import { MCP_NAME, OLD_MCP_NAME } from "@/lib/types";
  *   an expired sign-in would leave it without its tools. Codex reads the token from `PACEDMIND_EXECUTE_TOKEN`, which
  *   T3 gets from engine.ts; Claude takes a config file with it. The old name (`organizer`) stays off.
  * - Computer use (computer.ts) while it's on: Cua Driver as `cua-driver`, with Codex's own computer use switched off,
- *   since it works only inside the Codex app.
+ *   since it works only inside the Codex app. Claude also gets Cua's skill (`--plugin-dir`) and Claude in Chrome
+ *   (`--chrome`, unless your own arguments say `--no-chrome`), so websites open in tabs of its own; Codex keeps its own
+ *   Chrome plugin, if you have it on.
  *
  * What you wrote there yourself stays; only the part this module adds changes, each time the engine starts, the
  * computer use setting changes or T3's settings do (an instance added or edited there gets it at once).
@@ -33,11 +35,12 @@ const COMPUTER = "cua-driver";
 const CODEX_OWN_COMPUTER_USE = ["computer-use@openai-bundled", "unified-computer-use@openai-bundled"];
 
 // What withAgentArgs adds, to find it again: Codex's -c overrides of these servers and of its own computer use, and
-// Claude's --mcp-config of our file (cua-driver-mcp.json is the one an earlier version added).
+// Claude's --mcp-config of our file (cua-driver-mcp.json is the one an earlier version added), its --plugin-dir of
+// Cua's skill and --chrome.
 const CODEX_ARGS = new RegExp(
   `\\s*-c\\s+"(?:mcp_servers\\.(?:${COMPUTER}|${MCP_NAME}|${OLD_MCP_NAME})\\.|plugins\\.(?:unified-)?computer-use@openai-bundled\\.)[^"]*"`, "g",
 );
-const CLAUDE_ARGS = /\s*--mcp-config\s+"[^"]*(?:execute-mcp|cua-driver-mcp)\.json"/g;
+const CLAUDE_ARGS = /\s*--mcp-config\s+"[^"]*(?:execute-mcp|cua-driver-mcp)\.json"|\s*--plugin-dir\s+"[^"]*\/execute\/claude-plugin"|\s*--chrome(?=\s|$)/g;
 
 const CLAUDE_CONFIG = () => path.join(dataDir(), "execute", "execute-mcp.json");
 
@@ -52,7 +55,7 @@ const argPath = (p: string) => {
 export function withAgentArgs(agent: Agent, launchArgs: string): string {
   const kept = launchArgs.replace(agent === "codex" ? CODEX_ARGS : CLAUDE_ARGS, "").trim();
   const computer = computerMcp(agent);
-  const ours = agent === "codex" ? codexArgs(computer) : claudeArgs(computer);
+  const ours = agent === "codex" ? codexArgs(computer) : claudeArgs(computer, kept);
   return [kept, ours].filter(Boolean).join(" ");
 }
 
@@ -79,7 +82,7 @@ function codexArgs(computer: ComputerMcp | null): string {
  * Claude takes one config file (T3 keeps one value per flag, so a second --mcp-config would replace the first); it
  * holds Execute's token, so it's rewritten on every start, when the token is new.
  */
-function claudeArgs(computer: ComputerMcp | null): string {
+function claudeArgs(computer: ComputerMcp | null, kept: string): string {
   const file = CLAUDE_CONFIG();
   const config = {
     mcpServers: {
@@ -92,5 +95,11 @@ function claudeArgs(computer: ComputerMcp | null): string {
   const text = `${JSON.stringify(config, null, 2)}\n`;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) fs.writeFileSync(file, text, { mode: 0o600 });
-  return `--mcp-config "${argPath(file)}"`;
+  const extras = claudeComputerExtras();
+  return [
+    `--mcp-config "${argPath(file)}"`,
+    extras?.pluginDir ? `--plugin-dir "${argPath(extras.pluginDir)}"` : "",
+    // Last: a flag without a value, which T3's parser reads as one only before another flag or the end.
+    extras?.chrome && !/(?:^|\s)--no-chrome(?=\s|$)/.test(kept) ? "--chrome" : "",
+  ].filter(Boolean).join(" ");
 }

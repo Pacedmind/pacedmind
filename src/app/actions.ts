@@ -224,7 +224,7 @@ type Requested = Result & { requestId?: string; needCode?: boolean };
  */
 export async function startSessionAction(
   taskId: number, agent?: AgentId | null, surface?: Surface, anyway = false,
-): Promise<Result & Remote> {
+): Promise<Result & Remote & { execute?: boolean }> {
   await guard();
   const access = await computerAccessProblem();
   if (access) return { ok: false, error: access };
@@ -249,6 +249,8 @@ export async function startSessionAction(
     }
   }
   const r = await startSession(taskId, { agent: agent ?? undefined, surface, reason: "you" });
+  // Execute runs it: the page opens Execute with the task (startSessionOrAsk).
+  if (r.ok && r.execute) return { ok: true, execute: true };
   const started = r.message ?? "Session started";
   const lacks = missing.length ? `${/[.!?]$/.test(started) ? "" : "."} ${AGENT_LABEL[who!]} doesn't have ${needList(missing)} here, which ${task.key} needs.` : "";
   return done(r.ok ? { ok: true, message: `${started}${lacks}` } : { ok: false, error: r.error });

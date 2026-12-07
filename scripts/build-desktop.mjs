@@ -6,6 +6,8 @@
 //                                   then), on macOS as ~/Applications/PacedMind.app
 //   npm run desktop -- --no-install build and package only (output in dist/package)
 //   npm run desktop -- --no-launch  install without starting it
+//   npm run desktop -- --no-execute leave Execute's UI and T3's server as they are (otherwise built where they changed,
+//                                   scripts/execute-ui.mjs, in ~/.pacedmind/t3code)
 //   npm run desktop -- --release    what scripts/release.mjs builds: on macOS a universal app, signed with
 //                                   your Developer ID and notarized (see deploy/README.md)
 //   npm run desktop -- --allow-unlanded
@@ -19,6 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { packager } from "@electron/packager";
+import { ensureExecute } from "./execute-ui.mjs";
 import { assertLanded } from "./landed.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -114,6 +117,19 @@ if (process.platform === "win32") {
 step("Generating PacedMind icons");
 execFileSync(process.execPath, [path.join(root, "scripts", "make-icons.mjs")], { cwd: root, stdio: "inherit" });
 
+// Execute: its UI and T3 Code's server, built from the same T3 commit as src/server/execute/t3 in Execute's checkout
+// (scripts/execute-ui.mjs; only what UPSTREAM or the patch changed). ORGANIZER_T3_SERVER, when set, is the server
+// instead. A release takes the UI that's there and no server. If this fails the app is still built, without Execute.
+let builtEngine = null;
+if (!flags.has("--release") && !flags.has("--no-execute")) {
+  step("Building Execute (T3 Code's UI and server)");
+  try {
+    builtEngine = ensureExecute({ server: !t3Server() });
+  } catch (error) {
+    console.warn(`\n  !! Execute wasn't built: ${error.message}\n  !! The app goes on without it (Execute will say so). Fix that, then npm run desktop again.\n`);
+  }
+}
+
 step("Building the Next.js app");
 fs.rmSync(stage, { recursive: true, force: true }); // An old copy would end up in the build's file tracing.
 execSync("npm run build", { cwd: root, stdio: "inherit" });
@@ -139,17 +155,17 @@ const traced = fs.readdirSync(standalone).filter((entry) => !keep.includes(entry
 if (traced.length) console.log(`  Left out what file tracing added: ${traced.join(", ")}`);
 fs.cpSync(path.join(root, ".next", "static"), path.join(server, ".next", "static"), { recursive: true });
 if (fs.existsSync(path.join(root, "public"))) fs.cpSync(path.join(root, "public"), path.join(server, "public"), { recursive: true });
-// Execute's UI (the fork of T3 Code's web app, `npm run execute-ui -- build`), served from the server's folder
-// (src/app/execute-app). Without it Execute says its UI isn't built here.
+// Execute's UI (the fork of T3 Code's web app, built above or by `npm run execute-ui -- build`), served from the
+// server's folder (src/app/execute-app). Without it Execute says its UI isn't built here.
 const executeUi = path.join(root, "execute-ui", "dist");
 if (fs.existsSync(path.join(executeUi, "index.html"))) fs.cpSync(executeUi, path.join(server, "execute-ui", "dist"), { recursive: true });
 else console.log("  Execute's UI isn't built (npm run execute-ui -- build): the app will say so in Execute.");
 // Execute's engine (T3 Code's server) on the computer that builds the app, ORGANIZER_T3_SERVER from the environment
-// or .env.local, goes into the package, so the installed app finds it without the variable (desktop/main.mjs). Never
-// for a release: its users have no such path.
-const executeEngine = flags.has("--release") ? null : t3Server();
+// or .env.local, else the one built above, goes into the package, so the installed app finds it without the variable
+// (desktop/main.mjs). Never for a release: its users have no such path.
+const executeEngine = flags.has("--release") ? null : t3Server() ?? builtEngine;
 if (executeEngine) fs.writeFileSync(path.join(stage, "execute-engine.json"), JSON.stringify({ server: executeEngine }));
-else if (!flags.has("--release")) console.log("  No ORGANIZER_T3_SERVER here: Execute will say it isn't set up.");
+else if (!flags.has("--release")) console.log("  No T3 server here: Execute will say it isn't set up.");
 for (const file of ["main.mjs", "computer-overlay.mjs", "window-tracker.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
   fs.copyFileSync(path.join(root, "desktop", file), path.join(stage, file));
 }

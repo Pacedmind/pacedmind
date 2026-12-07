@@ -22,6 +22,9 @@ const COLORS = { claude: "#d97757", codex: "#7b8cff" };
 const FALLBACK = "#7b8cff";
 // After an agent's last call, how long it shows: the next step usually comes within it.
 const LINGER_MS = 2500;
+// While the agent's turn goes on (turns.json, which PacedMind's server writes from Execute's threads, engine.ts), how
+// long it shows after the last call: the agent thinks between steps, and the edge shouldn't go out and back each time.
+const TURN_LINGER_MS = 60_000;
 // A call in flight longer than this without a heartbeat is a shim that went away.
 const STALE_MS = 15_000;
 const FADE_MS = 350;
@@ -72,6 +75,15 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 </script></body></html>`;
 
 /** The latest agent acting on this computer, as its shim describes it, or null. */
+/** Whether an agent's turn goes on in Execute (engine.ts writes turns.json). */
+function turnGoing(activeDir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(activeDir, "turns.json"), "utf8")).working === true;
+  } catch {
+    return false;
+  }
+}
+
 function readActive(activeDir) {
   let names;
   try {
@@ -80,6 +92,7 @@ function readActive(activeDir) {
     return null;
   }
   const now = Date.now();
+  const linger = turnGoing(activeDir) ? TURN_LINGER_MS : LINGER_MS;
   let newest = null;
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
@@ -90,7 +103,7 @@ function readActive(activeDir) {
       continue;
     }
     const at = Number(s?.at) || 0;
-    const live = s?.busy ? now - at < STALE_MS : now - at < LINGER_MS;
+    const live = s?.busy ? now - at < STALE_MS : now - at < linger;
     if (!live || (newest && at <= newest.at)) continue;
     newest = {
       agent: Object.hasOwn(COLORS, s.agent) ? s.agent : null, at,
@@ -161,13 +174,16 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, interv
         ...d.bounds, transparent: true, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
         focusable: false, skipTaskbar: true, hasShadow: false, show: false, fullscreenable: false, enableLargerThanScreen: true,
         backgroundColor: "#00000000", title: TITLE,
+        ...(process.platform === "darwin" ? { type: "panel" } : {}),
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
       });
       win.setIgnoreMouseEvents(true);
       // Left out of screenshots (Windows 10 2004 and later, macOS), so the agent never sees it.
       win.setContentProtection(true);
       win.setAlwaysOnTop(true, "screen-saver");
-      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      // A Mac panel covers full-screen apps by itself. Without skipTransformProcessType, Electron hides the Dock icon
+      // (app.dock.hide()) to get there, and PacedMind drops out of the Dock and ⌘Tab as if it had quit.
+      if (process.platform === "darwin") win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       win.webContents.on("will-navigate", (e) => e.preventDefault());
       win.webContents.on("did-finish-load", () => {
