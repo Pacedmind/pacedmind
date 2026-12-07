@@ -124,4 +124,6 @@ export interface ExecTask {
   /** Its project, else its area, else the Inbox. */
   place: string;
   status: Status;
+  /** Its area (its own, else its project's), whose mark the menu shows; null in the Inbox. */
+  areaId: string | null;
 }

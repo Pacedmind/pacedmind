@@ -236,7 +236,7 @@ index eae9e43459..655bce4698 100644
          <div className="contents @xl/composer-surface:hidden">
            <RunContextSelector
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec562059..0956436a22 100644
+index fbec562059..48043bd458 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -151,6 +151,7 @@ import {
@@ -295,7 +295,15 @@ index fbec562059..0956436a22 100644
                        </div>
                      </div>
                    ) : null}
-@@ -3817,7 +3828,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3730,6 +3741,7 @@ export default function ChatView(props: ChatViewProps) {
+                                 getShortcutContext={getShortcutContextStable}
+                                 terminalOpen={Boolean(terminalUiState.terminalOpen)}
+                                 gitCwd={gitCwd}
++                                pacedmindProject={activeProject ?? null}
+                                 pullRequestProjectId={
+                                   supportsPullRequests ? (activeProject?.id ?? null) : null
+                                 }
+@@ -3817,7 +3829,7 @@ export default function ChatView(props: ChatViewProps) {
                                    {...(canCheckoutPullRequestIntoThread
                                      ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                      : {})}
@@ -304,7 +312,7 @@ index fbec562059..0956436a22 100644
                                      ? { onEnvironmentChange: onEnvironmentChangeStable }
                                      : {})}
                                    autoEnvironmentLabel={autoEnvironmentLabel}
-@@ -3829,7 +3840,16 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3829,7 +3841,16 @@ export default function ChatView(props: ChatViewProps) {
                                        ? onAutoEnvironmentStable
                                        : undefined
                                    }
@@ -521,10 +529,18 @@ index d0882a5dd6..98e60ebfd9 100644
      <svg {...props} viewBox="15.5309 37 94.3941 56.96" xmlns="http://www.w3.org/2000/svg">
        <path
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index be3144efb4..d15c993ffd 100644
+index be3144efb4..db12dced2a 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -239,6 +239,8 @@ import { observeResize } from "~/lib/observeResize";
+@@ -48,6 +48,7 @@ import {
+   PRIMARY_LOCAL_ENVIRONMENT_ID,
+ } from "@t3tools/contracts";
+ import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
++import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+ import * as Schema from "effect/Schema";
+ import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+@@ -239,6 +240,8 @@ import { observeResize } from "~/lib/observeResize";
  
  const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
  import { toastManager } from "../ui/toast";
@@ -533,7 +549,32 @@ index be3144efb4..d15c993ffd 100644
  import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
  import { useNavigate } from "@tanstack/react-router";
  import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-@@ -1986,6 +1988,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -424,6 +427,8 @@ export interface ChatComposerProps {
+   getShortcutContext: (eventTarget: EventTarget | null) => ShortcutMatchContext;
+   terminalOpen: boolean;
+   gitCwd: string | null;
++  /** PacedMind: the thread's project, whose area's tasks `#` lists first. */
++  pacedmindProject?: EnvironmentProject | null;
+   pullRequestProjectId: ProjectId | null;
+   pullRequestRepository: string | null;
+   threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
+@@ -538,6 +543,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     getShortcutContext,
+     terminalOpen,
+     gitCwd,
++    pacedmindProject,
+     pullRequestProjectId,
+     pullRequestRepository,
+     threadPullRequests,
+@@ -1141,6 +1147,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     workspaceSkillsScanning,
+     questionAttachmentTarget,
+     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
++    pacedmindProject: pacedmindProject ?? null,
+   });
+ 
+   const composerMenuOpen = Boolean(composerTrigger);
+@@ -1986,6 +1993,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        }
        return;
      }
@@ -559,7 +600,7 @@ index be3144efb4..d15c993ffd 100644
      if (item.type === "pull-request") {
        if (
          trigger.kind !== "pull-request" ||
-@@ -3562,7 +3583,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3562,7 +3588,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                  {composerSuggestionsVisible && composerMenuItems.length === 0
                    ? isComposerMenuLoading
                      ? composerTriggerKind === "pull-request"
@@ -571,7 +612,7 @@ index be3144efb4..d15c993ffd 100644
                          ? "Searching workspace skills..."
                          : "Searching workspace files..."
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
-index 22e02b228a..ca5e07d41b 100644
+index 22e02b228a..6519412660 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
 +++ b/apps/web/src/components/chat/ChatHeader.tsx
 @@ -43,6 +43,8 @@ import { cn } from "~/lib/utils";
@@ -583,7 +624,7 @@ index 22e02b228a..ca5e07d41b 100644
  
  interface ChatHeaderProps {
    activeThreadEnvironmentId: EnvironmentId;
-@@ -246,44 +248,59 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -246,44 +248,65 @@ export const ChatHeader = memo(function ChatHeader({
        setRenaming(null);
      }
    };
@@ -615,7 +656,13 @@ index 22e02b228a..ca5e07d41b 100644
 +            variant="cap-aligned"
 +          />
 +        </TooltipTrigger>
-+        <TooltipPopup side="top">New thread in {activeProjectName}</TooltipPopup>
++        <TooltipPopup side="top">
++          New thread in {activeProjectName}
++          {isPacedMind && activeProject.workspaceRoot ? (
++            // Where the thread runs, which the header otherwise doesn't say.
++            <span className="block text-muted-foreground">{activeProject.workspaceRoot}</span>
++          ) : null}
++        </TooltipPopup>
 +      </Tooltip>
 +    </WorkspaceBreadcrumbItem>
 +  ) : null;
@@ -668,7 +715,7 @@ index 22e02b228a..ca5e07d41b 100644
              <WorkspaceBreadcrumbSeparator>
                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
              </WorkspaceBreadcrumbSeparator>
-@@ -291,7 +308,7 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -291,7 +314,7 @@ export const ChatHeader = memo(function ChatHeader({
          ) : null}
          {parentThreadLink ? (
            <>
@@ -677,7 +724,7 @@ index 22e02b228a..ca5e07d41b 100644
                <Tooltip>
                  <TooltipTrigger
                    render={
-@@ -318,12 +335,23 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -318,12 +341,23 @@ export const ChatHeader = memo(function ChatHeader({
                  <TooltipPopup side="top">{parentThreadLink.title}</TooltipPopup>
                </Tooltip>
              </WorkspaceBreadcrumbItem>
@@ -704,7 +751,7 @@ index 22e02b228a..ca5e07d41b 100644
            {renamingTitle !== null ? (
              <input
                autoFocus
-@@ -397,6 +425,7 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -397,6 +431,7 @@ export const ChatHeader = memo(function ChatHeader({
              </Tooltip>
            ) : null}
          </WorkspaceBreadcrumbItem>
@@ -713,7 +760,7 @@ index 22e02b228a..ca5e07d41b 100644
        {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
      </div>
 diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
-index 7d1bbd6121..2e15ce4bb6 100644
+index 7d1bbd6121..fcb9fada59 100644
 --- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
 +++ b/apps/web/src/components/chat/ComposerCommandMenu.tsx
 @@ -17,6 +17,9 @@ import {
@@ -726,31 +773,34 @@ index 7d1bbd6121..2e15ce4bb6 100644
    FolderIcon,
    MessagesSquareIcon,
    PackageIcon,
-@@ -36,6 +39,8 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
+@@ -36,6 +39,10 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
  import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
  import { ComposerBanner } from "./ComposerBanner";
  import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 +import { isPacedMind } from "~/pacedmind";
 +import type { PacedMindTask } from "./pacedmindTasks";
++import { AreaMark } from "../sidebar/pacedmindPlan";
++import type { PlanArea } from "../sidebar/PacedMindNewThread";
  
  export type ComposerCommandItem =
    | {
-@@ -103,6 +108,14 @@ export type ComposerCommandItem =
+@@ -103,6 +110,15 @@ export type ComposerCommandItem =
        acpRegistryIconUrl: string | undefined;
        label: string;
        description: string;
 +    }
 +  | {
-+      // PacedMind: a task of the plan (pacedmindTasks.ts), for `#` and `@`.
++      // PacedMind: a task of the plan (pacedmindTasks.ts), for `#`, with its area (null in the Inbox).
 +      id: string;
 +      type: "task";
 +      task: PacedMindTask;
++      area: PlanArea | null;
 +      label: string;
 +      description: string;
      };
  
  export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
-@@ -170,7 +183,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
+@@ -170,7 +186,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                  ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
                    ? "Searching workspace skills..."
                    : props.triggerKind === "pull-request"
@@ -761,13 +811,15 @@ index 7d1bbd6121..2e15ce4bb6 100644
                      : "Searching workspace files..."
                  : (props.emptyStateText ??
                    (props.triggerKind === "skill"
-@@ -238,6 +253,16 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+@@ -238,6 +256,18 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
        {props.item.type === "thread" ? (
          <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
        ) : null}
 +      {props.item.type === "task" ? (
-+        // The task's status as PacedMind draws it: in progress, to do, or backlog.
-+        props.item.task.status === "progress" || props.item.task.status === "review" ? (
++        // Its area's mark; an Inbox task's status as PacedMind draws it: in progress, to do, or backlog.
++        props.item.area ? (
++          <AreaMark area={props.item.area} />
++        ) : props.item.task.status === "progress" || props.item.task.status === "review" ? (
 +          <CircleDotIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
 +        ) : props.item.task.status === "backlog" ? (
 +          <CircleDashedIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
@@ -778,7 +830,7 @@ index 7d1bbd6121..2e15ce4bb6 100644
        {props.item.type === "environment" ? (
          <EnvironmentMachineIcon
            kind={props.item.machine}
-@@ -305,7 +330,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
+@@ -305,7 +335,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
  
  const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
    path: "Files and folders",
@@ -832,13 +884,14 @@ index 549b9c7a42..543ba0df83 100644
  export function TimelineRowTimestamp({
 diff --git a/apps/web/src/components/chat/pacedmindTasks.ts b/apps/web/src/components/chat/pacedmindTasks.ts
 new file mode 100644
-index 0000000000..4b7a2e9c67
+index 0000000000..2a0b7fb1dc
 --- /dev/null
 +++ b/apps/web/src/components/chat/pacedmindTasks.ts
-@@ -0,0 +1,57 @@
-+// PacedMind: the plan's tasks in the composer. `#` and `@` list the open tasks matching what follows them (a key like
-+// WRK-31, its number, or words of its title), from PacedMind's /api/execute/tasks; picking one attaches the task as
-+// a Markdown file (/api/execute/tasks/<id>: its description, done-when items, sub-tasks and links), shown as a chip.
+@@ -0,0 +1,70 @@
++// PacedMind: the plan's tasks in the composer. `#` lists the open tasks matching what follows it (a key like WRK-31,
++// its number, or words of its title), from PacedMind's /api/execute/tasks, the thread's area first, each with its
++// area's mark; picking one attaches the task as a Markdown file (/api/execute/tasks/<id>: its description, done-when
++// items, sub-tasks and links), shown as a chip. `@` stays files, threads and machines.
 +
 +import { useEffect, useState } from "react";
 +
@@ -852,16 +905,25 @@ index 0000000000..4b7a2e9c67
 +  readonly title: string;
 +  readonly place: string;
 +  readonly status: string;
++  /** Its area (its own, else its project's), or null in the Inbox. */
++  readonly areaId: string | null;
 +}
 +
 +const NONE: ReadonlyArray<PacedMindTask> = [];
 +
-+/** The tasks matching `query`; null when the composer isn't asking (no `#` or `@`, or outside PacedMind). */
-+export function usePacedMindTasks(query: string | null): {
++/**
++ * The tasks matching `query`, `areaId`'s first; none when the composer isn't asking (`query` null: no `#`, or outside
++ * PacedMind).
++ */
++export function usePacedMindTasks(
++  query: string | null,
++  areaId: string | null,
++): {
 +  readonly tasks: ReadonlyArray<PacedMindTask>;
 +  readonly pending: boolean;
 +} {
-+  const asked = isPacedMind ? query : null;
++  // The area and the query as one value (an area id never holds a "|"), so a change of either asks again.
++  const asked = isPacedMind && query !== null ? `${areaId ?? ""}|${query}` : null;
 +  const settled = useDebouncedValue(asked, 120);
 +  const [found, setFound] = useState<{ query: string; tasks: ReadonlyArray<PacedMindTask> } | null>(
 +    null,
@@ -869,7 +931,10 @@ index 0000000000..4b7a2e9c67
 +  useEffect(() => {
 +    if (settled === null) return;
 +    const controller = new AbortController();
-+    fetch(`/api/execute/tasks?q=${encodeURIComponent(settled)}`, {
++    const cut = settled.indexOf("|");
++    const area = settled.slice(0, cut);
++    const params = new URLSearchParams({ q: settled.slice(cut + 1), ...(area ? { area } : {}) });
++    fetch(`/api/execute/tasks?${params}`, {
 +      cache: "no-store",
 +      signal: controller.signal,
 +    })
@@ -894,33 +959,61 @@ index 0000000000..4b7a2e9c67
 +  });
 +}
 diff --git a/apps/web/src/components/chat/useComposerMenuItems.ts b/apps/web/src/components/chat/useComposerMenuItems.ts
-index cea8f649cc..240f3e80f1 100644
+index cea8f649cc..7267acce4e 100644
 --- a/apps/web/src/components/chat/useComposerMenuItems.ts
 +++ b/apps/web/src/components/chat/useComposerMenuItems.ts
-@@ -49,6 +49,8 @@ import {
+@@ -49,6 +49,12 @@ import {
  } from "../pullRequest/pullRequestList.logic";
  import type { ComposerCommandItem } from "./ComposerCommandMenu";
  import { matchComposerModelItems } from "./composerModelMentions";
 +import { usePacedMindTasks } from "./pacedmindTasks";
 +import { isPacedMind } from "~/pacedmind";
++import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import { usePrimaryEnvironmentId } from "~/state/environments";
++import { makeAreaOf, usePlan } from "../sidebar/pacedmindPlan";
++import type { PlanArea } from "../sidebar/PacedMindNewThread";
  import type { ModelEsque } from "./providerIconUtils";
  import type { ProviderInstanceEntry } from "../../providerInstances";
  import {
-@@ -202,10 +204,26 @@ export function useComposerMenuItems({
+@@ -82,6 +88,7 @@ export function useComposerMenuItems({
+   workspaceSkillsScanning,
+   questionAttachmentTarget,
+   modelMentions,
++  pacedmindProject = null,
+ }: {
+   readonly composerTrigger: ComposerTrigger | null;
+   readonly environmentId: EnvironmentId;
+@@ -105,6 +112,8 @@ export function useComposerMenuItems({
+     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
+     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
+   };
++  /** PacedMind: the thread's project, whose area's tasks `#` lists first. */
++  readonly pacedmindProject?: EnvironmentProject | null;
+ }) {
+   // Thread mentions rank by recency as of when the composer mounted.
+   const [now] = useState(() => Date.now());
+@@ -202,6 +211,28 @@ export function useComposerMenuItems({
        ? []
        : composerPullRequestsFromLinks(threadPullRequests ?? [], pullRequestProjectId);
  
-+  // PacedMind: `#` and `@` also find the plan's tasks, listed first.
++  // PacedMind: `#` finds the plan's tasks before pull requests, the thread's area's first, each with its area's mark.
++  const { plan } = usePlan();
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
++  const threadArea =
++    plan && pacedmindProject
++      ? makeAreaOf(plan.areas, plan.links, primaryEnvironmentId)(pacedmindProject)
++      : null;
++  const areasById = new Map<string, PlanArea>((plan?.areas ?? []).map((a) => [a.id, a]));
 +  const pacedmindTasks = usePacedMindTasks(
-+    composerTrigger?.kind === "pull-request" || composerTrigger?.kind === "path"
-+      ? composerTrigger.query
-+      : null,
++    composerTrigger?.kind === "pull-request" ? composerTrigger.query : null,
++    threadArea?.id ?? null,
 +  );
 +  const taskItems = (limit: number): ComposerCommandItem[] =>
 +    pacedmindTasks.tasks.slice(0, limit).map((task) => ({
 +      id: `task:${task.id}`,
 +      type: "task" as const,
 +      task,
++      area: task.areaId ? (areasById.get(task.areaId) ?? null) : null,
 +      label: task.key,
 +      description: task.place ? `${task.title} · ${task.place}` : task.title,
 +    }));
@@ -928,12 +1021,7 @@ index cea8f649cc..240f3e80f1 100644
    const items = ((): ComposerCommandItem[] => {
      if (!composerTrigger) return [];
      if (composerTrigger.kind === "path") {
-       return [
-+        ...taskItems(composerTrigger.query ? 6 : 4),
-         ...matchComposerThreadItems({
-           shells: environmentThreadShells,
-           environmentId,
-@@ -379,9 +397,9 @@ export function useComposerMenuItems({
+@@ -379,9 +410,9 @@ export function useComposerMenuItems({
              query: composerTrigger.query,
              limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
            });
@@ -945,7 +1033,7 @@ index cea8f649cc..240f3e80f1 100644
          pullRequest: {
            number: pullRequest.number,
            title: pullRequest.title,
-@@ -397,10 +415,16 @@ export function useComposerMenuItems({
+@@ -397,10 +428,14 @@ export function useComposerMenuItems({
              ? pullRequest.title
              : `${pullRequest.repository} · ${pullRequest.title}`,
        }));
@@ -956,13 +1044,11 @@ index cea8f649cc..240f3e80f1 100644
      return [];
    })();
    const isLoading =
-+    (isPacedMind &&
-+      (composerTriggerKind === "pull-request" || composerTriggerKind === "path") &&
-+      pacedmindTasks.pending) ||
++    (isPacedMind && composerTriggerKind === "pull-request" && pacedmindTasks.pending) ||
      (composerTriggerKind === "path" && workspaceEntries.isPending) ||
      ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
        workspaceSkillsScanning) ||
-@@ -415,6 +439,11 @@ export function useComposerMenuItems({
+@@ -415,6 +450,11 @@ export function useComposerMenuItems({
      if (composerTriggerKind === "skill") {
        return "No skills found. Try / to browse provider commands.";
      }
@@ -1143,10 +1229,10 @@ index 0000000000..1b573120f8
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..79136c1dde
+index 0000000000..68559bd767
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,555 @@
+@@ -0,0 +1,583 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -1501,6 +1587,11 @@ index 0000000000..79136c1dde
 +  };
 +
 +  const working = busy || moving;
++  // Where the thread will run: the folder of the place picked, in view next to it.
++  const folderNow =
++    !working && current !== null && !activeIsScratch && active?.workspaceRoot
++      ? active.workspaceRoot
++      : null;
 +  const placeLabel = working
 +    ? "Moving…"
 +    : current === null
@@ -1640,13 +1731,16 @@ index 0000000000..79136c1dde
 +                )}
 +              >
 +                <PlaceIcon place={item} />
-+                <span
-+                  className={cn(
-+                    "min-w-0 flex-1 truncate text-sm",
-+                    item.kind === "area" && "font-medium",
-+                  )}
-+                >
-+                  {item.label}
++                <span className="flex min-w-0 flex-1 flex-col">
++                  <span className={cn("truncate text-sm", item.kind === "area" && "font-medium")}>
++                    {item.label}
++                  </span>
++                  {item.target?.folder ? (
++                    <FolderPath
++                      folder={item.target.folder}
++                      className="text-[11px] leading-4 text-muted-foreground"
++                    />
++                  ) : null}
 +                </span>
 +                {item.detail ? (
 +                  <span className="shrink-0 truncate text-[11.5px] text-muted-foreground">
@@ -1661,6 +1755,12 @@ index 0000000000..79136c1dde
 +          </ComboboxList>
 +        </ComboboxPopup>
 +      </Combobox>
++      {folderNow ? (
++        <span className="flex min-w-0 max-w-[18rem] shrink items-center gap-1 px-1.5 text-[11.5px] text-muted-foreground">
++          <FolderIcon className="size-3 shrink-0 opacity-70" />
++          <FolderPath folder={folderNow} />
++        </span>
++      ) : null}
 +    </div>
 +  );
 +}
@@ -1691,6 +1791,20 @@ index 0000000000..79136c1dde
 +      ) : null}
 +      {props.checked ? <CheckIcon className="size-3.5 shrink-0" /> : null}
 +    </button>
++  );
++}
++
++/** A folder as the bar and the place menu show it: the home folder as ~. */
++export function shortFolder(folder: string): string {
++  return folder.replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/i, "~").replace(/^\/(?:Users|home)\/[^/]+/, "~");
++}
++
++/** A folder in one line, cut at its start when it's long, so its last folders stay in view; the whole path on hover. */
++export function FolderPath({ folder, className }: { folder: string; className?: string }) {
++  return (
++    <span dir="rtl" title={folder} className={cn("min-w-0 truncate text-left", className)}>
++      <bdi dir="ltr">{shortFolder(folder)}</bdi>
++    </span>
 +  );
 +}
 +
@@ -2424,28 +2538,39 @@ index 0000000000..8b22cae52d
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..1e9d4b62e5
+index 0000000000..f7104cd03d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,479 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
-+// threads under it, newest first: no pinned, working or settled shelves. A thread belongs to the area its T3 project
++// threads under it, pinned ones first, then newest first: no working or settled shelves. A thread's menu (right-click,
++// or its "…") is T3's own (pin, rename, mark unread, copy, archive, delete…); renaming happens in the row. A thread belongs to the area its T3 project
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
 +// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project.
 +
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
++import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { useRouter } from "@tanstack/react-router";
-+import { ArchiveIcon, ChevronDownIcon, ChevronRightIcon, FolderIcon } from "lucide-react";
-+import { useEffect, useMemo, useRef, useState } from "react";
++import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, PinIcon } from "lucide-react";
++import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 +
 +import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 +import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
-+import { useThreadActions } from "../../hooks/useThreadActions";
++import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
++import { threadEnvironment } from "../../state/threads";
++import { useOrchestrationCommand } from "../../state/use-orchestration-command";
++import { toastManager } from "../ui/toast";
 +import { cn } from "~/lib/utils";
 +import { usePrimaryEnvironmentId } from "../../state/environments";
-+import { useDelegatedUnderParent, useProjects, useQuietThreadShells } from "../../state/entities";
++import {
++  readThreadShell,
++  useDelegatedUnderParent,
++  useProjects,
++  useQuietThreadShells,
++} from "../../state/entities";
 +import { buildThreadRouteParams } from "../../threadRoutes";
 +import { ProjectFavicon } from "../ProjectFavicon";
 +import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
@@ -2547,6 +2672,81 @@ index 0000000000..1e9d4b62e5
 +  return null;
 +}
 +
++/** A thread in the list: opens on click, its menu on right-click or "…", and a title field while it's renamed. */
++function ThreadRow(props: {
++  thread: EnvironmentThreadShell;
++  active: boolean;
++  /** The title being edited, while it's renamed. */
++  renaming: string | null;
++  onOpen: () => void;
++  onMenu: (at: { x: number; y: number }) => void;
++  onRenamed: (title: string | null) => void;
++}) {
++  const { thread, active, renaming, onOpen, onMenu, onRenamed } = props;
++  const done = useRef(false);
++  if (renaming !== null) {
++    const finish = (title: string | null) => {
++      if (done.current) return;
++      done.current = true;
++      onRenamed(title);
++    };
++    return (
++      <input
++        aria-label="Thread title"
++        defaultValue={renaming}
++        // oxlint-disable-next-line jsx-a11y/no-autofocus -- Rename was just asked for here.
++        autoFocus
++        onFocus={(event) => {
++          done.current = false;
++          event.currentTarget.select();
++        }}
++        onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
++          if (event.key === "Enter") finish(event.currentTarget.value);
++          if (event.key === "Escape") finish(null);
++        }}
++        onBlur={(event) => finish(event.currentTarget.value)}
++        className="h-[30px] w-full rounded-md border border-sidebar-border bg-transparent px-2 text-[13px] text-sidebar-foreground outline-none focus:border-ring"
++      />
++    );
++  }
++  const openMenuHere = (event: MouseEvent<HTMLButtonElement>) => {
++    const rect = event.currentTarget.getBoundingClientRect();
++    onMenu({ x: rect.left, y: rect.bottom + 4 });
++  };
++  return (
++    <div className="group/thread relative">
++      <button
++        type="button"
++        onClick={onOpen}
++        onContextMenu={(event) => {
++          event.preventDefault();
++          onMenu({ x: event.clientX, y: event.clientY });
++        }}
++        title={thread.title}
++        className={cn(
++          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 pr-7 text-left text-[13px] text-sidebar-foreground/80 hover:bg-sidebar-row-hover",
++          active && "bg-sidebar-row-active text-sidebar-foreground",
++        )}
++      >
++        {thread.pinnedAt != null ? (
++          <PinIcon aria-label="Pinned" className="size-3 shrink-0 text-sidebar-muted-foreground" />
++        ) : null}
++        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
++        <ThreadDot thread={thread} />
++      </button>
++      <button
++        type="button"
++        aria-label={`More for ${thread.title || "this thread"}`}
++        title="More"
++        onClick={openMenuHere}
++        className="absolute top-[5px] right-1 flex size-5 items-center justify-center rounded text-sidebar-muted-foreground opacity-0 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100"
++      >
++        <EllipsisIcon className="size-3.5" />
++      </button>
++    </div>
++  );
++}
++
 +export function PacedMindSidebar() {
 +  const router = useRouter();
 +  const { isMobile, setOpenMobile } = useSidebar();
@@ -2559,7 +2759,6 @@ index 0000000000..1e9d4b62e5
 +  const delegatedUnderParent = useDelegatedUnderParent();
 +  const primaryEnvironmentId = usePrimaryEnvironmentId();
 +  const { handleNewThread, defaultProjectRef } = useHandleNewThread();
-+  const { archiveThread } = useThreadActions();
 +  const shown = useShownThreadRouteTarget().shownTarget;
 +  const activeKey = shown?.kind === "server" ? scopedThreadKey(shown.threadRef) : null;
 +  const [collapsed, toggleCollapsed] = useCollapsed();
@@ -2574,7 +2773,11 @@ index 0000000000..1e9d4b62e5
 +    const visible = filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent)
 +      .filter((t) => t.deletedAt === null)
 +      .filter((t) => words.every((word) => t.title.toLowerCase().includes(word)))
-+      .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0));
++      .sort(
++        (a, b) =>
++          Number(b.pinnedAt != null) - Number(a.pinnedAt != null) ||
++          (b.updatedAt > a.updatedAt ? 1 : b.updatedAt < a.updatedAt ? -1 : 0),
++      );
 +    const byArea = new Map<string, Group>(
 +      (areas ?? []).map((area) => [
 +        `area:${area.id}`,
@@ -2608,6 +2811,68 @@ index 0000000000..1e9d4b62e5
 +      ...others.values(),
 +    ];
 +  }, [areas, links, projects, threads, delegatedUnderParent, query, primaryEnvironmentId]);
++
++  // A thread's menu: T3's own, for the thread asked about (the hook reads it at the render that has it).
++  const [menuFor, setMenuFor] = useState<{
++    ref: ScopedThreadRef;
++    cwd: string | null;
++    at: { x: number; y: number };
++    seq: number;
++  } | null>(null);
++  const [renaming, setRenaming] = useState<{ key: string; ref: ScopedThreadRef; title: string } | null>(
++    null,
++  );
++  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
++    reportFailure: false,
++  });
++  const { openMenu } = useThreadActionMenu({
++    threadRef: menuFor?.ref ?? null,
++    projectCwd: menuFor?.cwd ?? null,
++    onStartRename: () => {
++      if (!menuFor) return;
++      setRenaming({
++        key: scopedThreadKey(menuFor.ref),
++        ref: menuFor.ref,
++        title: readThreadShell(menuFor.ref)?.title ?? "",
++      });
++    },
++    canShareWithGuest: false,
++  });
++  useEffect(() => {
++    if (menuFor) openMenu(menuFor.at);
++    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Opens once per request, with that render's thread.
++  }, [menuFor?.seq]);
++  const showMenu = (thread: EnvironmentThreadShell, at: { x: number; y: number }) => {
++    const project = projects.find(
++      (p) => p.environmentId === thread.environmentId && p.id === thread.projectId,
++    );
++    setMenuFor((last) => ({
++      ref: scopeThreadRef(thread.environmentId, thread.id),
++      cwd: thread.worktreePath ?? project?.workspaceRoot ?? null,
++      at,
++      seq: (last?.seq ?? 0) + 1,
++    }));
++  };
++  const commitRename = (title: string | null) => {
++    const current = renaming;
++    setRenaming(null);
++    const next = title?.trim() ?? "";
++    // Escape, an empty title or the same one changes nothing.
++    if (!current || !next || next === current.title) return;
++    void updateThreadMetadata({
++      environmentId: current.ref.environmentId,
++      input: { threadId: current.ref.threadId, title: next },
++    }).then((result) => {
++      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
++        const error = squashAtomCommandFailure(result);
++        toastManager.add({
++          type: "error",
++          title: "Failed to rename thread",
++          description: error instanceof Error ? error.message : "An error occurred.",
++        });
++      }
++    });
++  };
 +
 +  const openThread = (thread: EnvironmentThreadShell) => {
 +    if (isMobile) setOpenMobile(false);
@@ -2715,37 +2980,16 @@ index 0000000000..1e9d4b62e5
 +                          const key = scopedThreadKey(
 +                            scopeThreadRef(thread.environmentId, thread.id),
 +                          );
-+                          const active = key === activeKey;
 +                          return (
-+                            <div key={key} className="group/thread relative">
-+                              <button
-+                                type="button"
-+                                onClick={() => openThread(thread)}
-+                                title={thread.title}
-+                                className={cn(
-+                                  "flex h-[30px] w-full items-center gap-2 rounded-md px-2 pr-7 text-left text-[13px] text-sidebar-foreground/80 hover:bg-sidebar-row-hover",
-+                                  active && "bg-sidebar-row-active text-sidebar-foreground",
-+                                )}
-+                              >
-+                                <span className="min-w-0 flex-1 truncate">
-+                                  {thread.title || "New thread"}
-+                                </span>
-+                                <ThreadDot thread={thread} />
-+                              </button>
-+                              <button
-+                                type="button"
-+                                aria-label={`Archive ${thread.title}`}
-+                                title="Archive"
-+                                onClick={() =>
-+                                  void archiveThread(
-+                                    scopeThreadRef(thread.environmentId, thread.id),
-+                                  )
-+                                }
-+                                className="absolute top-[5px] right-1 flex size-5 items-center justify-center rounded text-sidebar-muted-foreground opacity-0 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100"
-+                              >
-+                                <ArchiveIcon className="size-3.5" />
-+                              </button>
-+                            </div>
++                            <ThreadRow
++                              key={key}
++                              thread={thread}
++                              active={key === activeKey}
++                              renaming={renaming?.key === key ? renaming.title : null}
++                              onOpen={() => openThread(thread)}
++                              onMenu={(at) => showMenu(thread, at)}
++                              onRenamed={commitRename}
++                            />
 +                          );
 +                        })
 +                      )}
@@ -3446,7 +3690,7 @@ index 2467d89091..33427a5469 100644
        window.removeEventListener("storage", handleStorageChange);
      };
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..0fba564414 100644
+index 771c714b1f..b5771cd5fc 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -3461,7 +3705,7 @@ index 771c714b1f..0fba564414 100644
  }
  
  @theme inline {
-@@ -1277,6 +1277,140 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1277,142 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -3509,6 +3753,8 @@ index 771c714b1f..0fba564414 100644
 +  --pacedmind-line2: #d6d6de;
 +  --terminal-cursor: #172f6f;
 +  --terminal-selection-background: rgb(23 47 111 / 18%);
++  /* The header's panel buttons as far from the window's edge as PacedMind's own header keeps its buttons. */
++  --workspace-controls-right: calc(env(safe-area-inset-right) + 1.25rem);
 +
 +  @variant dark {
 +    --background: #040405;

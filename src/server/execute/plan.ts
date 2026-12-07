@@ -115,8 +115,11 @@ export async function linkExecuteProject(link: ExecLink): Promise<string | null>
   return null;
 }
 
-/** Open tasks for the composer's # and @: by key (WRK-12), number (12) or words of the title. */
-export async function findTasks(query: string): Promise<ExecTask[]> {
+/**
+ * Open tasks for the composer's #: by key (WRK-12), number (12) or words of the title. With `areaId` (the area of the
+ * thread's folder), that area's tasks come first, after an exact key.
+ */
+export async function findTasks(query: string, areaId: string | null = null): Promise<ExecTask[]> {
   const [tasks, n] = await Promise.all([repo.listTasks(), names()]);
   const q = query.trim().toLowerCase();
   const number = /^\d+$/.test(q) ? q : null;
@@ -130,12 +133,15 @@ export async function findTasks(query: string): Promise<ExecTask[]> {
     if (q.split(/\s+/).every((word) => title.includes(word) || key.includes(word))) return 1;
     return -1;
   };
+  const areaOf = (t: (typeof tasks)[number]) => t.areaId ?? (t.projectId ? n.projects.get(t.projectId)?.areaId ?? null : null);
+  const here = (t: (typeof tasks)[number]) => Number(!!areaId && areaOf(t) === areaId);
   return tasks.filter(isOpen)
     .map((t) => ({ t, r: rank(t) }))
     .filter(({ r }) => r >= 0)
-    .sort((a, b) => b.r - a.r || Number(b.t.status === "progress") - Number(a.t.status === "progress") || b.t.updatedAt.localeCompare(a.t.updatedAt))
+    .sort((a, b) => Number(b.r === 4) - Number(a.r === 4) || here(b.t) - here(a.t) || b.r - a.r
+      || Number(b.t.status === "progress") - Number(a.t.status === "progress") || b.t.updatedAt.localeCompare(a.t.updatedAt))
     .slice(0, 20)
-    .map(({ t }) => ({ id: t.id, key: t.key, title: t.title, place: n.place(t), status: t.status }));
+    .map(({ t }) => ({ id: t.id, key: t.key, title: t.title, place: n.place(t), status: t.status, areaId: areaOf(t) }));
 }
 
 /**

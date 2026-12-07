@@ -1,6 +1,6 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect } from "react";
+import { addTransitionType, startTransition, useCallback, useEffect } from "react";
 import { useTranslation } from "@/components/language";
 import { Icon } from "./icons";
 import { cx } from "./ui";
@@ -14,6 +14,42 @@ const PLAN_PAGE = "pacedmind:plan-page";
 
 export const modeOf = (path: string): Mode => (path.startsWith("/execute") ? "execute" : "plan");
 
+// Whether Execute's frame shows T3's app (ModeStage), and whether the page under it is Execute's own (ExecuteView)
+// rather than a planner page.
+let frameDrawn = false;
+let executePage = false;
+
+/** ModeStage says whether the frame shows T3's app. */
+export function noteFrameDrawn(drawn: boolean) {
+  frameDrawn = drawn;
+}
+
+/** Execute's own page says it's the one under the frame. */
+export function useExecutePage() {
+  useEffect(() => {
+    executePage = true;
+    return () => {
+      executePage = false;
+    };
+  }, []);
+}
+
+/**
+ * Goes to `href`, crossfading. Once the frame shows T3's app and the page under it is a planner page, only the address
+ * changes: the frame comes over that page or goes off it at once, with no trip to the server. Otherwise (the first
+ * visit, or the page under the frame is Execute's own since a refresh) the page is fetched.
+ */
+function navigate(router: ReturnType<typeof useRouter>, href: string) {
+  if (frameDrawn && !executePage) {
+    startTransition(() => {
+      addTransitionType(MODE_SWITCH);
+      window.history.pushState(null, "", href);
+    });
+    return;
+  }
+  router.push(href, { transitionTypes: [MODE_SWITCH] });
+}
+
 /**
  * Goes to Plan or Execute. Plan goes back to the planner page you left, so switching back and forth keeps your
  * place; it's remembered while you're in Plan (useRememberPlanPage).
@@ -23,8 +59,7 @@ export function useSwitchMode() {
   const path = usePathname();
   return useCallback((to: Mode) => {
     if (modeOf(path) === to) return;
-    const href = to === "execute" ? "/execute" : (sessionStorage.getItem(PLAN_PAGE) ?? "/today");
-    router.push(href, { transitionTypes: [MODE_SWITCH] });
+    navigate(router, to === "execute" ? "/execute" : (sessionStorage.getItem(PLAN_PAGE) ?? "/today"));
   }, [router, path]);
 }
 
@@ -37,7 +72,7 @@ export function useExecuteTask() {
   const router = useRouter();
   return useCallback((taskId: number) => {
     sessionStorage.setItem(EXECUTE_TASK, JSON.stringify({ taskId, at: Date.now() }));
-    router.push("/execute", { transitionTypes: [MODE_SWITCH] });
+    navigate(router, "/execute");
   }, [router]);
 }
 

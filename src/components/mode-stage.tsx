@@ -3,7 +3,7 @@ import { usePathname } from "next/navigation";
 import { addTransitionType, startTransition, useEffect, useRef, useState, ViewTransition, type ReactNode } from "react";
 import { useTranslation } from "@/components/language";
 import { useEngine } from "@/components/execute-engine";
-import { MODE_SWITCH, modeOf, useRememberPlanPage, useSwitchMode } from "./mode-switch";
+import { MODE_SWITCH, modeOf, noteFrameDrawn, useRememberPlanPage, useSwitchMode } from "./mode-switch";
 import { cx } from "./ui";
 
 /**
@@ -21,6 +21,7 @@ export function ModeStage({ sidebar, children }: { sidebar: ReactNode; children:
   if (execute && !visited) setVisited(true);
   // Until the frame has drawn T3's app, Plan's sidebar stays and the frame is invisible.
   const [drawn, setDrawn] = useState(false);
+  useEffect(() => noteFrameDrawn(drawn), [drawn]);
   const framed = execute && drawn;
   return (
     <ViewTransition update={{ [MODE_SWITCH]: "auto", default: "none" }} default="none">

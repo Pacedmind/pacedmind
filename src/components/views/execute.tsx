@@ -4,6 +4,7 @@ import { useTranslation } from "@/components/language";
 import { Button, useAction } from "../ui";
 import { retryEngineAction } from "@/app/(app)/execute/actions";
 import { useEngine } from "@/components/execute-engine";
+import { useExecutePage } from "@/components/mode-switch";
 
 /**
  * Execute's page: where its engine (T3's server on this computer) stands until it's ready. Then the layout's
@@ -12,6 +13,7 @@ import { useEngine } from "@/components/execute-engine";
 export function ExecuteView({ access }: { access: string | null }) {
   const tx = useTranslation();
   const engine = useEngine();
+  useExecutePage();
   if (access) return <Centered title={tx("Execute needs computer access")} detail={tx(access)} />;
   if (!engine || engine.state === "starting") return <Centered title={tx("Starting…")} detail={tx("Execute's engine is starting on this computer.")} />;
   if (engine.state === "missing") {
