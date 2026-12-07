@@ -32,14 +32,23 @@ export async function computers(): Promise<{ list: Device[]; hereId: string | nu
   return me.id ? { list: [me, ...all.filter((d) => d.id !== me.id)], hereId: me.id } : { list: all, hereId: null };
 }
 
-/** A computer by its id or name (whatever the case, or the start of one name), or a failure that lists them. */
+/**
+ * A computer by its id or name (whatever the case, or the start of one name), or a failure that lists them. A computer
+ * signed in again is a new entry with the same name: of those, one online, else the one seen last.
+ */
 export function findComputer(query: string, list: Device[]): Device {
   const q = query.trim().toLowerCase();
-  const hit = list.find((d) => d.id === query.trim()) ?? list.find((d) => d.name.toLowerCase() === q)
-    ?? (list.filter((d) => d.name.toLowerCase().startsWith(q)).length === 1 ? list.find((d) => d.name.toLowerCase().startsWith(q)) : undefined);
-  if (hit) return hit;
+  const byId = list.find((d) => d.id === query.trim());
+  if (byId) return byId;
+  const now = Date.now();
+  const best = (named: Device[]) => [...named].sort((a, b) => Number(deviceOnline(b, now)) - Number(deviceOnline(a, now))
+    || (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? ""))[0];
+  const exact = list.filter((d) => d.name.toLowerCase() === q);
+  if (exact.length) return best(exact);
+  const start = list.filter((d) => d.name.toLowerCase().startsWith(q));
+  if (start.length && new Set(start.map((d) => d.name.toLowerCase())).size === 1) return best(start);
   fail(list.length
-    ? `No computer named ${query}. The user's computers: ${list.map((d) => d.name).join(", ")}.`
+    ? `No computer named ${query}. The user's computers: ${[...new Set(list.map((d) => d.name))].join(", ")}.`
     : "None of the user's computers is signed in to PacedMind.");
 }
 

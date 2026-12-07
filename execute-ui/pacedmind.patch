@@ -1789,10 +1789,10 @@ index 0000000000..8d04674fc6
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..e099f67c4f
+index 0000000000..2f17fe8bf9
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,626 @@
+@@ -0,0 +1,639 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -2161,6 +2161,10 @@ index 0000000000..e099f67c4f
 +    !working && current !== null && !activeIsScratch && active?.workspaceRoot
 +      ? active.workspaceRoot
 +      : null;
++  // PacedMind's own folder for an area without a workspace here (its data folder, named by the area's id): not a place
++  // to show, only to replace with one of yours.
++  const folderOwn =
++    folderNow !== null && activeArea !== null && folderKey(folderNow) === folderKey(activeArea.own);
 +  const placeLabel = working
 +    ? "Moving…"
 +    : current === null
@@ -2359,8 +2363,17 @@ index 0000000000..e099f67c4f
 +          onClick={() => pickFolderFor(activeArea, null, primary, reload, undefined, machine)}
 +          className="flex min-w-0 max-w-[18rem] shrink cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-default"
 +        >
-+          <FolderIcon className="size-3 shrink-0 opacity-70" />
-+          <FolderPath folder={folderNow} />
++          {folderOwn ? (
++            <>
++              <FolderPlusIcon className="size-3 shrink-0 opacity-70" />
++              <span className="min-w-0 truncate">Choose a folder</span>
++            </>
++          ) : (
++            <>
++              <FolderIcon className="size-3 shrink-0 opacity-70" />
++              <FolderPath folder={folderNow} />
++            </>
++          )}
 +          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
 +        </button>
 +      ) : null}
@@ -3172,22 +3185,28 @@ index 0000000000..d1dc62a363
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..b21ed57e0b
+index 0000000000..ad7dc7ccd6
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,622 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working or settled shelves. A thread's menu (right-click,
 +// or its "…") is T3's own (pin, rename, mark unread, copy, archive, delete…); renaming happens in the row. A thread belongs to the area its T3 project
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
-+// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project.
++// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project. A thread's sub-threads
++// (delegate_task's, its agent's own subagents, tasks a thread on another computer delegated here) fold under it, and a
++// thread on another computer shows that computer's icon.
 +
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 +import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-+import type { ScopedThreadRef } from "@t3tools/contracts";
++import {
++  resolveEnvironmentMachineKind,
++  type EnvironmentMachineKind,
++  type ScopedThreadRef,
++} from "@t3tools/contracts";
 +import { useRouter } from "@tanstack/react-router";
 +import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, PinIcon } from "lucide-react";
 +import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -3200,7 +3219,9 @@ index 0000000000..b21ed57e0b
 +import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 +import { toastManager } from "../ui/toast";
 +import { cn } from "~/lib/utils";
-+import { usePrimaryEnvironmentId } from "../../state/environments";
++import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
++import { resolveEnvironmentOptionLabel } from "../BranchToolbar.logic";
++import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 +import {
 +  readThreadShell,
 +  useDelegatedUnderParent,
@@ -3287,18 +3308,20 @@ index 0000000000..b21ed57e0b
 +  threads: EnvironmentThreadShell[];
 +}
 +
++/** Whether a thread is working now. */
++function working(thread: EnvironmentThreadShell): boolean {
++  const status = thread.runtime?.status;
++  return (
++    status === "running" || status === "starting" || status === "preparing" || status === "queued"
++  );
++}
++
 +/** What a thread waits for, as a dot: you (an approval or a question), or itself (running). */
 +function ThreadDot({ thread }: { thread: EnvironmentThreadShell }) {
 +  if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
 +    return <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Waiting for you" />;
 +  }
-+  const status = thread.runtime?.status;
-+  if (
-+    status === "running" ||
-+    status === "starting" ||
-+    status === "preparing" ||
-+    status === "queued"
-+  ) {
++  if (working(thread)) {
 +    return (
 +      <span
 +        className="size-1.5 shrink-0 animate-pulse rounded-full bg-muted-foreground"
@@ -3309,17 +3332,36 @@ index 0000000000..b21ed57e0b
 +  return null;
 +}
 +
-+/** A thread in the list: opens on click, its menu on right-click or "…", and a title field while it's renamed. */
++/** A thread's sub-threads in the list: how many, whether they show under it, and the switch. */
++interface Kids {
++  count: number;
++  open: boolean;
++  toggle: () => void;
++}
++
++/** The computer a thread runs on when it isn't this one. */
++interface Remote {
++  label: string;
++  kind: EnvironmentMachineKind;
++}
++
++/**
++ * A thread in the list: opens on click, its menu on right-click or "…", and a title field while it's renamed. A thread
++ * on another computer shows that computer's icon.
++ */
 +function ThreadRow(props: {
 +  thread: EnvironmentThreadShell;
++  remote: Remote | null;
 +  active: boolean;
++  /** Its sub-threads, and whether they show under it, when it has any. */
++  kids?: Kids | undefined;
 +  /** The title being edited, while it's renamed. */
 +  renaming: string | null;
 +  onOpen: () => void;
 +  onMenu: (at: { x: number; y: number }) => void;
 +  onRenamed: (title: string | null) => void;
 +}) {
-+  const { thread, active, renaming, onOpen, onMenu, onRenamed } = props;
++  const { thread, remote, active, kids, renaming, onOpen, onMenu, onRenamed } = props;
 +  const done = useRef(false);
 +  if (renaming !== null) {
 +    const finish = (title: string | null) => {
@@ -3359,9 +3401,10 @@ index 0000000000..b21ed57e0b
 +          event.preventDefault();
 +          onMenu({ x: event.clientX, y: event.clientY });
 +        }}
-+        title={thread.title}
++        title={remote ? `${thread.title}\nRuns on ${remote.label}` : thread.title}
 +        className={cn(
 +          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 pr-7 text-left text-[13px] text-sidebar-foreground/80 hover:bg-sidebar-row-hover",
++          kids && "pr-14",
 +          active && "bg-sidebar-row-active text-sidebar-foreground",
 +        )}
 +      >
@@ -3369,8 +3412,33 @@ index 0000000000..b21ed57e0b
 +          <PinIcon aria-label="Pinned" className="size-3 shrink-0 text-sidebar-muted-foreground" />
 +        ) : null}
 +        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
++        {remote ? (
++          <EnvironmentMachineIcon
++            role="img"
++            aria-label={`Runs on ${remote.label}`}
++            kind={remote.kind}
++            className="size-3.5 shrink-0 text-sidebar-muted-foreground"
++          />
++        ) : null}
 +        <ThreadDot thread={thread} />
 +      </button>
++      {kids ? (
++        <button
++          type="button"
++          aria-expanded={kids.open}
++          aria-label={`${kids.open ? "Hide" : "Show"} ${kids.count} sub-thread${kids.count === 1 ? "" : "s"}`}
++          title={`${kids.count} sub-thread${kids.count === 1 ? "" : "s"}`}
++          onClick={kids.toggle}
++          className="absolute top-[5px] right-7 flex h-5 items-center gap-0.5 rounded px-1 text-[11px] tabular-nums text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++        >
++          {kids.count}
++          {kids.open ? (
++            <ChevronDownIcon className="size-3" />
++          ) : (
++            <ChevronRightIcon className="size-3" />
++          )}
++        </button>
++      ) : null}
 +      <button
 +        type="button"
 +        aria-label={`More for ${thread.title || "this thread"}`}
@@ -3395,6 +3463,21 @@ index 0000000000..b21ed57e0b
 +  const threads = useQuietThreadShells();
 +  const delegatedUnderParent = useDelegatedUnderParent();
 +  const primaryEnvironmentId = usePrimaryEnvironmentId();
++  const { environments } = useEnvironments();
++  const remoteOf = (environmentId: string): Remote | null => {
++    if (environmentId === primaryEnvironmentId) return null;
++    const env = environments.find((e) => e.environmentId === environmentId);
++    return {
++      label: env
++        ? resolveEnvironmentOptionLabel({
++            isPrimary: false,
++            environmentId: env.environmentId,
++            savedLabel: env.label,
++          })
++        : "another computer",
++      kind: resolveEnvironmentMachineKind(env?.serverConfig ?? null),
++    };
++  };
 +  const machineLabel = useMachineLabel();
 +  const { scratchWorkspaceRootFor } = useScratchProject();
 +  const isScratch = (project: EnvironmentProject) =>
@@ -3406,6 +3489,29 @@ index 0000000000..b21ed57e0b
 +  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 +  const [query, setQuery] = useState("");
 +  const searchInputRef = useRef<HTMLInputElement>(null);
++
++  // Sub-threads: those a thread started (delegate_task, or the agent's own subagents) and tasks a thread on another
++  // computer delegated here, each under the thread it belongs to, newest first.
++  const childrenOf = useMemo(() => {
++    const out = new Map<string, EnvironmentThreadShell[]>();
++    for (const thread of threads) {
++      if (thread.archivedAt !== null || thread.deletedAt !== null || thread.lineage.sideChat) continue;
++      const parent =
++        thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId
++          ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
++          : thread.delegatedFrom &&
++              delegatedUnderParent.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))
++            ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
++            : null;
++      if (!parent) continue;
++      const key = scopedThreadKey(parent);
++      out.set(key, [...(out.get(key) ?? []), thread]);
++    }
++    for (const list of out.values()) list.sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
++    return out;
++  }, [threads, delegatedUnderParent]);
++  // Sub-threads show under a thread when you open them there, or on their own while one works or waits for you.
++  const [kidsOpen, setKidsOpen] = useState<Record<string, boolean>>({});
 +
 +  const groups = useMemo(() => {
 +    const projectByKey = new Map(projects.map((p) => [`${p.environmentId}:${p.id}`, p]));
@@ -3633,16 +3739,47 @@ index 0000000000..b21ed57e0b
 +                          const key = scopedThreadKey(
 +                            scopeThreadRef(thread.environmentId, thread.id),
 +                          );
-+                          return (
++                          const kids = childrenOf.get(key) ?? [];
++                          const kidKeys = kids.map((k) =>
++                            scopedThreadKey(scopeThreadRef(k.environmentId, k.id)),
++                          );
++                          const open =
++                            kidsOpen[key] ??
++                            kids.some(
++                              (k, i) =>
++                                working(k) ||
++                                k.hasPendingApprovals ||
++                                k.hasPendingUserInput ||
++                                kidKeys[i] === activeKey,
++                            );
++                          const kidsProp: Kids | undefined = kids.length
++                            ? {
++                                count: kids.length,
++                                open,
++                                toggle: () => setKidsOpen((current) => ({ ...current, [key]: !open })),
++                              }
++                            : undefined;
++                          const row = (child: EnvironmentThreadShell, childKey: string, sub?: Kids) => (
 +                            <ThreadRow
-+                              key={key}
-+                              thread={thread}
-+                              active={key === activeKey}
-+                              renaming={renaming?.key === key ? renaming.title : null}
-+                              onOpen={() => openThread(thread)}
-+                              onMenu={(at) => showMenu(thread, at)}
++                              key={childKey}
++                              thread={child}
++                              remote={remoteOf(child.environmentId)}
++                              active={childKey === activeKey}
++                              kids={sub}
++                              renaming={renaming?.key === childKey ? renaming.title : null}
++                              onOpen={() => openThread(child)}
++                              onMenu={(at) => showMenu(child, at)}
 +                              onRenamed={commitRename}
 +                            />
++                          );
++                          if (!kidsProp || !open) return row(thread, key, kidsProp);
++                          return (
++                            <div key={key} className="flex flex-col gap-px">
++                              {row(thread, key, kidsProp)}
++                              <div className="ml-3 flex flex-col gap-px border-l border-sidebar-border pl-2">
++                                {kids.map((k, i) => row(k, kidKeys[i]!))}
++                              </div>
++                            </div>
 +                          );
 +                        })
 +                      )}
