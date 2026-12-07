@@ -39,7 +39,11 @@ function useTheme() {
   return useSyncExternalStore(subscribe, getTheme, getServerTheme);
 }
 
-function setTheme(theme: ThemePreference) {
+/** A light, dark or system setting, as Execute's frames send it. */
+export const isThemePreference = (value: unknown): value is ThemePreference => value === "light" || value === "dark" || value === "system";
+
+/** Switches PacedMind to `theme` here and remembers it; Execute's frame asks for it too (mode-stage.tsx). */
+export function setTheme(theme: ThemePreference) {
   document.documentElement.dataset.theme = resolve(theme);
   try { localStorage.setItem(THEME_STORAGE_KEY, theme); } catch { /* The current session still switches. */ }
   window.dispatchEvent(new Event(EVENT));

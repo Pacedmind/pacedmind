@@ -278,7 +278,7 @@ function Computer({ d, here, desktop, account, online, now, tailscale, sessions,
                 <>
                   <Sep />
                   <span title={tx("When it last looked for Claude Code and Codex: when it starts and every half hour")} suppressHydrationWarning>
-                    {tx("checked")}{ago(d.checkedAt, now, tx)}
+                    {tx("checked")} {ago(d.checkedAt, now, tx)}
                   </span>
                 </>
               )}

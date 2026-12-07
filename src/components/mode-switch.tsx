@@ -76,6 +76,24 @@ export function useExecuteTask() {
   }, [router]);
 }
 
+/** Opens a planner page from Execute's frame (its settings, which Settings shows), crossfading to Plan. */
+export function useOpenFromExecute() {
+  const router = useRouter();
+  return useCallback((href: string) => router.push(href, { transitionTypes: [MODE_SWITCH] }), [router]);
+}
+
+// A page of Execute's app left for its frame, the same way as a task (the fork's startPacedMindBridge in pacedmind.ts).
+const EXECUTE_OPEN = "pacedmind:execute-open";
+
+/** Opens a page of Execute's app (a thread, a project) on the Execute page: a link in Execute's settings, in Settings. */
+export function useOpenExecute() {
+  const router = useRouter();
+  return useCallback((path: string) => {
+    sessionStorage.setItem(EXECUTE_OPEN, JSON.stringify({ path, at: Date.now() }));
+    navigate(router, "/execute");
+  }, [router]);
+}
+
 /** Keeps the planner page you're on, for the way back from Execute. */
 export function useRememberPlanPage() {
   const path = usePathname();

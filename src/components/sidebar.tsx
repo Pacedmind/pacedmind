@@ -163,6 +163,10 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
   const layout = useSidebarLayout();
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [peek, setPeek] = useState(false);
+  // Ctrl+B slides it out or back in while the page beside it widens or narrows; resizing and the first paint don't
+  // animate.
+  const [sliding, setSliding] = useState(false);
+  const slideEnd = useRef<number | undefined>(undefined);
   const width = dragWidth ?? layout.width;
   const nav = useRef<HTMLElement>(null);
   const active = (href: string) => path === href || path.startsWith(`${href}/`);
@@ -174,7 +178,13 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "b" && !(e.target as HTMLElement).isContentEditable) {
         e.preventDefault();
         if (window.matchMedia("(max-width: 767.98px)").matches) setDrawer((open) => !open);
-        else { setPeek(false); toggleSidebar(); }
+        else {
+          setPeek(false);
+          setSliding(true);
+          window.clearTimeout(slideEnd.current);
+          slideEnd.current = window.setTimeout(() => setSliding(false), 260);
+          toggleSidebar();
+        }
         return;
       }
       if (e.key !== "Escape") return;
@@ -187,6 +197,7 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
     return () => {
       window.removeEventListener("organizer:menu", toggle);
       window.removeEventListener("keydown", onKey);
+      window.clearTimeout(slideEnd.current);
     };
   }, []);
 
@@ -399,7 +410,8 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
     <>
       {drawer && <div aria-hidden className="fixed inset-0 z-40 bg-overlay md:hidden" onClick={() => setDrawer(false)} />}
       {/* Takes the sidebar's room beside the page, or, hidden, a strip at the window's edge that brings it out. On a phone it isn't there. */}
-      <div className="relative shrink-0 max-md:contents" style={{ width: layout.hidden ? 8 : width }}
+      <div className={cx("relative shrink-0 max-md:contents", sliding && "md:transition-[width] md:duration-200 md:ease-out motion-reduce:transition-none")}
+        style={{ width: layout.hidden ? 8 : width }}
         onMouseEnter={() => { if (layout.hidden) setPeek(true); }}
         // Out of the strip and the sidebar over the page, a peek goes back, unless one of its menus is open.
         onMouseLeave={() => { if (!menu && !bulk) setPeek(false); }}>
@@ -414,9 +426,14 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
         }}
         style={{ "--sidebar-w": `${width}px` } as CSSProperties}
         className={cx("flex h-full w-[var(--sidebar-w)] shrink-0 flex-col gap-[18px] overflow-y-auto px-2.5 py-3 md:pt-2",
-          "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-[280px] max-md:border-r max-md:border-line max-md:bg-bg max-md:transition-[transform,visibility] max-md:duration-200",
+          "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:w-[280px] max-md:border-r max-md:border-line max-md:bg-bg max-md:transition-[translate,visibility] max-md:duration-200",
           !drawer && "max-md:invisible max-md:-translate-x-full",
-          layout.hidden && "md:absolute md:inset-y-0 md:left-0 md:z-50 md:rounded-r-[10px] md:border md:border-l-0 md:border-line md:bg-bg md:shadow-[var(--shadow-popover)] md:transition-[transform,visibility] md:duration-150",
+          // Over the strip it keeps, so hiding and showing only slide it, in step with the strip's width.
+          "md:absolute md:inset-y-0 md:left-0 md:bg-bg",
+          (sliding || layout.hidden) && "md:transition-[translate,visibility] md:ease-out motion-reduce:transition-none",
+          sliding ? "md:duration-200" : "md:duration-150",
+          layout.hidden && "md:z-50 md:rounded-r-[10px] md:border md:border-l-0 md:border-line",
+          layout.hidden && peek && "md:shadow-[var(--shadow-popover)]",
           layout.hidden && !peek && "md:invisible md:-translate-x-full")}>
         <div className="flex flex-col gap-2">
         {execute && <ModeSwitch />}

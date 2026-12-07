@@ -37,7 +37,7 @@ export function ProfileAvatarSettings({ userId, source, version, email }: Profil
   const busy = pending || reading;
   const label = source === "custom" && version ? tx("Custom picture") : source === "google" && version ? tx("Google profile photo") : tx("Initials");
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
+    <div className="flex flex-wrap items-center gap-3 px-3.5 py-3">
       <PersonMark userId={version ? userId : null} name="" email={email} version={version} size={36} />
       <span className="min-w-28 flex-1 text-[12.5px] text-fg3">{label}</span>
       <Button size="sm" disabled={busy} onClick={() => input.current?.click()}>

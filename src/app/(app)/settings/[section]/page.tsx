@@ -28,6 +28,7 @@ import { cloudMcpUrl } from "@/server/supabase-config";
 import { foldersOfRepos } from "@/server/import";
 import { unmarked } from "@/server/marker";
 import { settingsMenu, type SettingsSection } from "@/lib/settings-menu";
+import { isExecuteSettings } from "@/lib/execute-settings";
 import { isNativeCompanion } from "@/lib/native-client";
 import type { DeviceSettings, ProjectAgentsView } from "@/lib/types";
 
@@ -59,9 +60,12 @@ export default async function SettingsSectionPage(props: PageProps<"/settings/[s
   const { section } = await props.params;
   const [state, plan] = await Promise.all([authState(), readPlan()]);
   const desktop = MODE === "desktop";
-  const page = settingsMenu({ account: !!state, plan: !!plan?.enforced, desktop }, tx).flatMap((g) => g.pages).find((p) => p.id === section);
+  const execute = desktop && (await import("@/server/execute/engine")).engineAvailable();
+  const page = settingsMenu({ account: !!state, plan: !!plan?.enforced, desktop, execute }, tx).flatMap((g) => g.pages).find((p) => p.id === section);
   // Not a page here (signed out since, or the web app): the menu opens its first.
   if (!page) redirect("/settings");
+  // Execute's pages are its settings frame, which the shell keeps loaded from one to the next.
+  if (isExecuteSettings(page.id)) return null;
   return <SettingsContent title={page.label} hint={page.hint}>{await body(page.id, state, desktop, tx)}</SettingsContent>;
 }
 

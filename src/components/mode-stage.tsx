@@ -3,7 +3,9 @@ import { usePathname } from "next/navigation";
 import { addTransitionType, startTransition, useEffect, useRef, useState, ViewTransition, type ReactNode } from "react";
 import { useTranslation } from "@/components/language";
 import { useEngine } from "@/components/execute-engine";
-import { MODE_SWITCH, modeOf, noteFrameDrawn, useRememberPlanPage, useSwitchMode } from "./mode-switch";
+import { isExecuteSettingsHref, settingsHrefFor } from "@/lib/execute-settings";
+import { MODE_SWITCH, modeOf, noteFrameDrawn, useOpenFromExecute, useRememberPlanPage, useSwitchMode } from "./mode-switch";
+import { isThemePreference, setTheme } from "./theme";
 import { cx } from "./ui";
 
 /**
@@ -51,16 +53,20 @@ function Frame({ shown, onDrawn }: { shown: boolean; onDrawn: (drawn: boolean) =
   const tx = useTranslation();
   const frame = useRef<HTMLIFrameElement>(null);
   const go = useSwitchMode();
-  // The thread list's mode switch asks for Plan with a message: only this frame's, from this origin.
+  const open = useOpenFromExecute();
+  // The thread list asks with messages, only this frame's, from this origin: its mode switch for Plan, its gear (and
+  // any other way to its settings) for Settings, which has Execute's pages, and its light or dark switch.
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
-      const data = e.data as { pacedmind?: unknown; mode?: unknown } | null;
+      const data = e.data as { pacedmind?: unknown; mode?: unknown; path?: unknown; theme?: unknown } | null;
       if (data?.pacedmind === "mode" && (data.mode === "plan" || data.mode === "execute")) go(data.mode);
+      if (data?.pacedmind === "settings" && isExecuteSettingsHref(data.path)) open(settingsHrefFor(data.path));
+      if (data?.pacedmind === "theme" && isThemePreference(data.theme)) setTheme(data.theme);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [go]);
+  }, [go, open]);
   // Shown once T3's app replaced its boot screen (same origin, so its page can be read), crossfading in.
   const onLoad = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;

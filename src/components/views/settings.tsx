@@ -23,7 +23,11 @@ import {
 import { projectColor } from "@/lib/colors";
 import { fmtShort, fmtTime, toDateStr } from "@/lib/dates";
 import { REMOTE_START_OPTIONS, fromElsewhereText } from "@/lib/from-elsewhere";
-import { OLD_ANCHORS, type SettingsGroup, type SettingsSection } from "@/lib/settings-menu";
+import { OLD_ANCHORS, type SettingsGroup, type SettingsPart, type SettingsSection } from "@/lib/settings-menu";
+import {
+  EXECUTE_SETTINGS, executeSettingsSlug, isExecuteSettings, type ExecuteSettingsSection, type ExecuteSettingsSlug,
+} from "@/lib/execute-settings";
+import type { AreaIcon } from "@/lib/area-icons";
 import { TERMINALS, terminalFor } from "@/lib/terminals";
 import {
   AGENT_LABEL, APP_LABEL, PREFERENCE_TEXT_MAX, PREFERENCE_TOPIC_MAX, SUGGESTED_TOPICS, deviceOnline, sameTopic, topicHint, topicOrder,
@@ -33,7 +37,8 @@ import {
 import { guessCountry } from "../../../site/lib/markets";
 import { useOpenBilling } from "../billing";
 import { ConfirmDialog } from "../dialog";
-import { AgentIcon, AreaMark, Icon, type IconName } from "../icons";
+import { AgentIcon, AreaIconSvg, AreaMark, Icon, type IconName } from "../icons";
+import { ExecuteSettingsFrame } from "../settings-frame";
 import { ImportProjects } from "../import-projects";
 import { AreaWorkspace } from "../area-workspace";
 import { useExecution } from "../execution-context";
@@ -174,11 +179,16 @@ function ComputersLink() {
   );
 }
 
-const PAGE_ICON: Record<SettingsSection, IconName> = {
+const PAGE_ICON: Record<Exclude<SettingsSection, ExecuteSettingsSection>, IconName> = {
   account: "user", plan: "creditCard", security: "shield", team: "users", computers: "laptop", data: "database",
   appearance: "palette", notifications: "bell", planning: "calendar", calendar: "calendar", preferences: "target", "hidden-projects": "moon",
   computer: "laptop", sessions: "terminal", projects: "folder", mcp: "plug",
 };
+
+// The mode switch's icons for the planner and for Execute.
+const PART_ICON: Record<SettingsPart, IconName> = { pacedmind: "calendarCheck", execute: "play" };
+
+const EXECUTE_ICON = Object.fromEntries(EXECUTE_SETTINGS.map((p) => [p.slug, p.icon])) as Record<ExecuteSettingsSlug, AreaIcon>;
 
 /**
  * Settings' frame: the menu of its pages (a row above the page on narrow screens) and the page picked there.
@@ -197,6 +207,18 @@ export function SettingsShell({ menu, children }: { menu: SettingsGroup[]; child
     const want = new URLSearchParams(window.location.search).has("billing") ? "plan" : OLD_ANCHORS[anchor] ?? anchor;
     router.replace(`/settings/${ids.includes(want) ? want : ids[0]}`);
   }, [current, menu, router]);
+  // PacedMind's pages and Execute's, each under its heading when there are both: the part of the page you're on is
+  // open, the other folds away until you open it, so the menu fits.
+  const parts = (["pacedmind", "execute"] as const).map((part) => ({ part, groups: menu.filter((g) => g.part === part) }))
+    .filter((p) => p.groups.length);
+  const headed = parts.length > 1;
+  const here: SettingsPart = isExecuteSettings(current) ? "execute" : "pacedmind";
+  const [open, setOpen] = useState<Record<SettingsPart, boolean>>({ pacedmind: here === "pacedmind", execute: here === "execute" });
+  const [openedFor, setOpenedFor] = useState(here);
+  if (openedFor !== here) {
+    setOpenedFor(here);
+    if (!open[here]) setOpen({ ...open, [here]: true });
+  }
   // In the row on narrow screens, the page picked may be out of sight.
   useEffect(() => {
     nav.current?.querySelector("[aria-current=page]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -210,23 +232,45 @@ export function SettingsShell({ menu, children }: { menu: SettingsGroup[]; child
       <div className="flex min-h-0 flex-1 max-lg:flex-col">
         <nav ref={nav} aria-label={tx("Settings")}
           className="flex w-[216px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line px-2.5 py-4 max-lg:w-auto max-lg:flex-row max-lg:gap-1 max-lg:overflow-x-auto max-lg:border-b max-lg:border-r-0 max-lg:px-3 max-lg:py-2">
-          {menu.map((g, i) => (
-            <div key={g.label ?? i} className="flex flex-col gap-px max-lg:contents">
-              {g.label && <div className="flex h-[26px] items-center px-2 text-[12px] font-medium text-mut2 max-lg:hidden">{g.label}</div>}
-              {g.pages.map((p) => {
-                const on = current === p.id;
-                return (
-                  <Link key={p.id} href={`/settings/${p.id}`} aria-current={on ? "page" : undefined}
-                    className={cx("flex h-[30px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-2 text-fg3 hover:bg-hover", on && "bg-sel text-strong")}>
-                    <Icon name={PAGE_ICON[p.id]} size={15} className={on ? "text-fg2" : "text-mut"} />
-                    {p.label}
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
+          {parts.map(({ part, groups }, n) => {
+            const shown = !headed || open[part];
+            return (
+              <div key={part} className={cx("flex flex-col gap-1.5 max-lg:contents", n > 0 && "border-t border-line pt-3")}>
+                {headed && (
+                  <button type="button" onClick={() => setOpen({ ...open, [part]: !open[part] })} aria-expanded={shown}
+                    className="flex h-[30px] shrink-0 items-center gap-2.5 rounded-md px-2 text-[12.5px] font-semibold text-fg2 hover:bg-hover max-lg:hidden">
+                    <Icon name={PART_ICON[part]} size={15} className="text-mut" />
+                    <span className="flex-1 text-left">{part === "execute" ? tx("Execute") : tx("PacedMind")}</span>
+                    <Icon name={shown ? "chevronDown" : "chevronRight"} size={13} className="text-mut2" />
+                  </button>
+                )}
+                <div className={cx("flex flex-col gap-4 max-lg:contents", !shown && "lg:hidden")}>
+                  {groups.map((g, i) => (
+                    <div key={g.label ?? i} className="flex flex-col gap-px max-lg:contents">
+                      {g.label && <div className="flex h-[26px] items-center px-2 text-[12px] font-medium text-mut2 max-lg:hidden">{g.label}</div>}
+                      {g.pages.map((p) => {
+                        const on = current === p.id;
+                        return (
+                          <Link key={p.id} href={`/settings/${p.id}`} aria-current={on ? "page" : undefined}
+                            className={cx("flex h-[30px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md px-2 text-fg3 hover:bg-hover", on && "bg-sel text-strong")}>
+                            {isExecuteSettings(p.id)
+                              ? <span className={cx("flex", on ? "text-fg2" : "text-mut")}><AreaIconSvg icon={EXECUTE_ICON[executeSettingsSlug(p.id)]} size={15} /></span>
+                              : <Icon name={PAGE_ICON[p.id]} size={15} className={on ? "text-fg2" : "text-mut"} />}
+                            {p.label}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </nav>
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</div>
+        <div className="relative min-h-0 min-w-0 flex-1">
+          <div className={cx("h-full overflow-y-auto", isExecuteSettings(current) && "hidden")}>{children}</div>
+          <ExecuteSettingsFrame section={current} />
+        </div>
       </div>
     </div>
   );

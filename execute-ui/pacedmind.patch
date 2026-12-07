@@ -54,18 +54,24 @@ index 051e3090a5..42ff7d28c4 100644
        body,
        #root {
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index d1873481ee..dac74357a3 100644
+index d1873481ee..aa90b55cdd 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -30,6 +30,7 @@ import { startGuideRunNotifications } from "./components/pullRequest/guide/PullR
+@@ -30,6 +30,13 @@ import { startGuideRunNotifications } from "./components/pullRequest/guide/PullR
  import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
  import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
  import { isElectron } from "./env";
-+import { adoptPacedMindFonts, adoptPacedMindSidebarWidth, isPacedMind } from "./pacedmind";
++import {
++  adoptPacedMindFonts,
++  adoptPacedMindSidebarWidth,
++  isPacedMind,
++  isPacedMindSettings,
++  startPacedMindBridge,
++} from "./pacedmind";
  import {
    subscribeComposerDraftModelReconciliation,
    subscribeDraftThreadPromotion,
-@@ -249,9 +250,12 @@ function startThreadOverlayRetention(router: AppRouter): void {
+@@ -249,9 +256,13 @@ function startThreadOverlayRetention(router: AppRouter): void {
  export function startAppServices(): AppRouter {
    // Ahead of the history: the provider auth code must leave the address before anything reads it.
    startProviderAuthDelivery();
@@ -76,9 +82,43 @@ index d1873481ee..dac74357a3 100644
 -  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 +  // PacedMind serves only the files of this build, so its routes live in the hash there too.
 +  const router = getRouter(isElectron || isPacedMind ? createHashHistory() : createBrowserHistory());
++  startPacedMindBridge(router.history);
  
    if (isElectron) {
      syncDocumentElectronPlatformClasses(navigator.platform);
+@@ -269,7 +280,8 @@ export function startAppServices(): AppRouter {
+   startBrowserChromeThemeSync(router);
+   startDefaultThemeAdoption();
+   startModelPreferencesMigration();
+-  startAgentOpenedPreviews();
++  // PacedMind's Settings frame shows settings pages only: the Execute page's frame opens, announces and notifies.
++  if (!isPacedMindSettings) startAgentOpenedPreviews();
+   if (isElectron) startElectronBrowserHost();
+   startPreviewTitleRecording();
+   startBrowserProfileReporting();
+@@ -292,17 +304,17 @@ export function startAppServices(): AppRouter {
+   });
+   startMainAppLocationTracking(router);
+   startWorkspaceFocus(router);
+-  startBackgroundThreadAnnouncements(appAtomRegistry, router);
++  if (!isPacedMindSettings) startBackgroundThreadAnnouncements(appAtomRegistry, router);
+   startThreadVisitedMigration(appAtomRegistry);
+   startSshPasswordPromptQueue();
+ 
+   startKeybindingsUpdateToasts();
+   startSlowRpcRequestToasts();
+   startHostFreezeToasts();
+-  startLegacyThreadMigrationToast();
+-  startPermissionUpdateNotices(router);
+-  startThreadNotifications(appAtomRegistry, router);
+-  startGuideRunNotifications(appAtomRegistry, router);
++  if (!isPacedMindSettings) startLegacyThreadMigrationToast();
++  if (!isPacedMindSettings) startPermissionUpdateNotices(router);
++  if (!isPacedMindSettings) startThreadNotifications(appAtomRegistry, router);
++  if (!isPacedMindSettings) startGuideRunNotifications(appAtomRegistry, router);
+   if (isElectron) startDesktopUpdateLaunchNotice();
+ 
+   return router;
 diff --git a/apps/web/src/appearanceFonts.ts b/apps/web/src/appearanceFonts.ts
 index 50a664fea3..5c3d12adb9 100644
 --- a/apps/web/src/appearanceFonts.ts
@@ -147,16 +187,61 @@ index 2766f6db6b..01a1bb7f11 100644
    } else if (detail.open === "add-project") {
      dispatchCommandPalette({ _tag: "OpenAddProject" });
    } else if (detail.query !== undefined) {
+diff --git a/apps/web/src/components/AppRouteModal.tsx b/apps/web/src/components/AppRouteModal.tsx
+index 0c8a8a670d..d7955529f5 100644
+--- a/apps/web/src/components/AppRouteModal.tsx
++++ b/apps/web/src/components/AppRouteModal.tsx
+@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react";
+ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+ 
+ import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
++import { isPacedMindSettings } from "../pacedmind";
+ import { useCloseAppModal } from "./sidebar/mainAppLocation";
+ import { Button } from "./ui/button";
+ import { DialogBackdrop } from "./ui/dialog";
+@@ -14,6 +15,23 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+  * `[data-app-modal]`, because these pages own their shortcuts.
+  */
+ export function AppRouteModal({ label, children }: { label: string; children: ReactNode }) {
++  // In PacedMind's Settings the page fills its frame, next to PacedMind's own menu: no dialog to close.
++  if (isPacedMindSettings) {
++    return (
++      <div
++        role="region"
++        aria-label={label}
++        data-app-modal=""
++        className="fixed inset-0 z-50 flex min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground"
++      >
++        {children}
++      </div>
++    );
++  }
++  return <AppRouteDialog label={label}>{children}</AppRouteDialog>;
++}
++
++function AppRouteDialog({ label, children }: { label: string; children: ReactNode }) {
+   const closeAppModal = useCloseAppModal();
+   const [open, setOpen] = useState(true);
+   // Text selection that ends on the backdrop is not a dismissal.
+@@ -97,6 +115,7 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
+ }
+ 
+ export function AppRouteModalClose() {
++  if (isPacedMindSettings) return null;
+   return (
+     <Tooltip>
+       <TooltipTrigger
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
-index 8e4baf2045..59fc91db80 100644
+index 8e4baf2045..6f9cd4f57b 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.tsx
-@@ -30,6 +30,14 @@ import { isModelPickerOpen } from "../modelPickerVisibility";
+@@ -30,6 +30,15 @@ import { isModelPickerOpen } from "../modelPickerVisibility";
  import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
  import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
  import { cn, isMacPlatform } from "../lib/utils";
 +import {
 +  isPacedMind,
++  isPacedMindSettings,
 +  onPacedMindSidebarWidth,
 +  PACEDMIND_SIDEBAR_MAX,
 +  PACEDMIND_SIDEBAR_MIN,
@@ -166,7 +251,7 @@ index 8e4baf2045..59fc91db80 100644
  import { primaryServerKeybindingsAtom } from "../state/server";
  import { useEnvironmentIdentificationMode } from "../hooks/useSettings";
  import {
-@@ -115,6 +123,9 @@ function readWindowFullscreen(): boolean {
+@@ -115,6 +124,9 @@ function readWindowFullscreen(): boolean {
  }
  
  function readInitialThreadSidebarWidth(): number {
@@ -176,7 +261,7 @@ index 8e4baf2045..59fc91db80 100644
    try {
      return resolveInitialThreadSidebarWidth(
        getLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY, Schema.Finite),
-@@ -433,8 +444,15 @@ export function AppSidebarLayout({
+@@ -433,8 +445,15 @@ export function AppSidebarLayout({
    // A clamped drag may not change width, so viewport changes need a separate subscription.
    const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
    const [brandWidth, setBrandWidth] = useState(0);
@@ -194,7 +279,7 @@ index 8e4baf2045..59fc91db80 100644
    const resetSidebarWidth = () => {
      try {
        removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
-@@ -483,7 +501,10 @@ export function AppSidebarLayout({
+@@ -483,7 +502,10 @@ export function AppSidebarLayout({
                    nextWidth <= currentWidth ||
                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
@@ -206,6 +291,15 @@ index 8e4baf2045..59fc91db80 100644
                }}
                style={windowControlsInsetStyle}
              >
+@@ -493,7 +515,7 @@ export function AppSidebarLayout({
+           </>
+         ) : null}
+         {children}
+-        <BackgroundThreadAnnouncer />
++        {isPacedMindSettings ? null : <BackgroundThreadAnnouncer />}
+         <SidebarControl showSidebar={showSidebar} />
+         {isElectron ? <HistorySwipeNavigation /> : null}
+       </SidebarProvider>
 diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
 index eae9e43459..655bce4698 100644
 --- a/apps/web/src/components/BranchToolbar.tsx
@@ -1229,10 +1323,10 @@ index 0000000000..1b573120f8
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..68559bd767
+index 0000000000..be37404206
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,583 @@
+@@ -0,0 +1,592 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -1756,10 +1850,19 @@ index 0000000000..68559bd767
 +        </ComboboxPopup>
 +      </Combobox>
 +      {folderNow ? (
-+        <span className="flex min-w-0 max-w-[18rem] shrink items-center gap-1 px-1.5 text-[11.5px] text-muted-foreground">
++        // Another folder for the thread, on the same machine and in the same area (which keeps it as one of its own).
++        <button
++          type="button"
++          disabled={working}
++          title="Choose another folder"
++          aria-label="Choose another folder"
++          onClick={() => pickFolderFor(activeArea, null, primary, reload, undefined, machine)}
++          className="flex min-w-0 max-w-[18rem] shrink cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-default"
++        >
 +          <FolderIcon className="size-3 shrink-0 opacity-70" />
 +          <FolderPath folder={folderNow} />
-+        </span>
++          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
++        </button>
 +      ) : null}
 +    </div>
 +  );
@@ -3230,18 +3333,40 @@ index 0000000000..b4241951f3
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index dd41ddd2a0..a3f808e416 100644
+index dd41ddd2a0..cd06a54aba 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -15,6 +15,7 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
+@@ -1,6 +1,13 @@
+-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
++import {
++  ArrowLeftIcon,
++  ArrowRightIcon,
++  ChartNoAxesColumnIcon,
++  MoonIcon,
++  SettingsIcon,
++  SunIcon,
++} from "lucide-react";
+ import type { ReactNode } from "react";
+-import { memo } from "react";
++import { memo, useSyncExternalStore } from "react";
+ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+ 
+ import { useAtomValue } from "@effect/atom-react";
+@@ -15,6 +22,13 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
  import { cn } from "../../lib/utils";
  import { usePullRequestsSupported } from "../../state/environments";
  import { T3Wordmark } from "../T3Wordmark";
-+import { isPacedMind } from "../../pacedmind";
++import {
++  isPacedMind,
++  onPacedMindThemeChange,
++  pacedmindDark,
++  pacedmindWord,
++  setPacedMindTheme,
++} from "../../pacedmind";
  import {
    resolveEnvironmentIdentificationPillLabel,
    resolveSidebarStageBackdropVariant,
-@@ -61,6 +62,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
+@@ -61,6 +75,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
        className={cn(
          "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
          isElectron && "drag-region",
@@ -3250,7 +3375,7 @@ index dd41ddd2a0..a3f808e416 100644
        )}
      >
        {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-@@ -178,6 +181,10 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+@@ -178,6 +194,10 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
  }
  
  function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
@@ -3261,6 +3386,45 @@ index dd41ddd2a0..a3f808e416 100644
    return (
      <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
        <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+@@ -218,6 +238,30 @@ function SidebarUtilityItem({
+   );
+ }
+ 
++/** PacedMind's light or dark switch, the one at the foot of its Plan sidebar too: it switches PacedMind and Execute. */
++function PacedMindThemeItem() {
++  const dark = useSyncExternalStore(onPacedMindThemeChange, () => pacedmindDark() !== false);
++  const next = dark ? "light" : "dark";
++  const label =
++    next === "light"
++      ? pacedmindWord("Switch to light mode", "Przełącz na tryb jasny")
++      : pacedmindWord("Switch to dark mode", "Przełącz na tryb ciemny");
++  return (
++    <SidebarMenuItem className="ms-auto shrink-0">
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <SidebarMenuButton aria-label={label} onClick={() => setPacedMindTheme(next)} size="icon">
++              {next === "light" ? <SunIcon /> : <MoonIcon />}
++            </SidebarMenuButton>
++          }
++        />
++        <TooltipPopup side="top">{label}</TooltipPopup>
++      </Tooltip>
++    </SidebarMenuItem>
++  );
++}
++
+ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+   const navigate = useNavigate();
+   const navigateToMainApp = useNavigateToMainApp();
+@@ -283,6 +327,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+             label="Usage"
+             onClick={handleUsageClick}
+           />
++          {isPacedMind ? <PacedMindThemeItem /> : null}
+         </>
+       )}
+       <SidebarThreadUndoNotice />
 diff --git a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
 index e400e03d27..bab831b812 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
@@ -3367,6 +3531,22 @@ index e400e03d27..bab831b812 100644
        </div>
      </div>
    );
+diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
+index 45fe67e28c..56134c5abb 100644
+--- a/apps/web/src/components/sidebar/mainAppLocation.ts
++++ b/apps/web/src/components/sidebar/mainAppLocation.ts
+@@ -44,6 +44,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
+   return router.subscribe("onResolved", record);
+ }
+ 
++/** Where Settings or Usage would return to. */
++export function appModalReturnLocation(): string {
++  return appModalReturnHref ?? mainAppHref ?? "/";
++}
++
+ /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
+ export function getAppModalReturnThreadTarget() {
+   return appModalReturnThreadTarget;
 diff --git a/apps/web/src/components/sidebar/pacedmindAreaIntent.ts b/apps/web/src/components/sidebar/pacedmindAreaIntent.ts
 new file mode 100644
 index 0000000000..b27ff5d33d
@@ -3658,18 +3838,24 @@ index c596dcc46e..a7c4351466 100644
      resolveConfiguredPrimaryTarget() ??
      resolveWindowOriginPrimaryTarget()
 diff --git a/apps/web/src/hooks/useTheme.ts b/apps/web/src/hooks/useTheme.ts
-index 2467d89091..33427a5469 100644
+index 2467d89091..1b35a03766 100644
 --- a/apps/web/src/hooks/useTheme.ts
 +++ b/apps/web/src/hooks/useTheme.ts
-@@ -3,6 +3,7 @@ import type { DesktopBridge } from "@t3tools/contracts";
+@@ -3,6 +3,13 @@ import type { DesktopBridge } from "@t3tools/contracts";
  import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
  import * as Schema from "effect/Schema";
  import { useSyncExternalStore } from "react";
-+import { onPacedMindThemeChange, pacedmindDark } from "../pacedmind";
++import {
++  isPacedMind,
++  onPacedMindThemeChange,
++  pacedmindDark,
++  pacedmindThemePreference,
++  setPacedMindTheme,
++} from "../pacedmind";
  import {
    applyThemePalette,
    CUSTOM_THEMES_STORAGE_KEY,
-@@ -136,6 +137,9 @@ function emitChange() {
+@@ -136,6 +143,9 @@ function emitChange() {
  }
  
  function getSystemDark() {
@@ -3679,7 +3865,37 @@ index 2467d89091..33427a5469 100644
    return (
      typeof window !== "undefined" &&
      typeof window.matchMedia === "function" &&
-@@ -471,7 +475,9 @@ function subscribe(listener: () => void): () => void {
+@@ -160,6 +170,8 @@ function isThemePreferenceMode(value: string | null): value is ThemePreferenceMo
+ }
+ 
+ export function readAppearanceModePreference(theme: Theme): ThemePreferenceMode {
++  // Inside PacedMind, light, dark or system is PacedMind's one setting, which its own controls change too.
++  if (isPacedMind && typeof window !== "undefined") return pacedmindThemePreference();
+   if (typeof window !== "undefined") {
+     try {
+       const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
+@@ -173,6 +185,10 @@ export function readAppearanceModePreference(theme: Theme): ThemePreferenceMode
+ 
+ function writeAppearanceModePreference(appearanceMode: ThemePreferenceMode): void {
+   if (typeof window === "undefined") return;
++  if (isPacedMind) {
++    if (appearanceMode !== pacedmindThemePreference()) setPacedMindTheme(appearanceMode);
++    return;
++  }
+   try {
+     window.localStorage.setItem(THEME_APPEARANCE_MODE_STORAGE_KEY, appearanceMode);
+   } catch (cause) {
+@@ -435,7 +451,8 @@ function getServerSnapshot() {
+ 
+ function handleSystemAppearanceChange() {
+   const storedTheme = getStored();
+-  if (readAppearanceModePreference(storedTheme) === "system") {
++  // Inside PacedMind its setting may have changed too, not only what "system" resolves to.
++  if (isPacedMind || readAppearanceModePreference(storedTheme) === "system") {
+     applyTheme(storedTheme, { suppressTransitions: true });
+   }
+   emitChange();
+@@ -471,7 +488,9 @@ function subscribe(listener: () => void): () => void {
      const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
      mq?.addEventListener("change", handleSystemAppearanceChange);
      window.addEventListener("storage", handleStorageChange);
@@ -3855,10 +4071,10 @@ index 771c714b1f..d6ce66b2c3 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..5dfb2354fb
+index 0000000000..a1ec135fa3
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,279 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows.
 +
@@ -3883,13 +4099,33 @@ index 0000000000..5dfb2354fb
 +  return theme === "dark" ? true : theme === "light" ? false : null;
 +}
 +
-+/** Calls `onChange` when PacedMind switches between light and dark. */
++// PacedMind's own setting (src/lib/theme.ts there, the same origin): dark unless it says light or system.
++const PACEDMIND_THEME_KEY = "pacedmind-theme";
++
++/** PacedMind's light, dark or system setting, which Execute's appearance mode is inside PacedMind. */
++export function pacedmindThemePreference(): "light" | "dark" | "system" {
++  try {
++    const saved = window.localStorage.getItem(PACEDMIND_THEME_KEY);
++    return saved === "light" || saved === "system" ? saved : "dark";
++  } catch {
++    return "dark";
++  }
++}
++
++/** Calls `onChange` when PacedMind switches between light and dark, or its setting changes. */
 +export function onPacedMindThemeChange(onChange: () => void): () => void {
 +  const root = hostRoot();
 +  if (!root) return () => {};
 +  const observer = new MutationObserver(onChange);
 +  observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
-+  return () => observer.disconnect();
++  const onStorage = (event: StorageEvent) => {
++    if (event.key === PACEDMIND_THEME_KEY) onChange();
++  };
++  window.addEventListener("storage", onStorage);
++  return () => {
++    observer.disconnect();
++    window.removeEventListener("storage", onStorage);
++  };
 +}
 +
 +/**
@@ -4016,6 +4252,151 @@ index 0000000000..5dfb2354fb
 +  style.textContent = rules.join("\n");
 +  document.head.append(style);
 +}
++
++/**
++ * True in the frame PacedMind's Settings shows Execute's settings pages in (/execute-app/?embed=settings, its
++ * settings-frame.tsx): only the page, without the thread list, the settings' own menu or anything that reacts to the
++ * server on its own (the Execute page's frame does that).
++ */
++export const isPacedMindSettings =
++  isPacedMind &&
++  typeof window !== "undefined" &&
++  new URLSearchParams(window.location.search).get("embed") === "settings";
++
++function tellPacedMind(message: Record<string, unknown>): void {
++  if (!isPacedMind || window.parent === window) return;
++  window.parent.postMessage({ ...message }, window.location.origin);
++}
++
++/** Settings pages: PacedMind's Settings shows them (Execute's group there), not a dialog over the threads. */
++export const isSettingsPath = (pathname: string) =>
++  pathname === "/settings" || pathname.startsWith("/settings/");
++
++/** Asks PacedMind to open its Settings at this settings page of Execute (`/settings/general…`, with its search and anchor). */
++export function openPacedMindSettings(href: string): void {
++  tellPacedMind({ pacedmind: "settings", path: href });
++}
++
++/** In PacedMind's Settings: tells it which settings page shows now, so its menu follows. */
++export function notePacedMindSettingsPath(href: string): void {
++  tellPacedMind({ pacedmind: "settings-path", path: href });
++}
++
++/** In PacedMind's Settings: a link to the rest of the app (a thread, a project) opens it on the Execute page. */
++export function openInPacedMindExecute(href: string): void {
++  tellPacedMind({ pacedmind: "execute", path: href });
++}
++
++/** Sets PacedMind's light, dark or system setting, as its own controls in Plan do: one setting for both. */
++export function setPacedMindTheme(theme: "light" | "dark" | "system"): void {
++  tellPacedMind({ pacedmind: "theme", theme });
++}
++
++// A page of Execute left for the Execute page's frame by PacedMind (useOpenExecute in its mode-switch.tsx, the same
++// tab's sessionStorage), taken once: at once when it's loaded (a storage event), else when it opens.
++const EXECUTE_OPEN = "pacedmind:execute-open";
++const OPEN_FRESH_MS = 60_000;
++
++function takeExecuteOpen(): string | null {
++  try {
++    const raw = window.sessionStorage.getItem(EXECUTE_OPEN);
++    if (!raw) return null;
++    window.sessionStorage.removeItem(EXECUTE_OPEN);
++    const left = JSON.parse(raw) as { path?: unknown; at?: unknown };
++    if (typeof left.path !== "string" || !left.path.startsWith("/") || left.path.length > 2000) return null;
++    if (isSettingsPath(left.path.split(/[?#]/)[0] ?? "")) return null;
++    if (typeof left.at !== "number" || Date.now() - left.at > OPEN_FRESH_MS) return null;
++    return left.path;
++  } catch {
++    return null;
++  }
++}
++
++/**
++ * PacedMind's ways in: in its Settings, the page its menu picks (a message from it) and the page this shows reported
++ * back; on the Execute page, the page PacedMind left for it. Returns nothing to undo: it lasts as long as the page.
++ */
++export function startPacedMindBridge(history: {
++  push: (href: string) => void;
++  subscribe: (onChange: () => void) => () => void;
++  location: { pathname: string; search: string; hash: string };
++}): void {
++  if (!isPacedMind) return;
++  const href = () => {
++    const { pathname, search, hash } = history.location;
++    return `${pathname}${search}${hash ? (hash.startsWith("#") ? hash : `#${hash}`) : ""}`;
++  };
++  if (isPacedMindSettings) {
++    window.addEventListener("message", (event) => {
++      if (event.origin !== window.location.origin || event.source !== window.parent) return;
++      const data = event.data as { pacedmind?: unknown; path?: unknown } | null;
++      if (data?.pacedmind !== "navigate" || typeof data.path !== "string") return;
++      if (!isSettingsPath(data.path.split(/[?#]/)[0] ?? "")) return;
++      if (data.path !== href()) history.push(data.path);
++    });
++    let last = "";
++    const report = () => {
++      const now = href();
++      if (now === last || !isSettingsPath(history.location.pathname)) return;
++      last = now;
++      notePacedMindSettingsPath(now);
++    };
++    report();
++    history.subscribe(report);
++    return;
++  }
++  const open = () => {
++    const path = takeExecuteOpen();
++    if (path) history.push(path);
++  };
++  open();
++  window.addEventListener("storage", (event) => {
++    if (event.storageArea === window.sessionStorage && event.key === EXECUTE_OPEN && event.newValue) open();
++  });
++}
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index 19c69c8c07..8e9dc2ded4 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -15,6 +15,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
+ 
+ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+ import { AppSidebarLayout } from "../components/AppSidebarLayout";
++import { isPacedMindSettings } from "../pacedmind";
+ import { CommandPalette } from "../components/CommandPalette";
+ import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+ import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
+@@ -202,12 +203,29 @@ function RootRouteBranch() {
+   const appShell = (
+     <CommandPalette>
+       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
+-      <AppSidebarLayout showSidebar={!isWelcome}>
++      <AppSidebarLayout showSidebar={!isWelcome && !isPacedMindSettings}>
+         <Outlet />
+       </AppSidebarLayout>
+     </CommandPalette>
+   );
+ 
++  // PacedMind's Settings frame: the settings pages and the dialogs they open, nothing that acts on its own.
++  if (isPacedMindSettings) {
++    return (
++      <>
++        <RelayClientInstallDialog />
++        <SshPasswordPromptDialog />
++        <ConfirmDialogHost />
++        <CustomSnoozeDialogHost />
++        <GuestShareDialogHost />
++        <AddProjectToMachineDialogHost />
++        <UseInAnotherAppDialogHost />
++        {appShell}
++        <ThemeEditorHost />
++      </>
++    );
++  }
++
+   return (
+     <>
+       <ChatGptWelcomeCoordinator />
 diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
 index b511be0fa9..ef5e37a65c 100644
 --- a/apps/web/src/routes/_chat.index.tsx
@@ -4099,6 +4480,75 @@ index b511be0fa9..ef5e37a65c 100644
      return startState.failed ? (
        <DraftStartError
          onRetry={() => {
+diff --git a/apps/web/src/routes/_chat.settings.tsx b/apps/web/src/routes/_chat.settings.tsx
+index 20f65d45c7..f4e1d56a41 100644
+--- a/apps/web/src/routes/_chat.settings.tsx
++++ b/apps/web/src/routes/_chat.settings.tsx
+@@ -20,6 +20,8 @@ import {
+   retainSettingsScope,
+   validateSettingsRouteSearch,
+ } from "../components/settings/settingsScopeNavigation";
++import { isPacedMind, isPacedMindSettings, openPacedMindSettings } from "../pacedmind";
++import { appModalReturnLocation } from "../components/sidebar/mainAppLocation";
+ import {
+   getSettingsSearchTargetScope,
+   getThreadAutoSettlementSearchAvailability,
+@@ -119,7 +121,8 @@ function SettingsContentLayout() {
+   return (
+     <AppRouteModal label="Settings">
+       <div className="relative flex min-h-0 flex-1">
+-        <SettingsSidebarNav pathname={location.pathname} />
++        {/* PacedMind's Settings has its own menu, with these pages in it. */}
++        {isPacedMindSettings ? null : <SettingsSidebarNav pathname={location.pathname} />}
+         <div {...contentArea} className="flex min-h-0 min-w-0 flex-1 flex-col">
+           <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
+             <SettingsBreadcrumb pathname={location.pathname} />
+@@ -175,6 +178,15 @@ export const Route = createFileRoute("/_chat/settings")({
+   validateSearch: validateSettingsRouteSearch,
+   search: { middlewares: [retainSettingsScope] },
+   beforeLoad: async ({ location }) => {
++    // PacedMind: settings open in PacedMind's Settings, next to its own pages, and the threads stay as they were.
++    if (isPacedMind && !isPacedMindSettings) {
++      const moved =
++        location.pathname === "/settings"
++          ? "/settings/general"
++          : movedSettingsPath(location.pathname, location.hash);
++      openPacedMindSettings(moved ?? location.href);
++      throw redirect({ href: appModalReturnLocation(), replace: true });
++    }
+     if (location.pathname === "/settings") {
+       throw redirect({ to: "/settings/general", replace: true });
+     }
+diff --git a/apps/web/src/routes/_chat.tsx b/apps/web/src/routes/_chat.tsx
+index ad04d04d29..f759e27ff5 100644
+--- a/apps/web/src/routes/_chat.tsx
++++ b/apps/web/src/routes/_chat.tsx
+@@ -7,6 +7,11 @@ import { resolveThreadRouteTarget } from "../threadRoutes";
+ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
+ import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
+ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
++import { isPacedMindSettings, isSettingsPath, openInPacedMindExecute } from "../pacedmind";
++
++// PacedMind's Settings frame stays on settings pages: anything else opens on the Execute page, and the frame keeps the
++// page it was on.
++let lastSettingsHref = "/settings/general";
+ 
+ function ChatRouteLayout() {
+   // Render both routes here so draft promotion keeps the same ChatView mounted.
+@@ -30,6 +35,13 @@ function ChatRouteLayout() {
+ 
+ export const Route = createFileRoute("/_chat")({
+   beforeLoad: async ({ context, location }) => {
++    if (isPacedMindSettings) {
++      if (!isSettingsPath(location.pathname)) {
++        openInPacedMindExecute(location.href);
++        throw redirect({ href: lastSettingsHref, replace: true });
++      }
++      lastSettingsHref = location.href;
++    }
+     if (
+       context.authGateState.status !== "authenticated" &&
+       context.authGateState.status !== "hosted-static"
 diff --git a/apps/web/src/vite-env.d.ts b/apps/web/src/vite-env.d.ts
 index 63f7cca9cb..9413d052c5 100644
 --- a/apps/web/src/vite-env.d.ts
