@@ -1335,15 +1335,16 @@ index 540514e98f..235c96acff 100644
      </Empty>
 diff --git a/apps/web/src/components/sidebar/PacedMindAddComputer.tsx b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
 new file mode 100644
-index 0000000000..1b573120f8
+index 0000000000..0e70956cf4
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
-@@ -0,0 +1,161 @@
-+// PacedMind: pairing with another of your computers, as T3's "Add environment" does (connectPairing), from the address
-+// and code (or the link) its PacedMind shows under Settings → General → Execute on your other computers.
+@@ -0,0 +1,150 @@
++// PacedMind: pairing with another of your computers, as T3's "Add environment" does (connectPairing), from the code
++// its PacedMind shows (Devices → Show pairing code: the address, the port and T3's code in one), or a pairing link.
 +//
-+// Execute's frame may only reach the addresses PacedMind lets it (its Content Security Policy), so the address goes to
-+// PacedMind first (/api/execute/remotes); a new one takes a reload of the frame, after which the pairing goes on.
++// Execute's frame may only reach the addresses PacedMind lets it (its Content Security Policy), so the code goes to
++// PacedMind first (/api/execute/remotes), which reads it; a new address takes a reload of the frame, after which the
++// pairing goes on. PacedMind's devices panel leaves a pairing for the frame the same way (PENDING).
 +
 +import { useEffect, useRef, useState } from "react";
 +
@@ -1360,13 +1361,7 @@ index 0000000000..1b573120f8
 +  pairingCode?: string;
 +}
 +
-+/** What was typed, as T3's pairing takes it: a link, or an address (http unless it says otherwise) and a code. */
-+function pairingOf(address: string, code: string): Pairing {
-+  const text = address.trim();
-+  if (/[#?]token=/.test(text)) return { pairingUrl: text };
-+  const host = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`;
-+  return { host, pairingCode: code.replace(/[\s-]/g, "").toUpperCase() };
-+}
++const isLink = (text: string) => /[#?]token=/.test(text);
 +
 +function usePair() {
 +  const connect = useAtomCommand(connectPairing, { reportFailure: false });
@@ -1411,27 +1406,30 @@ index 0000000000..1b573120f8
 +  }, [pair]);
 +}
 +
-+/** The form "Add a computer" opens in the new-thread menu. */
++/** The form "Add a computer" opens in the new-thread menu: the code the other computer shows, or its link. */
 +export function AddComputer(props: { onBack: () => void; onAdded: () => void }) {
-+  const [address, setAddress] = useState("");
 +  const [code, setCode] = useState("");
 +  const [busy, setBusy] = useState(false);
 +  const pair = usePair();
-+  const isLink = /[#?]token=/.test(address);
-+  const ready = address.trim().length > 0 && (isLink || code.replace(/[\s-]/g, "").length >= 6);
++  const text = code.trim();
++  const ready = isLink(text) || text.replace(/[\s-]/g, "").length > 12;
 +
 +  const submit = async () => {
 +    if (!ready || busy) return;
 +    setBusy(true);
 +    try {
-+      const pairing = pairingOf(address, code);
 +      const response = await fetch("/api/execute/remotes", {
 +        method: "POST",
 +        headers: { "content-type": "application/json" },
-+        body: JSON.stringify({ address: pairing.pairingUrl ?? pairing.host }),
++        body: JSON.stringify(isLink(text) ? { address: text } : { code: text }),
 +      });
 +      if (!response.ok) throw new Error(await response.text());
-+      const { added } = (await response.json()) as { added: boolean };
++      const { added, origin, pairingCode } = (await response.json()) as {
++        added: boolean;
++        origin: string;
++        pairingCode?: string;
++      };
++      const pairing: Pairing = pairingCode ? { host: origin, pairingCode } : { pairingUrl: text };
 +      if (added) {
 +        // The frame reaches the new address only once it loads again.
 +        window.sessionStorage.setItem(PENDING, JSON.stringify(pairing));
@@ -1461,28 +1459,19 @@ index 0000000000..1b573120f8
 +      }}
 +    >
 +      <p className="px-2 pt-1 text-[12px] font-medium text-muted-foreground">Add a computer</p>
-+      <p className="px-1 text-[11.5px] leading-relaxed text-muted-foreground">
-+        On the other computer, open PacedMind's Settings → General, turn on Execute on your other computers and
-+        choose Pair a computer. Enter what it shows.
-+      </p>
 +      <input
 +        autoFocus
-+        value={address}
-+        onChange={(event) => setAddress(event.currentTarget.value)}
-+        placeholder="Address, such as 192.168.1.5:41234, or its link"
-+        aria-label="The other computer's address or link"
-+        className={field}
++        value={code}
++        onChange={(event) => {
++          const value = event.currentTarget.value;
++          setCode(isLink(value) ? value : value.toUpperCase());
++        }}
++        spellCheck={false}
++        autoComplete="off"
++        placeholder="Code from the other computer"
++        aria-label="Code from the other computer"
++        className={`${field} font-mono tracking-[0.04em] placeholder:font-sans placeholder:tracking-normal`}
 +      />
-+      {isLink ? null : (
-+        <input
-+          value={code}
-+          onChange={(event) => setCode(event.currentTarget.value.toUpperCase())}
-+          placeholder="Code"
-+          aria-label="Pairing code"
-+          maxLength={16}
-+          className={`${field} font-mono tracking-[0.15em]`}
-+        />
-+      )}
 +      <button
 +        type="submit"
 +        disabled={!ready || busy}
@@ -3512,40 +3501,45 @@ index 0000000000..b4241951f3
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index dd41ddd2a0..cd06a54aba 100644
+index dd41ddd2a0..f9cf14559c 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -1,6 +1,13 @@
+@@ -1,6 +1,15 @@
 -import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 +import {
 +  ArrowLeftIcon,
 +  ArrowRightIcon,
 +  ChartNoAxesColumnIcon,
++  LaptopIcon,
++  LayersIcon,
 +  MoonIcon,
 +  SettingsIcon,
 +  SunIcon,
 +} from "lucide-react";
  import type { ReactNode } from "react";
 -import { memo } from "react";
-+import { memo, useSyncExternalStore } from "react";
++import { memo, useEffect, useState, useSyncExternalStore } from "react";
  import { Link, useLocation, useNavigate } from "@tanstack/react-router";
  
  import { useAtomValue } from "@effect/atom-react";
-@@ -15,6 +22,13 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
+@@ -15,6 +24,16 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
  import { cn } from "../../lib/utils";
  import { usePullRequestsSupported } from "../../state/environments";
  import { T3Wordmark } from "../T3Wordmark";
 +import {
 +  isPacedMind,
 +  onPacedMindThemeChange,
++  openPacedMindPanel,
 +  pacedmindDark,
++  pacedmindTaskNotes,
 +  pacedmindWord,
 +  setPacedMindTheme,
++  type PacedMindTaskNotes,
 +} from "../../pacedmind";
  import {
    resolveEnvironmentIdentificationPillLabel,
    resolveSidebarStageBackdropVariant,
-@@ -61,6 +75,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
+@@ -61,6 +80,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
        className={cn(
          "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
          isElectron && "drag-region",
@@ -3554,7 +3548,7 @@ index dd41ddd2a0..cd06a54aba 100644
        )}
      >
        {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
-@@ -178,6 +194,10 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+@@ -178,6 +199,10 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
  }
  
  function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
@@ -3565,7 +3559,7 @@ index dd41ddd2a0..cd06a54aba 100644
    return (
      <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
        <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-@@ -218,6 +238,30 @@ function SidebarUtilityItem({
+@@ -218,6 +243,117 @@ function SidebarUtilityItem({
    );
  }
  
@@ -3593,10 +3587,106 @@ index dd41ddd2a0..cd06a54aba 100644
 +  );
 +}
 +
++/** PacedMind's devices panel, which PacedMind draws over this button (its devices-panel.tsx). */
++function PacedMindDevicesItem() {
++  const label = pacedmindWord("Devices", "Urządzenia");
++  return (
++    <SidebarMenuItem className="shrink-0">
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <SidebarMenuButton
++              aria-label={label}
++              aria-haspopup="dialog"
++              onClick={(event) => openPacedMindPanel("devices", event.currentTarget)}
++              size="icon"
++            >
++              <LaptopIcon />
++            </SidebarMenuButton>
++          }
++        />
++        <TooltipPopup side="top">{label}</TooltipPopup>
++      </Tooltip>
++    </SidebarMenuItem>
++  );
++}
++
++/** Shows or hides PacedMind's task notes, as its Plan sidebar's button does; a right-click opens their layout. */
++function PacedMindNotesItem() {
++  const notes = pacedmindTaskNotes();
++  const [state, setState] = useState<PacedMindTaskNotes | null>(null);
++  useEffect(() => {
++    if (!notes) return;
++    let active = true;
++    let updated = false;
++    const unsubscribe = notes.onTaskNotesChanged?.((next) => {
++      updated = true;
++      if (active) setState({ count: next.count, visible: next.visible });
++    });
++    void notes
++      .taskNotesState?.()
++      .then((next) => {
++        if (active && !updated && next) setState({ count: next.count, visible: next.visible });
++      })
++      .catch(() => {});
++    return () => {
++      active = false;
++      unsubscribe?.();
++    };
++  }, [notes]);
++  if (!notes || !state) return null;
++  const label = state.visible
++    ? pacedmindWord("Hide task notes", "Ukryj notatki zadań")
++    : pacedmindWord("Show task notes", "Pokaż notatki zadań");
++  return (
++    <SidebarMenuItem className="shrink-0">
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <SidebarMenuButton
++              aria-label={label}
++              aria-pressed={state.visible}
++              className={state.visible ? "text-foreground" : undefined}
++              onClick={() => {
++                void notes
++                  .toggleTaskNotes?.()
++                  .then((next) => {
++                    if (next) setState({ count: next.count, visible: next.visible });
++                  })
++                  .catch(() => {});
++              }}
++              onContextMenu={(event) => {
++                event.preventDefault();
++                openPacedMindPanel("note-layout", event.currentTarget);
++              }}
++              size="icon"
++            >
++              <LayersIcon />
++            </SidebarMenuButton>
++          }
++        />
++        <TooltipPopup side="top">
++          {state.count ? `${label} (${state.count})` : label}.{" "}
++          {pacedmindWord("Right-click: layout", "Prawy przycisk: układ")}
++        </TooltipPopup>
++      </Tooltip>
++    </SidebarMenuItem>
++  );
++}
++
  const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
-@@ -283,6 +327,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -271,6 +407,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+             label="Settings"
+             onClick={handleSettingsClick}
+           />
++          {isPacedMind ? <PacedMindDevicesItem /> : null}
++          {isPacedMind ? <PacedMindNotesItem /> : null}
+           {pullRequestsSupported ? (
+             <SidebarUtilityItem
+               icon={<PullRequestGlyph.pullRequest />}
+@@ -283,6 +421,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
              label="Usage"
              onClick={handleUsageClick}
            />
@@ -4250,10 +4340,10 @@ index 771c714b1f..d6ce66b2c3 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..47f302918a
+index 0000000000..9801116205
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,319 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows.
 +
@@ -4445,6 +4535,41 @@ index 0000000000..47f302918a
 +function tellPacedMind(message: Record<string, unknown>): void {
 +  if (!isPacedMind || window.parent === window) return;
 +  window.parent.postMessage({ ...message }, window.location.origin);
++}
++
++/**
++ * Asks PacedMind to open its devices panel, or its task notes' layout, over this button: PacedMind draws them (its
++ * devices-panel.tsx and task-note-layout.tsx), the same as for the buttons at the foot of its Plan sidebar.
++ */
++export function openPacedMindPanel(panel: "devices" | "note-layout", button: Element): void {
++  const r = button.getBoundingClientRect();
++  tellPacedMind({ pacedmind: panel, rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
++}
++
++export interface PacedMindTaskNotes {
++  count: number;
++  visible: boolean;
++}
++
++interface PacedMindNotesBridge {
++  taskNotesState?: () => Promise<PacedMindTaskNotes | null>;
++  toggleTaskNotes?: () => Promise<PacedMindTaskNotes | null>;
++  onTaskNotesChanged?: (listener: (state: PacedMindTaskNotes) => void) => () => void;
++}
++
++/**
++ * The task notes of PacedMind's desktop app (its window's `pacedMindDesktop`: how many, whether they show, showing
++ * or hiding them); null in a browser and in apps built before them.
++ */
++export function pacedmindTaskNotes(): PacedMindNotesBridge | null {
++  if (!isPacedMind) return null;
++  try {
++    const desktop = (window.parent as unknown as { pacedMindDesktop?: PacedMindNotesBridge })
++      .pacedMindDesktop;
++    return desktop?.taskNotesState && desktop.toggleTaskNotes ? desktop : null;
++  } catch {
++    return null;
++  }
 +}
 +
 +/** Settings pages: PacedMind's Settings shows them (Execute's group there), not a dialog over the threads. */

@@ -509,6 +509,36 @@ export function openMcpLogin(agent: AgentId): string | null {
   return openTerminal(dir, os.homedir(), `PacedMind - ${AGENT_LABEL[agent]} sign-in`, `${cliBinary(agent)} mcp login ${MCP_NAME}`, null, deviceConfig().terminal);
 }
 
+/**
+ * Installs Tailscale in a terminal, with the system's own installer, and opens it once it's there: Homebrew's cask on
+ * a Mac, winget on Windows, Tailscale's script on Linux. The terminal shows what happens and asks for what the
+ * installer needs (a password, an agreement). Without Homebrew or winget, Tailscale's download page opens instead.
+ * The commands are fixed. Answers whether a terminal opened, or what went wrong.
+ */
+export function openTailscaleInstall(): { terminal: boolean; error: string | null } {
+  if (MODE !== "desktop") return { terminal: false, error: "Tailscale installs from the desktop app." };
+  let command: string | null = null;
+  if (process.platform === "darwin") {
+    const brew = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].find((f) => fs.existsSync(f));
+    if (brew) command = `"${brew}" install --cask tailscale-app && open -a Tailscale`;
+  } else if (process.platform === "win32") {
+    const winget = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Microsoft", "WindowsApps", "winget.exe");
+    if (winget && fs.existsSync(winget)) {
+      command = `winget install -e --id Tailscale.Tailscale && if exist "%ProgramFiles%\\Tailscale\\tailscale-ipn.exe" start "" "%ProgramFiles%\\Tailscale\\tailscale-ipn.exe"`;
+    }
+  } else {
+    command = "curl -fsSL https://tailscale.com/install.sh | sh";
+  }
+  if (!command) return { terminal: false, error: openUrl("https://tailscale.com/download") };
+  const dir = path.join(dataDir(), "connect", "tailscale");
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch (e) {
+    return { terminal: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  return { terminal: true, error: openTerminal(dir, os.homedir(), "PacedMind - Tailscale", command, null, deviceConfig().terminal) };
+}
+
 function openCmdWindow(title: string, script: string, env: NodeJS.ProcessEnv) {
   spawn("cmd.exe", ["/c", `start "${title}" cmd /k "${script}"`], { detached: true, stdio: "ignore", windowsVerbatimArguments: true, env }).unref();
 }

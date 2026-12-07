@@ -16,6 +16,20 @@ The desktop app runs PacedMind's server and shows the planner in a window. It ke
 
 While the server starts, the window shows *Starting PacedMind…*.
 
+## Devices
+
+The **Devices** button at the foot of the sidebar, next to **Settings** (in Plan and in Execute), lists your computers, each once, with whether it is online, and the devices connected to Execute on this computer. To connect another computer to Execute here:
+
+1. On this computer, select **Show pairing code**. The code works once, for five minutes.
+2. On the other computer, open **Devices**, type the code in **Code from another device** and select **Connect**. Execute opens there with this computer added.
+
+Both computers must reach each other over Wi-Fi, a LAN or Tailscale. When this computer is on Tailscale, the code uses its Tailscale address.
+
+## Header buttons
+
+* **Headless mode**: the window closes and PacedMind keeps running in the tray or menu bar, for your other devices. It needs Tailscale connected.
+* **Tailscale**: whether this computer is connected, and the tailnet's devices. When Tailscale isn't installed, **Install Tailscale** opens a terminal that installs it, then opens Tailscale so you can sign in.
+
 ## Floating task notes
 
 Select **Float task** in a task row or in the task details header to open that task in its own small window. This button is available in the desktop app.
@@ -32,9 +46,9 @@ The note shows the task's current status, deadline, subtask count and latest age
 * **Open in PacedMind** opens the full task details in the main window.
 * **Close note** closes just that note. It does not delete or complete the task or stop its agent session.
 
-The **Hide notes** button in PacedMind's top bar hides all open notes in one click. It changes to **Show notes**, which brings the same notes back above other windows, keeping their positions and sizes. The number beside the button counts the open notes. When no notes are open, including after restarting the app, **Show notes** opens all unfinished tasks on your chosen display. If they do not all fit, PacedMind shows how many opened and asks you to close some notes or choose another display.
+The task notes button at the foot of the sidebar, next to **Settings** (in Plan and in Execute), hides all open notes in one click. Select it again to bring the same notes back above other windows, keeping their positions and sizes. Its tooltip says **Show task notes** or **Hide task notes** and counts the open notes. Right-click it for **Layout**. When no notes are open, including after restarting the app, the button opens all unfinished tasks on your chosen display. If they do not all fit, PacedMind shows how many opened and asks you to close some notes or choose another display.
 
-Closing the main window also hides all notes. Reopen PacedMind and select **Show notes** to bring them back. Hiding notes does not complete tasks or stop agent sessions. Quitting PacedMind closes the notes, and signing out or switching accounts closes notes from the previous planner.
+Closing the main window also hides all notes. Reopen PacedMind and select the task notes button to bring them back. Hiding notes does not complete tasks or stop agent sessions. Quitting PacedMind closes the notes, and signing out or switching accounts closes notes from the previous planner.
 
 ### Layout and screens
 

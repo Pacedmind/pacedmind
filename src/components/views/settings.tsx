@@ -13,6 +13,7 @@ import {
   executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteShareAction, setTailscaleAtStartAction, unpairExecuteAction,
 } from "@/app/actions";
 import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
+import { showPairCode } from "@/lib/pair-code";
 import type { StartupState } from "@/lib/theme";
 import {
   changePasswordAction, deleteAccountAction, removeFactorAction, sendDeletionLinkAction, signOutAction, signOutEverywhereAction,
@@ -40,6 +41,7 @@ import { ConfirmDialog } from "../dialog";
 import { AgentIcon, AreaIconSvg, AreaMark, Icon, type IconName } from "../icons";
 import { ExecuteSettingsFrame } from "../settings-frame";
 import { ImportProjects } from "../import-projects";
+import { MAC_PERMISSIONS, MacPermissionState, macReady, useMacPermissions } from "../mac-permissions";
 import { AreaWorkspace } from "../area-workspace";
 import { useExecution } from "../execution-context";
 import { FolderField } from "../folder-field";
@@ -927,9 +929,7 @@ function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
         <Switch on={view.on} label={tx("Let Execute's agents use this computer")} onChange={toggle} />
       </Row>
       {view.problem && <Hint>{view.problem}</Hint>}
-      {view.on && view.platform === "mac" && (
-        <Hint>{tx("The first time an agent uses it, macOS asks to let PacedMind use Accessibility and Screen Recording (System Settings → Privacy & Security). Allow both, then start the thread again.")}</Hint>
-      )}
+      {view.on && view.platform === "mac" && <MacPermissionRows />}
       {view.on && (
         <Row label={tx("Your browser")}>
           <span className="flex-1 text-[12.5px] text-fg3">
@@ -944,6 +944,25 @@ function ComputerUseSection({ initial }: { initial: ComputerUseView }) {
       )}
     </Section>
   );
+}
+
+/**
+ * What macOS lets PacedMind do for computer use, with a button to each switch in System Settings
+ * (src/components/mac-permissions.tsx). Without the desktop app's answer (a browser, an older build), what to allow.
+ */
+function MacPermissionRows() {
+  const tx = useTranslation();
+  const { state, ask } = useMacPermissions(true);
+  if (!state) return <Hint>{tx("Agents need PacedMind to have Accessibility and Screen Recording (System Settings → Privacy & Security). Allow both, then start the thread again.")}</Hint>;
+  return <>
+    {MAC_PERMISSIONS.map((p) => (
+      <Row key={p.kind} label={tx(p.label)}>
+        <span className="flex-1 text-[12.5px] text-fg3">{tx(p.what)}</span>
+        <MacPermissionState granted={state[p.kind]} onAsk={() => ask(p.kind)} />
+      </Row>
+    ))}
+    {!macReady(state) && <Hint>{tx("Computer use needs Accessibility and Screen Recording: without them an agent stops and asks you. Each button opens its list in System Settings: switch PacedMind on there and come back.")}</Hint>}
+  </>;
 }
 
 /**
@@ -1015,22 +1034,16 @@ function ExecuteShareSection({ initial }: { initial: ExecuteShareView }) {
             : <Button size="sm" onClick={pair} disabled={pending}>{tx("Pair a computer")}</Button>}
         </Row>
       )}
-      {pairing && (
+      {pairing?.pairCode && (
         <Hint>
-          <p className="mb-2.5">{tx("On the other computer, open Execute, click + next to an area and choose Add a computer. Enter an address below and this code, or paste the address's link. The code works once.")}</p>
-          <div className="mb-2.5 flex items-center gap-2">
-            <code className="rounded bg-input px-2.5 py-1 font-mono text-[15px] tracking-[0.15em] text-fg">{pairing.code}</code>
-            <Button size="sm" variant="ghost" onClick={() => copy(pairing.code, tx("Code"), tx)}>{tx("Copy")}</Button>
+          <p className="mb-2">{tx("Type it on the other computer: Devices → Code from another device.")}</p>
+          <div className="flex items-center gap-2">
+            <code className="select-all rounded bg-input px-2.5 py-1 font-mono text-[15px] tracking-[0.08em] text-fg">{showPairCode(pairing.pairCode)}</code>
+            <Button size="sm" variant="ghost" onClick={() => copy(pairing.pairCode!, tx("Code"), tx)}>{tx("Copy")}</Button>
           </div>
-          {pairing.links.map((l) => (
-            <div key={l.url} className="mb-1 flex items-center gap-2">
-              <code className="font-mono text-[12px] text-fg2">{new URL(l.url).host}</code>
-              {l.kind === "tailnet" && <span className="text-[11.5px] text-mut2">{tx("Tailscale")}</span>}
-              <Button size="sm" variant="ghost" onClick={() => copy(l.url, tx("Pairing link"), tx)}>{tx("Copy link")}</Button>
-            </div>
-          ))}
         </Hint>
       )}
+      {pairing && !pairing.pairCode && <Hint>{tx("This computer has no address on a private network (Wi-Fi, a LAN or Tailscale).")}</Hint>}
       {view.paired.map((c) => (
         <Row key={c.sessionId} label={c.label}>
           <span className="flex-1 truncate text-[12.5px] text-fg3">

@@ -14,6 +14,10 @@ import { LiveRefresh } from "@/components/live-refresh";
 import { GoogleCalendarPoll } from "@/components/google-calendar-poll";
 import { Approvals } from "@/components/approvals";
 import { BrowserUseAsk } from "@/components/browser-use-ask";
+import { MacPermissionsAsk } from "@/components/mac-permissions";
+import { DevicesPanelHost } from "@/components/devices-panel";
+import { TaskNoteLayout } from "@/components/task-note-layout";
+import { TaskNoteDisplayPicker } from "@/components/task-note-display-picker";
 import { RemoteStart } from "@/components/remote-start";
 import { ImportOffer } from "@/components/import-projects";
 import { CloudConnectOffer } from "@/components/cloud-connect-offer";
@@ -81,6 +85,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   const approvals = MODE === "desktop" ? approvalItems(tasks, new Set(projects.map((p) => p.id)), new Set(areas.map((a) => a.id))) : [];
   // An agent in Execute waiting for your yes to work in your own browser (computer use).
   const browserAsk = executeHere() ? (await import("@/server/execute/computer")).pendingBrowserAsk() : null;
+  // On a Mac with computer use on: Accessibility and Screen Recording, asked for once when the app opens.
+  const computerUse = MODE === "desktop" && process.platform === "darwin" && executeHere() ? (await import("@/server/execute/computer")).computerUseView() : null;
+  const macAsk = !!computerUse?.available && computerUse.on;
   // Signed in on the desktop, after the import's first offer: the agents here not yet on PacedMind Cloud's MCP server.
   const offer = MODE === "desktop" && state && deviceConfig().importOffered && !deviceConfig().cloudConnectOffered;
   const found = offer ? localTools() : null;
@@ -115,6 +122,11 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       </ModeStage>
       {approvals.length > 0 && <Approvals items={approvals} />}
       {browserAsk && <BrowserUseAsk ask={browserAsk} />}
+      {macAsk && <MacPermissionsAsk />}
+      {/* The panels the buttons at the foot of both sidebars open (sidebar-tools.tsx), and the task notes' screen choice. */}
+      <DevicesPanelHost />
+      <TaskNoteLayout />
+      <TaskNoteDisplayPicker />
       <RemoteStart devices={devices} tasks={tasks.map((t) => ({
         id: t.id, key: t.key, title: t.title, needs: t.needs, runsOn: t.deviceId ?? projects.find((p) => p.id === t.projectId)?.deviceId ?? null,
       }))} />

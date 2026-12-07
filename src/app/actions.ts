@@ -1010,6 +1010,16 @@ export async function tailscaleDisconnectAction(): Promise<Result & { view?: Tai
   return { ok: true, view: await tailscale.tailscaleStatus(), message: "Tailscale is disconnected" };
 }
 
+/** Installs Tailscale in a terminal, which opens it once it's there (launcher.ts openTailscaleInstall). */
+export async function installTailscaleAction(): Promise<Result> {
+  const refusal = await desktopRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  const { openTailscaleInstall } = await import("@/server/launcher");
+  const { terminal, error } = openTailscaleInstall();
+  if (error) return { ok: false, error };
+  return { ok: true, message: terminal ? "Installing Tailscale in a terminal" : "Download Tailscale from its page" };
+}
+
 /** Opens Tailscale's own app, which starts its service and signs in. */
 export async function openTailscaleAction(): Promise<Result> {
   const refusal = await desktopRefusal();

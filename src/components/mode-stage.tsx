@@ -4,7 +4,8 @@ import { addTransitionType, startTransition, useEffect, useRef, useState, ViewTr
 import { useTranslation } from "@/components/language";
 import { useEngine } from "@/components/execute-engine";
 import { isExecuteSettingsHref, settingsHrefFor } from "@/lib/execute-settings";
-import { MODE_SWITCH, modeOf, noteFrameDrawn, useOpenFromExecute, useRememberPlanPage, useSwitchMode } from "./mode-switch";
+import { MODE_SWITCH, modeOf, noteFrameDrawn, RELOAD_EXECUTE, useOpenFromExecute, useRememberPlanPage, useSwitchMode } from "./mode-switch";
+import { openDevices, openNoteLayout } from "./sidebar-tools";
 import { isThemePreference, setTheme } from "./theme";
 import { cx } from "./ui";
 
@@ -37,6 +38,14 @@ export function ModeStage({ sidebar, children }: { sidebar: ReactNode; children:
   );
 }
 
+/** A box the frame sent ({x, y, w, h} in its own page), in this page's coordinates; null when it isn't one. */
+function inFrame(el: HTMLIFrameElement | null, rect: unknown) {
+  const r = rect as { x?: unknown; y?: unknown; w?: unknown; h?: unknown } | null;
+  if (!el || !r || ![r.x, r.y, r.w, r.h].every((n) => typeof n === "number" && Number.isFinite(n))) return null;
+  const at = el.getBoundingClientRect();
+  return { x: at.left + (r.x as number), y: at.top + (r.y as number), w: r.w as number, h: r.h as number };
+}
+
 /** The frame, once the engine is ready (its page carries the engine's address and session). */
 function ExecuteFrame({ shown, onDrawn }: { shown: boolean; onDrawn: (drawn: boolean) => void }) {
   const engine = useEngine();
@@ -55,18 +64,29 @@ function Frame({ shown, onDrawn }: { shown: boolean; onDrawn: (drawn: boolean) =
   const go = useSwitchMode();
   const open = useOpenFromExecute();
   // The thread list asks with messages, only this frame's, from this origin: its mode switch for Plan, its gear (and
-  // any other way to its settings) for Settings, which has Execute's pages, and its light or dark switch.
+  // any other way to its settings) for Settings, which has Execute's pages, its light or dark switch, and its devices
+  // and task notes buttons, whose panels open over them (the button's box, in the frame's coordinates).
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== window.location.origin || e.source !== frame.current?.contentWindow) return;
-      const data = e.data as { pacedmind?: unknown; mode?: unknown; path?: unknown; theme?: unknown } | null;
+      const data = e.data as { pacedmind?: unknown; mode?: unknown; path?: unknown; theme?: unknown; rect?: unknown } | null;
       if (data?.pacedmind === "mode" && (data.mode === "plan" || data.mode === "execute")) go(data.mode);
       if (data?.pacedmind === "settings" && isExecuteSettingsHref(data.path)) open(settingsHrefFor(data.path));
       if (data?.pacedmind === "theme" && isThemePreference(data.theme)) setTheme(data.theme);
+      if (data?.pacedmind === "devices" || data?.pacedmind === "note-layout") {
+        const at = inFrame(frame.current, data.rect);
+        if (at) (data.pacedmind === "devices" ? openDevices : openNoteLayout)(at);
+      }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [go, open]);
+  // A pairing left for it (useExecutePairing): loaded again, it reaches the new computer and takes the pairing.
+  useEffect(() => {
+    const reload = () => frame.current?.contentWindow?.location.reload();
+    window.addEventListener(RELOAD_EXECUTE, reload);
+    return () => window.removeEventListener(RELOAD_EXECUTE, reload);
+  }, []);
   // Shown once T3's app replaced its boot screen (same origin, so its page can be read), crossfading in.
   const onLoad = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
     const el = e.currentTarget;

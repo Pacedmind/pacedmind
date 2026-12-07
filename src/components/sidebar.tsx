@@ -18,6 +18,7 @@ import { ModeSwitch } from "./mode-switch";
 import { SIDEBAR_DEFAULT, SIDEBAR_MIN, clampWidth, setSidebarLayout, toggleSidebar, useSidebarLayout } from "./sidebar-layout";
 import { cx, useAction } from "./ui";
 import { ThemeToggle } from "./theme";
+import { DevicesButton, NotesButton } from "./sidebar-tools";
 
 const NAV = (tx: Translator, assigned: boolean): { href: string; label: string; icon: IconName; count?: "inbox" | "today" | "sessions" | "assigned" }[] => ([
   { href: "/inbox", label: tx("Inbox"), icon: "inbox", count: "inbox" },
@@ -536,11 +537,13 @@ export function Sidebar({ areas: savedAreas, projects: savedProjects, counts, us
         </div>
 
         <div className="flex-1" />
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
           <Link href="/settings" className={cx(item, "flex-1 text-mut", active("/settings") && "bg-sel text-strong")}>
             <Icon name="settings" />
             <span className="flex-1">{tx("Settings")}</span>
           </Link>
+          <DevicesButton />
+          {desktop && <NotesButton />}
           <ThemeToggle />
         </div>
 

@@ -3,22 +3,20 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "@/components/language";
 import {
-  openTailscaleAction, prepareHeadlessAction, tailscaleConnectAction, tailscaleDisconnectAction,
+  installTailscaleAction, openTailscaleAction, prepareHeadlessAction, tailscaleAction, tailscaleConnectAction, tailscaleDisconnectAction,
 } from "@/app/actions";
 import { ago } from "@/lib/ago";
 import { sameComputer, type TailscaleDevice, type TailscaleView } from "@/lib/tailscale";
 import type { StartupState } from "@/lib/theme";
 import type { Device } from "@/lib/types";
 import { useExecution } from "./execution-context";
-import { Icon } from "./icons";
 import { Popover, PopoverSeparator, type Anchor } from "./popover";
-import { ToolIcon } from "./tool-icon";
 import { Button, cx, toast, useAction } from "./ui";
 
 /**
- * The header's two buttons for reaching this computer from your other devices (desktop app only): Tailscale (its
- * state, this computer and the tailnet's devices, Connect and Disconnect) and headless mode (PacedMind on in the
- * tray, without its window: desktop/main.mjs), which needs Tailscale connected.
+ * The header's two buttons for reaching this computer from your other devices (desktop app only): headless mode
+ * (PacedMind on in the tray, without its window: desktop/main.mjs), which needs Tailscale connected, and Tailscale (its
+ * state, this computer and the tailnet's devices, Connect and Disconnect, or installing it).
  */
 export function RemoteAccess() {
   const [startup, setStartup] = useState<StartupState | null>(null);
@@ -31,8 +29,8 @@ export function RemoteAccess() {
   // A browser, or an app built before these: neither button.
   if (!startup) return null;
   return <>
-    <TailscaleButton view={view} reload={reload} set={set} />
     <HeadlessButton startup={startup} onChange={setStartup} tailscale={view} reload={reload} />
+    <TailscaleButton view={view} reload={reload} set={set} />
   </>;
 }
 
@@ -82,7 +80,6 @@ export function tailscaleStateText(view: TailscaleView | null, tx: ReturnType<ty
 function TailscaleButton({ view, reload, set }: { view: TailscaleView | null; reload: () => Promise<void>; set: (v: TailscaleView) => void }) {
   const tx = useTranslation();
   const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const on = view?.state === "running";
   const label = `Tailscale: ${tailscaleStateText(view, tx)}`;
   return <>
     <button type="button" className="app-titlebar__button" aria-label={label} title={label} aria-haspopup="dialog"
@@ -91,7 +88,7 @@ function TailscaleButton({ view, reload, set }: { view: TailscaleView | null; re
         setAnchor(below(e.currentTarget, PANEL_WIDTH));
         void reload();
       }}>
-      <ToolIcon name="tailscale" size={15} className={cx(on ? "text-fg2" : "text-mut2 opacity-60")} />
+      <TailscaleMark state={view?.state ?? null} size={16} />
     </button>
     {anchor && (
       <Popover anchor={anchor} width={PANEL_WIDTH} onClose={() => setAnchor(null)}>
@@ -108,7 +105,7 @@ function TailscalePanel({ view, set, onClose }: { view: TailscaleView | null; se
   return (
     <div className="px-1 pb-1">
       <div className="flex items-center gap-2 px-1 pb-1.5 pt-1">
-        <ToolIcon name="tailscale" size={14} className="text-fg2" />
+        <TailscaleMark state={view?.state ?? null} size={14} className="text-fg2" />
         <span className="text-[13px] font-medium text-strong">{tx("Tailscale")}</span>
         <span className="ml-auto text-[12px] text-fg3">{tailscaleStateText(view, tx)}</span>
       </div>
@@ -151,14 +148,35 @@ export function TailscaleActions({ view, set }: { view: TailscaleView | null; se
     if (r.view) set(r.view);
     return r;
   });
+  // Installing happens in a terminal; once Tailscale is there, its app opens, where you sign in as usual.
+  const [installing, setInstalling] = useState(false);
+  const install = () => run(async () => {
+    const r = await installTailscaleAction();
+    if (r.ok) setInstalling(true);
+    return r;
+  });
+  useEffect(() => {
+    if (!installing) return;
+    const started = Date.now();
+    const timer = setInterval(async () => {
+      const next = await tailscaleAction().catch(() => null);
+      if (next && next.state !== "missing") {
+        setInstalling(false);
+        set(next);
+        if (next.state === "off") void openTailscaleAction();
+      } else if (Date.now() - started > 15 * 60_000) {
+        setInstalling(false);
+      }
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [installing, set]);
   return <>
     {view?.state === "running" && <Button size="sm" disabled={pending} onClick={disconnect}>{tx("Disconnect")}</Button>}
     {(view?.state === "stopped" || view?.state === "starting") && <Button size="sm" variant="primary" disabled={pending} onClick={connect}>{tx("Connect")}</Button>}
     {view?.state === "needs-login" && <Button size="sm" variant="primary" disabled={pending} onClick={connect}>{tx("Sign in to Tailscale")}</Button>}
     {view?.state === "off" && <Button size="sm" variant="primary" disabled={pending} onClick={() => run(openTailscaleAction)}>{tx("Open Tailscale")}</Button>}
     {view?.state === "missing" && (
-      <a href="https://tailscale.com/download" target="_blank" rel="noreferrer"
-        className="inline-flex h-6 items-center rounded-md border border-ctl px-2 text-[12px] text-fg2 hover:bg-hover">{tx("Install Tailscale")}</a>
+      <Button size="sm" variant="primary" disabled={pending || installing} onClick={install}>{installing ? tx("Installing…") : tx("Install Tailscale")}</Button>
     )}
   </>;
 }
@@ -192,6 +210,50 @@ export function TailscaleDeviceList({ view, computers }: { view: TailscaleView; 
   );
 }
 
+/** Tailscale's T, the middle row and the bottom middle dot of its three by three, in the order it lights up. */
+const T_DOTS = [3, 4, 5, 7];
+
+/**
+ * Tailscale's mark as its nine dots: the T lit while it's connected, all faint otherwise, and a wave through them
+ * while it connects (globals.css, .ts-mark).
+ */
+export function TailscaleMark({ state, size = 16, className }: { state: TailscaleView["state"] | null; size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden
+      className={cx("ts-mark", state === "running" && "ts-mark--on", state === "starting" && "ts-mark--busy", className)}>
+      {Array.from({ length: 9 }, (_, i) => {
+        const t = T_DOTS.indexOf(i);
+        return (
+          <circle key={i} cx={4 + (i % 3) * 8} cy={4 + Math.floor(i / 3) * 8} r={2.7} fill="currentColor"
+            className={cx("ts-mark__dot", t >= 0 && "ts-mark__dot--t")}
+            style={{ "--dot-delay": `${Math.max(t, 0) * 60}ms`, "--wave-delay": `${((i % 3) + Math.floor(i / 3)) * 120}ms` } as React.CSSProperties} />
+        );
+      })}
+    </svg>
+  );
+}
+
+/**
+ * Headless mode: a window while it's off; on, the window goes and a dot stays with rings going out from it, PacedMind
+ * running for your other devices without its window (globals.css, .headless-mark).
+ */
+export function HeadlessMark({ on, size = 16 }: { on: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden className={cx("headless-mark", on && "headless-mark--on")}>
+      <g className="headless-mark__window">
+        <rect x="2" y="4" width="20" height="16" rx="3" />
+        <path d="M2 9h20" />
+      </g>
+      <g className="headless-mark__live">
+        <circle className="headless-mark__ring" cx="12" cy="12" r="2.2" strokeWidth={1.2} />
+        <circle className="headless-mark__ring headless-mark__ring--late" cx="12" cy="12" r="2.2" strokeWidth={1.2} />
+        <circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none" />
+      </g>
+    </svg>
+  );
+}
+
 const HEADLESS_WIDTH = 300;
 
 /** Headless mode: asks before the window closes, and only once Tailscale is connected; on, it's turned off here too. */
@@ -221,14 +283,14 @@ function HeadlessButton({ startup, onChange, tailscale, reload }: {
     return { ok: true };
   });
   return <>
-    <button type="button" className={cx("app-titlebar__button", startup.headless && "bg-sel text-strong")} aria-label={label} title={label}
+    <button type="button" className={cx("app-titlebar__button", startup.headless && "text-fg2")} aria-label={label} title={label}
       aria-pressed={startup.headless} aria-haspopup="dialog"
       onClick={(e) => {
         if (anchor) return setAnchor(null);
         setAnchor(below(e.currentTarget, HEADLESS_WIDTH));
         void reload();
       }}>
-      <Icon name="server" size={15} />
+      <HeadlessMark on={startup.headless} size={18} />
     </button>
     {anchor && (
       <Popover anchor={anchor} width={HEADLESS_WIDTH} onClose={() => setAnchor(null)}>

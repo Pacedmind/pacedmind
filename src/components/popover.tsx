@@ -15,15 +15,17 @@ export const anchorOf = (el: Element): Anchor => {
 
 /**
  * A floating panel rendered into document.body, so scrolling containers (like the sidebar) can't clip it.
- * Opens to the right of the anchor and stays inside the viewport, scrolling when it is taller than the window
- * (a phone). Closes on a click or touch outside, Escape, resize or scroll.
+ * Opens to the right of the anchor, or above it (`above`, for the buttons at the foot of the sidebar), and stays
+ * inside the viewport, scrolling when it is taller than the window (a phone). Closes on a click or touch outside,
+ * Escape, resize or scroll.
  */
-export function Popover({ anchor, onClose, children, width = 232, className }: {
+export function Popover({ anchor, onClose, children, width = 232, className, above = false }: {
   anchor: Anchor;
   onClose: () => void;
   children: ReactNode;
   width?: number;
   className?: string;
+  above?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null);
@@ -32,6 +34,12 @@ export function Popover({ anchor, onClose, children, width = 232, className }: {
     const place = () => {
       const h = ref.current?.offsetHeight ?? 0;
       const w = Math.min(width, window.innerWidth - 16);
+      if (above) {
+        // Its bottom edge just over the anchor, its left edge with the anchor's.
+        const left = Math.max(8, Math.min(anchor.x, window.innerWidth - w - 8));
+        setPos({ left, top: Math.max(8, anchor.y - h - 6), width: w, maxHeight: Math.max(120, anchor.y - 14) });
+        return;
+      }
       let left = anchor.x + (anchor.w ?? 0) + 6;
       if (left + w > window.innerWidth - 8) left = Math.max(8, anchor.x - w - 6);
       const top = Math.max(8, Math.min(anchor.y, window.innerHeight - h - 8));
@@ -42,7 +50,7 @@ export function Popover({ anchor, onClose, children, width = 232, className }: {
     const ro = new ResizeObserver(place);
     if (ref.current) ro.observe(ref.current);
     return () => ro.disconnect();
-  }, [anchor, width]);
+  }, [anchor, width, above]);
 
   useEffect(() => {
     // Pointer, not mouse: Safari on a phone sends no mouse events for a tap on something that isn't clickable.

@@ -6,6 +6,14 @@ export type TaskNotesState = { count: number; visible: boolean; ok?: boolean; er
 /** Whether the desktop app starts with the computer (in the tray), and whether it runs headless (desktop/main.mjs). */
 export type StartupState = { atLogin: boolean; headless: boolean; mac: boolean };
 
+/**
+ * A macOS permission computer use needs (accessibility, screen), or one that spares you macOS's prompts while agents
+ * work (disk: Full Disk Access; apps: App Management, for updating or replacing apps in Applications).
+ */
+export type MacPermission = "accessibility" | "screen" | "disk" | "apps";
+/** Whether PacedMind has each; null when macOS doesn't say (App Management never does). */
+export type MacPermissions = { accessibility: boolean; screen: boolean; disk: boolean | null; apps: boolean | null };
+
 export const THEME_STORAGE_KEY = "pacedmind-theme";
 
 declare global {
@@ -17,6 +25,9 @@ declare global {
       setTheme: (theme: Theme, preference?: ThemePreference) => void;
       /** The system's folder dialog (desktop/preload.cjs); missing in a browser and in apps built before it. */
       pickFolder?: (near?: string | null) => Promise<string | null>;
+      /** macOS: what PacedMind may do for computer use (desktop/mac-permissions.mjs); null elsewhere, missing in older builds. */
+      macPermissions?: () => Promise<MacPermissions | null>;
+      requestMacPermission?: (kind: MacPermission) => Promise<MacPermissions | null>;
       /** Independent, always-on-top task notes; missing in older desktop builds. */
       floatTask?: (id: number, scope: string, createdAt: string) => Promise<boolean | { ok: boolean; error?: string }>;
       closeTaskNote?: () => Promise<boolean>;

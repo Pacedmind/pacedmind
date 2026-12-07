@@ -7,7 +7,8 @@ import { createPortal } from "react-dom";
 import type { NoteFill, NoteDisplay, NoteLayoutChange, NoteLayoutSettings, NoteRegion, NoteWorkspace } from "@/lib/task-note-workspace";
 import { spacePreviews, spaceRegions } from "@/lib/task-note-preview";
 import { Icon } from "./icons";
-import { Popover, type Anchor } from "./popover";
+import { Popover } from "./popover";
+import { OPEN_NOTE_LAYOUT, useOpenedAt } from "./sidebar-tools";
 import { Button, cx } from "./ui";
 import { NoteColorPicker } from "./task-note-colors";
 
@@ -25,7 +26,6 @@ const groups = (tx: Translator): { value: NoteLayoutSettings["group"]; label: st
 export function TaskNoteLayout() {
   const tx = useTranslation();
   const supported = useSyncExternalStore(subscribeDesktop, () => !!window.pacedMindDesktop?.taskNoteLayout, () => false);
-  const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [workspace, setWorkspace] = useState<NoteWorkspace | null>(null);
   const [displayId, setDisplayId] = useState("");
   const [error, setError] = useState("");
@@ -33,7 +33,16 @@ export function TaskNoteLayout() {
   const serial = useRef(Promise.resolve());
   const sequence = useRef(0);
   const settled = useRef(0);
-  const trigger = useRef<HTMLButtonElement>(null);
+  async function read() {
+    setError("");
+    const result = await window.pacedMindDesktop?.taskNoteLayout?.().catch(() => null);
+    if (!result?.workspace) { setError(tx("Couldn't load the layout. Try again.")); return; }
+    setWorkspace(result.workspace);
+    const { displays, defaultDisplay } = result.workspace;
+    setDisplayId(displays.find(d => d.id === defaultDisplay)?.id ?? displays.find(d => d.openCount)?.id ?? displays[0]?.id ?? "");
+  }
+  // Opened from the task notes' button at the foot of a sidebar (a right-click there: sidebar-tools.tsx).
+  const [anchor, closeLayout] = useOpenedAt(OPEN_NOTE_LAYOUT, () => void read());
   useEffect(() => {
     if (!anchor && !editor) return;
     let active = true;
@@ -45,14 +54,6 @@ export function TaskNoteLayout() {
     }, 2000);
     return () => { active = false; clearInterval(timer); };
   }, [anchor, editor]);
-  async function read() {
-    setError("");
-    const result = await window.pacedMindDesktop?.taskNoteLayout?.().catch(() => null);
-    if (!result?.workspace) { setError(tx("Couldn't load the layout. Try again.")); return; }
-    setWorkspace(result.workspace);
-    const { displays, defaultDisplay } = result.workspace;
-    setDisplayId(displays.find(d => d.id === defaultDisplay)?.id ?? displays.find(d => d.openCount)?.id ?? displays[0]?.id ?? "");
-  }
   function update(change: NoteLayoutChange) {
     const version = ++sequence.current;
     setError("");
@@ -73,11 +74,7 @@ export function TaskNoteLayout() {
   const set = (settings: Partial<NoteLayoutSettings>) => update({ displayId, settings });
   if (!supported) return null;
   return <>
-    <button ref={trigger} type="button" className="app-titlebar__button" title={tx("Layout")} aria-label={tx("Task note layout")} aria-haspopup="dialog" aria-expanded={!!anchor || editor}
-      onClick={e => { if (anchor) { setAnchor(null); return; } const r = e.currentTarget.getBoundingClientRect(); setAnchor({ x: r.left - 6, y: r.bottom + 4 }); void read(); }}>
-      <Icon name="appWindow" size={15} />
-    </button>
-    {anchor && <Popover anchor={anchor} width={330} onClose={() => setAnchor(null)} className="p-4">
+    {anchor && <Popover above anchor={anchor} width={330} onClose={closeLayout} className="p-4">
       <div className="mb-3 text-[13px] font-medium text-strong">{tx("Layout")}</div>
       {!workspace && !error && <p className="text-[12px] text-mut">{tx("Loading…")}</p>}
       {display && <div className="flex flex-col gap-3.5 text-[12px] text-fg2">
@@ -99,14 +96,14 @@ export function TaskNoteLayout() {
             </span>{({ grid: tx("Grid"), columns: tx("Columns"), rows: tx("Rows") })[value]}</button>)}
         </div></div>
         <div className="flex items-center gap-2">
-          <Button onClick={() => { setAnchor(null); setEditor(true); }}><Icon name="pen" size={13} />{tx("Arrange spaces")}</Button>
+          <Button onClick={() => { closeLayout(); setEditor(true); }}><Icon name="pen" size={13} />{tx("Arrange spaces")}</Button>
           <Button onClick={() => update({ displayId, rearrange: true })}>{tx("Rearrange cards")}</Button>
         </div>
         <div className="flex flex-col gap-2"><span>{tx("Group by")}</span><div role="group" aria-label={tx("Group task notes")} className="flex flex-wrap gap-1.5">
           {groups(tx).map(g => <button key={g.value} type="button" aria-label={tx("Group by {0}", [g.label])} aria-pressed={display.settings.group === g.value}
             onClick={() => set({ group: g.value, regions: {} })} className={cx("rounded-md border px-2.5 py-1.5 text-[11px]", display.settings.group === g.value ? "border-line-strong bg-sel text-strong" : "border-line2 text-mut hover:bg-hover")}>{g.label}</button>)}
         </div></div>
-        {!!display.groups.length && <button type="button" aria-label={tx("Edit arrangement preview")} title={tx("Edit these spaces")} onClick={() => { setAnchor(null); setEditor(true); }} className="relative h-20 overflow-hidden rounded-md border border-line2 bg-bg">
+        {!!display.groups.length && <button type="button" aria-label={tx("Edit arrangement preview")} title={tx("Edit these spaces")} onClick={() => { closeLayout(); setEditor(true); }} className="relative h-20 overflow-hidden rounded-md border border-line2 bg-bg">
           {display.groups.map(g => <span key={g.key} className="absolute overflow-hidden rounded border border-line2 bg-panel p-1.5 text-left text-[10px] text-mut" style={{ left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.width * 100}%`, height: `${g.height * 100}%` }}>{["project", "area"].includes(display.settings.group) ? g.name : tx(g.name)} <span className="text-fg2">{g.count}</span></span>)}
         </button>}
         <label className="flex items-center justify-between gap-3">{tx("Order")}<select aria-label={tx("Order task notes")} className={field} value={display.settings.order} onChange={e => set({ order: e.target.value as NoteLayoutSettings["order"] })}>
@@ -124,7 +121,7 @@ export function TaskNoteLayout() {
       </div>}
       {error && <p role="alert" className="mt-3 text-[12px] text-danger">{tx.generated(error)}</p>}
     </Popover>}
-    {editor && display && <SpacesEditor display={display} error={error} update={update} onClose={() => { setEditor(false); trigger.current?.focus(); }} />}
+    {editor && display && <SpacesEditor display={display} error={error} update={update} onClose={() => setEditor(false)} />}
   </>;
 }
 

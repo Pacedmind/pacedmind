@@ -5,6 +5,7 @@ import { deviceConfig, updateDevice } from "@/server/device";
 import { MODE } from "@/server/supabase";
 import { computerAccessProblem } from "@/server/computer-access";
 import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
+import { pairCode } from "@/lib/pair-code";
 import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients } from "./engine";
 
 /**
@@ -196,16 +197,24 @@ export async function shareView(): Promise<ExecuteShareView> {
   }
 }
 
-/** A pairing code and, for each address here, the link your other computer pastes into Execute. */
+/**
+ * A pairing code: the one code the other computer types (pair-code.ts: this computer's tailnet address when it has
+ * one, else its first LAN address, with the port and T3's code), and for each address here the link to paste.
+ * Turns sharing on first when it's off.
+ */
 export async function pairingLinks(): Promise<ExecutePairing> {
+  if (!deviceConfig().executeShare?.on) await setShare(true);
   const want = deviceConfig().executeShare;
-  if (!want?.on || !share.server) throw new Error("Turn on Other computers first.");
+  if (!want?.on || !share.server) throw new Error(share.problem ?? "Execute here isn't open to your other computers yet. Try again in a moment.");
   // No label of its own: the session it makes then carries the name the other computer gives.
   const issued = await issuePairingCode();
+  const addresses = shareAddresses();
+  const best = addresses.find((a) => a.kind === "tailnet") ?? addresses[0];
   return {
     id: issued.id,
     code: issued.credential,
+    pairCode: best ? pairCode(best.address, want.port, issued.credential) : null,
     expiresAt: issued.expiresAt,
-    links: shareAddresses().map((a) => ({ ...a, url: `http://${a.address}:${want.port}/pair#token=${encodeURIComponent(issued.credential)}` })),
+    links: addresses.map((a) => ({ ...a, url: `http://${a.address}:${want.port}/pair#token=${encodeURIComponent(issued.credential)}` })),
   };
 }

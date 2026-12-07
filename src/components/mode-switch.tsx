@@ -82,6 +82,22 @@ export function useOpenFromExecute() {
   return useCallback((href: string) => router.push(href, { transitionTypes: [MODE_SWITCH] }), [router]);
 }
 
+// A pairing with another computer, left for Execute's frame the same way (the fork's usePendingPairing in
+// PacedMindAddComputer.tsx, which takes it when the frame loads): `host` is its origin, `pairingCode` T3's code.
+const EXECUTE_PAIRING = "pacedmind:execute:pairing";
+/** Asks Execute's frame to load again (mode-stage.tsx), so it reaches a computer just added and takes the pairing. */
+export const RELOAD_EXECUTE = "pacedmind:reload-execute";
+
+/** Pairs Execute here with another computer from the code it shows (the devices panel), and switches to Execute. */
+export function useExecutePairing() {
+  const router = useRouter();
+  return useCallback((pairing: { host: string; pairingCode: string }) => {
+    sessionStorage.setItem(EXECUTE_PAIRING, JSON.stringify(pairing));
+    window.dispatchEvent(new Event(RELOAD_EXECUTE));
+    navigate(router, "/execute");
+  }, [router]);
+}
+
 // A page of Execute's app left for its frame, the same way as a task (the fork's startPacedMindBridge in pacedmind.ts).
 const EXECUTE_OPEN = "pacedmind:execute-open";
 

@@ -22,6 +22,15 @@ contextBridge.exposeInMainWorld("pacedMindDesktop", {
   pickFolder(near) {
     return ipcRenderer.invoke("pacedmind:pick-folder", typeof near === "string" ? near : null);
   },
+  // macOS: what PacedMind may do for computer use (Accessibility, Screen Recording, Full Disk Access, App Management),
+  // and asking for one.
+  macPermissions() {
+    return ipcRenderer.invoke("pacedmind:mac-permissions");
+  },
+  requestMacPermission(kind) {
+    if (["accessibility", "screen", "disk", "apps"].includes(kind)) return ipcRenderer.invoke("pacedmind:request-mac-permission", kind);
+    return Promise.resolve(null);
+  },
   floatTask(id, scope, createdAt) {
     return ipcRenderer.invoke("pacedmind:float-task", id, scope, createdAt);
   },

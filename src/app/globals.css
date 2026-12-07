@@ -31,6 +31,8 @@
   --color-danger-hover: #351b18;
   --color-danger-line: #4a2b28;
   --color-danger-fg: #e8a39b;
+  /* Muted green, only for a permission PacedMind has (src/components/mac-permissions.tsx). */
+  --color-ok: #7ab68a;
   --font-sans: var(--font-geist-sans), system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
@@ -76,6 +78,7 @@ html[data-theme="light"] {
   --color-danger-hover: #ffe3dd;
   --color-danger-line: #e8b9b2;
   --color-danger-fg: #9e332b;
+  --color-ok: #2e7445;
   --color-claude: #c2603e;
   --color-codex: #4f5fd9;
   --shadow-popover: 0 16px 48px rgb(24 24 30 / 0.16);
@@ -274,6 +277,75 @@ html[data-note-size="large"] .task-note-content h1 { font-size: 20px; }
   .brand-wordmark__tail,
   .brand-wordmark__letter {
     animation: none;
+  }
+}
+
+/* Tailscale's nine dots in the header (remote-access.tsx): its T lit while connected, every dot faint when not, and a
+   wave through them while it connects. */
+.ts-mark__dot {
+  opacity: 0.3;
+  transition: opacity 260ms ease-out var(--dot-delay, 0ms);
+}
+.ts-mark--on .ts-mark__dot--t {
+  opacity: 1;
+}
+.ts-mark--busy .ts-mark__dot {
+  animation: ts-wave 1.4s ease-in-out var(--wave-delay, 0ms) infinite;
+}
+@keyframes ts-wave {
+  0%, 100% { opacity: 0.3; }
+  35% { opacity: 1; }
+}
+
+/* Headless mode in the header (remote-access.tsx): the window, and once it's on, the window gone and PacedMind still
+   there for your other devices, a dot with rings going out from it. */
+.headless-mark__window,
+.headless-mark__live {
+  transform-box: view-box;
+  transform-origin: center;
+  transition: opacity 320ms ease-out, transform 320ms ease-out;
+}
+.headless-mark__live {
+  opacity: 0;
+  transform: scale(0.6);
+}
+.headless-mark--on .headless-mark__window {
+  opacity: 0;
+  transform: scale(1.25);
+}
+.headless-mark--on .headless-mark__live {
+  opacity: 1;
+  transform: scale(1);
+}
+.headless-mark__ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+.headless-mark--on .headless-mark__ring {
+  animation: headless-ping 2.4s ease-out infinite;
+}
+.headless-mark--on .headless-mark__ring--late {
+  animation-delay: 1.2s;
+}
+@keyframes headless-ping {
+  from { opacity: 0.8; transform: scale(1); }
+  to { opacity: 0; transform: scale(4.5); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-mark__dot,
+  .headless-mark__window,
+  .headless-mark__live {
+    transition: none;
+  }
+  .ts-mark--busy .ts-mark__dot,
+  .headless-mark--on .headless-mark__ring {
+    animation: none;
+  }
+  .headless-mark--on .headless-mark__ring:not(.headless-mark__ring--late) {
+    opacity: 0.5;
+    transform: scale(2.6);
   }
 }
 

@@ -94,7 +94,10 @@ export interface BrowserAsk {
 export interface ExecutePairing {
   /** The code's id in T3 (ExecuteShareView.codes), gone once it's used. */
   id: string;
+  /** T3's own code, which goes with an address. */
   code: string;
+  /** The one code the other computer types (pair-code.ts), or null when this computer has no private address. */
+  pairCode: string | null;
   expiresAt: string;
   links: { address: string; kind: "lan" | "tailnet"; url: string }[];
 }

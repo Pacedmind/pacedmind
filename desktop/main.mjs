@@ -9,6 +9,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { createComputerOverlay } from "./computer-overlay.mjs";
+import { macPermissions, requestMacPermission } from "./mac-permissions.mjs";
 import { createTaskWindows } from "./task-windows.mjs";
 import { nodeExecutable } from "./node-executable.mjs";
 import { registerTaskNoteControls } from "./task-note-controls.mjs";
@@ -342,6 +343,10 @@ ipcMain.handle("pacedmind:set-headless", (event, on) => {
   setHeadless(on);
   return startupState();
 });
+
+// What macOS lets PacedMind do for computer use, and asking for one (desktop/mac-permissions.mjs).
+ipcMain.handle("pacedmind:mac-permissions", (event) => (fromPlanner(event) ? macPermissions() : null));
+ipcMain.handle("pacedmind:request-mac-permission", (event, kind) => (fromPlanner(event) ? requestMacPermission(kind) : null));
 
 const wordmark = fs.readFileSync(path.join(SERVER_DIR, "public", "brand", "pacedmind-wordmark.png")).toString("base64");
 const loadingArrows = ["back", "forward"].map((direction) => `<button disabled aria-label="${tx(direction === "back" ? "Go back" : "Go forward")}" style="-webkit-app-region:no-drag;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;background:none;color:inherit;opacity:0.3"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate(${direction === "back" ? 180 : 0}deg)"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>`).join("");
