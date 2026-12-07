@@ -2,7 +2,7 @@ import "server-only";
 import { calendarDetails, type CalendarDetails } from "@/lib/calendar-sync";
 import type { CalendarConnectionRow } from "@/lib/google-calendar";
 import type { NoteDisplays, TaskNoteInput, TaskNoteRequest } from "@/lib/task-notes";
-import type { ExecutePairRequest, ExecuteShareReport, ExecuteThreadAreas } from "@/lib/execute";
+import type { ExecuteNetworkMember, ExecutePairRequest, ExecuteShareReport, ExecuteThreadAreas } from "@/lib/execute";
 import { localNoteDisplays, publishNoteDisplays } from "../task-note-displays";
 import { checkedModelSelection, modelSelectionOf } from "@/lib/agent-models";
 import crypto from "node:crypto";
@@ -893,6 +893,12 @@ export async function listExecutePairRequests(): Promise<ExecutePairRequest[]> {
 }
 
 export async function answerExecutePairRequest() {}
+
+export async function listExecuteNetwork(): Promise<ExecuteNetworkMember[]> {
+  return [];
+}
+
+export async function setExecuteNetworkActive() {}
 
 /** Folders asked of other computers: there are none without an account. */
 export async function createFolderRequest(): Promise<FolderRequest> {

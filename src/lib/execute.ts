@@ -59,6 +59,11 @@ export interface ExecuteShareView {
   paired: { sessionId: string; label: string; connected: boolean; lastConnectedAt: string | null; issuedAt: string; expiresAt: string }[];
   /** Pairing codes handed out and not used yet. */
   codes: { id: string; expiresAt: string }[];
+  /**
+   * Your computers' network (execute/pairing.ts), with an account: whether this computer takes part (its switch),
+   * whether it's in it yet (one pairing through the account brings it in), and the others in it, by name.
+   */
+  network: { on: boolean; member: boolean; others: string[] } | null;
 }
 
 /**
@@ -170,6 +175,8 @@ export interface ExecutePairRequest {
   fromDeviceId: string;
   publicKey: string;
   freshCode: boolean;
+  /** Whether both computers were in the account's network when it was asked: then it's answered without asking you. */
+  network: boolean;
   requestedAt: string;
   expiresAt: string;
   status: ExecutePairStatus;
@@ -187,6 +194,14 @@ export interface ExecuteAccountComputer {
   origins: string[] | null;
   /** Whether asking it takes a two-factor code you haven't entered in the last few minutes. */
   needsCode: boolean;
+  /** Whether it and this computer are both in your computers' network: Execute pairs with it by itself. */
+  network: boolean;
+}
+
+/** One computer in the account's network for Execute (execute_network): whether it takes part, by its own switch. */
+export interface ExecuteNetworkMember {
+  deviceId: string;
+  active: boolean;
 }
 
 /** What became of asking a computer for its Execute (GET /api/execute/pair?id=). */

@@ -1335,10 +1335,10 @@ index 540514e98f..235c96acff 100644
      </Empty>
 diff --git a/apps/web/src/components/sidebar/PacedMindAccountComputers.tsx b/apps/web/src/components/sidebar/PacedMindAccountComputers.tsx
 new file mode 100644
-index 0000000000..a6159203b7
+index 0000000000..08754aca04
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindAccountComputers.tsx
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,288 @@
 +// PacedMind: your other computers, from your PacedMind account (/api/execute/computers), in Execute's Run on menus.
 +// One that shares its Execute pairs in a click: this computer asks it through the account (/api/execute/pair), it
 +// answers by its own setting for requests from elsewhere (or you allow it there), and the pairing goes on as Add a
@@ -1358,6 +1358,8 @@ index 0000000000..a6159203b7
 +  origins: string[] | null;
 +  /** Whether asking it takes a two-factor code not entered in the last few minutes. */
 +  needsCode: boolean;
++  /** Whether it and this computer are in your computers' network: this frame pairs with it by itself (PacedMindNetwork). */
++  network?: boolean;
 +}
 +
 +let computers: AccountComputer[] = [];
@@ -1390,14 +1392,15 @@ index 0000000000..a6159203b7
 +};
 +const read = () => computers;
 +
-+/** The account's other computers not paired here yet. Looks again when a menu showing them opens. */
-+export function useAccountComputers(): AccountComputer[] {
-+  const list = useSyncExternalStore(subscribe, read, read);
-+  const { environments } = useEnvironments();
-+  useEffect(() => {
-+    void load();
-+  }, []);
-+  const paired = new Set(
++/** The account's other computers, looked at again now. */
++export async function accountComputersNow(): Promise<AccountComputer[]> {
++  await load(true);
++  return computers;
++}
++
++/** The origins this frame is paired with (its environments' addresses). */
++export function pairedOrigins(environments: ReadonlyArray<{ displayUrl?: string | null }>): Set<string> {
++  return new Set(
 +    environments.flatMap((e) => {
 +      try {
 +        return e.displayUrl ? [new URL(e.displayUrl).origin] : [];
@@ -1406,6 +1409,16 @@ index 0000000000..a6159203b7
 +      }
 +    }),
 +  );
++}
++
++/** The account's other computers not paired here yet. Looks again when a menu showing them opens. */
++export function useAccountComputers(): AccountComputer[] {
++  const list = useSyncExternalStore(subscribe, read, read);
++  const { environments } = useEnvironments();
++  useEffect(() => {
++    void load();
++  }, []);
++  const paired = pairedOrigins(environments);
 +  return list.filter((c) => !(c.origins ?? []).some((o) => paired.has(o)));
 +}
 +
@@ -1423,7 +1436,7 @@ index 0000000000..a6159203b7
 +  | { at: "pairing" }
 +  | { at: "failed"; note: string };
 +
-+async function post<T>(body: object): Promise<T> {
++export async function post<T>(body: object): Promise<T> {
 +  const response = await fetch("/api/execute/pair", {
 +    method: "POST",
 +    headers: { "content-type": "application/json" },
@@ -2515,6 +2528,135 @@ index 0000000000..2a44694bfe
 +    </div>
 +  );
 +}
+diff --git a/apps/web/src/components/sidebar/PacedMindNetwork.tsx b/apps/web/src/components/sidebar/PacedMindNetwork.tsx
+new file mode 100644
+index 0000000000..f315df7710
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindNetwork.tsx
+@@ -0,0 +1,123 @@
++// PacedMind: your computers' network. Once two of your computers paired through your PacedMind account (with a
++// two-factor code, or allowed on the other one), both are in the account's network, as is every computer that pairs
++// with one of them later. This frame pairs by itself with each computer in it that it isn't paired with yet: it asks
++// that computer through the account (/api/execute/pair), which answers without asking you, and pairs as Add a
++// computer does. One at a time; a computer that didn't answer is left alone for a while. PacedMind lets the frame
++// reach the network's addresses beforehand (its pairing.ts, syncNetwork); one it couldn't yet takes a reload of the
++// frame, done while it isn't shown, after which it asks again.
++
++import { useEffect, useRef } from "react";
++
++import { connectPairing } from "../../connection/onboarding";
++import { isPacedMindSettings } from "../../pacedmind";
++import { useEnvironments } from "../../state/environments";
++import { useAtomCommand } from "../../state/use-atom-command";
++import { toastManager } from "../ui/toast";
++import { type AccountComputer, accountComputersNow, pairedOrigins, post } from "./PacedMindAccountComputers";
++
++const LOOK_MS = 30_000;
++const FIRST_LOOK_MS = 8_000;
++const AGAIN_MS = 10 * 60_000;
++const ANSWER_MS = 3 * 60_000;
++
++type Answer =
++  | { state: "waiting"; asks: boolean }
++  | { state: "sent"; url: string; name: string }
++  | { state: "refused" | "expired" | "failed"; note: string };
++
++const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
++
++/** Asks a computer of the network for its pairing link: null when it refused, or didn't answer in time. */
++async function askFor(computer: AccountComputer, stopped: () => boolean): Promise<string | null> {
++  const asked = await post<{ id?: string }>({ ask: computer.id });
++  if (!asked.id) return null;
++  const until = Date.now() + ANSWER_MS;
++  while (!stopped() && Date.now() < until) {
++    await sleep(2_000);
++    const answer = await post<Answer>({ answer: asked.id });
++    if (answer.state === "waiting") continue;
++    return answer.state === "sent" ? answer.url : null;
++  }
++  void post({ withdraw: asked.id }).catch(() => {});
++  return null;
++}
++
++/** Whether nobody sees this frame now (PacedMind shows Plan, or its window is hidden): a reload goes unnoticed. */
++const unseen = () =>
++  document.visibilityState === "hidden" || !!window.frameElement?.closest("[inert]");
++
++/** Pairs with your network's computers by itself. Mounted once, with the thread list. */
++export function useNetworkPairing() {
++  const { environments, isReady } = useEnvironments();
++  const connect = useAtomCommand(connectPairing, { reportFailure: false });
++  const latest = useRef({ environments, isReady, connect });
++  useEffect(() => {
++    latest.current = { environments, isReady, connect };
++  });
++
++  useEffect(() => {
++    if (isPacedMindSettings) return;
++    let stopped = false;
++    let busy = false;
++    let reloadUnseen = false;
++    const left = new Map<string, number>();
++
++    const look = async () => {
++      if (stopped || busy) return;
++      if (reloadUnseen) {
++        if (unseen()) window.location.reload();
++        return;
++      }
++      if (!latest.current.isReady) return;
++      busy = true;
++      try {
++        const paired = pairedOrigins(latest.current.environments);
++        const next = (await accountComputersNow()).find(
++          (c) =>
++            c.network &&
++            c.online &&
++            !!c.origins?.length &&
++            !c.origins.some((o) => paired.has(o)) &&
++            (left.get(c.id) ?? 0) <= Date.now(),
++        );
++        if (!next || stopped) return;
++        left.set(next.id, Date.now() + AGAIN_MS);
++        const url = await askFor(next, () => stopped);
++        if (!url || stopped) return;
++        const reach = await fetch("/api/execute/remotes", {
++          method: "POST",
++          headers: { "content-type": "application/json" },
++          body: JSON.stringify({ address: url }),
++        });
++        if (!reach.ok) return;
++        const { added } = (await reach.json()) as { added?: boolean };
++        if (added) {
++          // A new address: the frame reaches it once it loads again, then asks for a fresh link.
++          left.delete(next.id);
++          reloadUnseen = true;
++          return;
++        }
++        const result = await latest.current.connect({ pairingUrl: url });
++        if (result._tag === "Failure") return;
++        left.delete(next.id);
++        toastManager.add({
++          type: "success",
++          title: `Connected to ${next.name}`,
++          description: "Your computers in the network connect to each other by themselves.",
++        });
++      } catch {
++        // Looked again later.
++      } finally {
++        busy = false;
++      }
++    };
++
++    const first = window.setTimeout(() => void look(), FIRST_LOOK_MS);
++    const timer = window.setInterval(() => void look(), LOOK_MS);
++    return () => {
++      stopped = true;
++      window.clearTimeout(first);
++      window.clearInterval(timer);
++    };
++  }, []);
++}
 diff --git a/apps/web/src/components/sidebar/PacedMindNewThread.tsx b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
 new file mode 100644
 index 0000000000..d1dc62a363
@@ -3185,10 +3327,10 @@ index 0000000000..d1dc62a363
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..ad7dc7ccd6
+index 0000000000..6fcd09c17e
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,649 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working or settled shelves. A thread's menu (right-click,
 +// or its "…") is T3's own (pin, rename, mark unread, copy, archive, delete…); renaming happens in the row. A thread belongs to the area its T3 project
@@ -3204,8 +3346,10 @@ index 0000000000..ad7dc7ccd6
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import {
 +  resolveEnvironmentMachineKind,
++  type EnvironmentId,
 +  type EnvironmentMachineKind,
 +  type ScopedThreadRef,
++  type ThreadId,
 +} from "@t3tools/contracts";
 +import { useRouter } from "@tanstack/react-router";
 +import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, PinIcon } from "lucide-react";
@@ -3215,7 +3359,8 @@ index 0000000000..ad7dc7ccd6
 +import { useScratchProject } from "../../hooks/useScratchProject";
 +import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
 +import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
-+import { threadEnvironment } from "../../state/threads";
++import { appAtomRegistry } from "../../rpc/atomRegistry";
++import { threadEnvironment, threadFamilies } from "../../state/threads";
 +import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 +import { toastManager } from "../ui/toast";
 +import { cn } from "~/lib/utils";
@@ -3235,6 +3380,7 @@ index 0000000000..ad7dc7ccd6
 +import { SidebarChromeFooter, SidebarChromeHeader } from "./SidebarChrome";
 +import { SidebarThreadHeader } from "./SidebarThreadHeader";
 +import { usePendingPairing } from "./PacedMindAddComputer";
++import { useNetworkPairing } from "./PacedMindNetwork";
 +import {
 +  NewThreadInArea,
 +  useMachineLabel,
@@ -3457,6 +3603,7 @@ index 0000000000..ad7dc7ccd6
 +  const { isMobile, setOpenMobile } = useSidebar();
 +  const { plan, reload } = usePlan();
 +  usePendingPairing();
++  useNetworkPairing();
 +  const areas = plan?.areas ?? null;
 +  const links = plan?.links ?? [];
 +  const projects = useProjects();
@@ -3564,6 +3711,28 @@ index 0000000000..ad7dc7ccd6
 +    ];
 +    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- isScratch and machineLabel follow projects and environments.
 +  }, [areas, links, projects, threads, delegatedUnderParent, query, primaryEnvironmentId]);
++
++  // The engine leaves idle sub-threads out of its thread list (T3's omitIdleSubagents) and serves them per thread
++  // family: read the family of each thread the list shows, as T3's thread view reads the open one's, so a thread's
++  // sub-threads are under it on every computer, not only after it was opened.
++  const shownRefs = JSON.stringify(
++    groups.flatMap((group) =>
++      !query && collapsed[group.key]
++        ? []
++        : (expanded[group.key] || query ? group.threads : group.threads.slice(0, FIRST_ROWS)).map(
++            (thread) => [thread.environmentId, thread.id],
++          ),
++    ),
++  );
++  useEffect(() => {
++    const refs = JSON.parse(shownRefs) as Array<[EnvironmentId, ThreadId]>;
++    const releases = refs.map(([environmentId, threadId]) =>
++      threadFamilies.mount(appAtomRegistry, environmentId, threadId),
++    );
++    return () => {
++      for (const release of releases) release();
++    };
++  }, [shownRefs]);
 +
 +  // Where this computer's own threads are, for the account's other computers.
 +  useEffect(() => {

@@ -25,6 +25,10 @@ The **Devices** button at the foot of the sidebar, next to **Settings** (in Plan
 
 Both computers must reach each other over Wi-Fi, a LAN or Tailscale. When this computer is on Tailscale, the code uses its Tailscale address.
 
+Signed in to PacedMind Cloud, your computers also connect through your account: Execute's **Run on** menu offers them, and connecting one takes a current two-factor code, or your answer on the other computer, as its settings for requests from elsewhere say. Two computers connected this way are in your computers' network, and so is every computer that later connects with one of them. From then on, Execute on each computer in the network connects to every other one by itself, in both directions, without a code and without asking you. Each computer in it keeps Execute open to your other computers.
+
+**Settings → General → Execute on your other computers → All your computers** shows which computers this one is connected with, and its switch takes this computer out of the network or back in. A computer whose **From elsewhere** is **Refuse** still refuses, and a computer signed out of PacedMind leaves the network.
+
 ## Header buttons
 
 * **Headless mode**: the window closes and PacedMind keeps running in the tray or menu bar, for your other devices. It needs Tailscale connected.

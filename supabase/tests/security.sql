@@ -1627,6 +1627,10 @@ begin
   out := out || '27 execute-pair restrictive policies=' || n || ' (want 3)' || E'\n';
   select count(*) into n from pg_class where oid = 'public.execute_pair_requests'::regclass and relrowsecurity;
   out := out || '27b execute-pair RLS=' || n || ' (want 1)' || E'\n';
+  select count(*) into n from pg_policies where schemaname = 'public' and tablename = 'execute_network' and permissive = 'RESTRICTIVE';
+  out := out || '28 execute-network restrictive policies=' || n || ' (want 2)' || E'\n';
+  select count(*) into n from pg_class where oid = 'public.execute_network'::regclass and relrowsecurity;
+  out := out || '28b execute-network RLS=' || n || ' (want 1)' || E'\n';
   raise exception E'RESULTS (rolled back)\n%', out;
 end
 $test$;

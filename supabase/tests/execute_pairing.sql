@@ -8,7 +8,7 @@ declare
   mac uuid := gen_random_uuid(); pc uuid := gen_random_uuid(); third uuid := gen_random_uuid();
   agent uuid := gen_random_uuid(); client uuid := gen_random_uuid();
   now_s bigint := extract(epoch from now())::bigint;
-  request uuid; second uuid; n integer; i integer; r record; bad jsonb;
+  request uuid; second uuid; third_req uuid; n integer; i integer; r record; bad jsonb; yes boolean;
   mac_claims text; pc_claims text; pc_fresh text; third_claims text; web_fresh text; agent_claims text;
   share jsonb := '{"port": 4790, "addresses": ["100.101.102.103", "192.168.1.20"]}';
   pairing text := repeat('A', 120);
@@ -193,6 +193,98 @@ begin
   if (select fresh_code from public.execute_pair_requests where id = second) then raise exception 'fresh_code was not the database''s'; end if;
   reset role;
 
+  -- The network: the pairing sent above came with a fresh code, so both computers are in it.
+  delete from public.execute_pair_requests where user_id = account and status = 'pending';
+  update public.devices set remote_code = true where id = mac;
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  select count(*) into n from public.execute_network where device_id in (mac, pc) and active;
+  if n <> 2 then raise exception 'A pairing with a fresh code didn''t bring both computers into the network (%)', n; end if;
+  select count(*) into n from public.execute_network where device_id = third;
+  if n <> 0 then raise exception 'A computer that never paired is in the network'; end if;
+  begin
+    insert into public.execute_network(device_id) values (third);
+    raise exception 'A computer was put into the network directly';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.execute_network set joined_at = now() - interval '1 year' where device_id = mac;
+    raise exception 'A network row''s other columns changed';
+  exception when insufficient_privilege then null; end;
+  update public.execute_network set active = false where device_id = pc;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'A computer stepped another out of the network'; end if;
+  reset role;
+
+  -- Within the network a computer asks without a code, and the request says so; outside it, not.
+  perform set_config('request.jwt.claims', pc_claims, true);
+  set local role authenticated;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into second;
+  select network, fresh_code into r from public.execute_pair_requests where id = second;
+  if not r.network or r.fresh_code then raise exception 'A request within the network wasn''t marked so'; end if;
+  update public.execute_pair_requests set status = 'withdrawn' where id = second;
+  -- Stepping out: no more asking without a code, until it steps back in.
+  update public.execute_network set active = false where device_id = pc;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'A computer couldn''t step out of the network'; end if;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'A computer that stepped out asked without a code';
+  exception when insufficient_privilege then null; end;
+  update public.execute_network set active = true where device_id = pc;
+  reset role;
+  perform set_config('request.jwt.claims', third_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'A computer outside the network asked without a code';
+  exception when insufficient_privilege then null; end;
+  reset role;
+
+  -- A pairing the computer sent by itself to a request without a code doesn't bring anyone in; one you allowed there does.
+  update public.devices set remote_code = false where id = mac;
+  perform set_config('request.jwt.claims', third_claims, true);
+  set local role authenticated;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into third_req;
+  if (select network from public.execute_pair_requests where id = third_req) then raise exception 'Marked within the network from outside'; end if;
+  reset role;
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  update public.execute_pair_requests set status = 'sent', sealed = pairing where id = third_req;
+  select count(*) into n from public.execute_network where device_id = third;
+  if n <> 0 then raise exception 'A pairing sent without a code or your answer joined the network'; end if;
+  reset role;
+  perform set_config('request.jwt.claims', third_claims, true);
+  set local role authenticated;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into third_req;
+  begin
+    update public.execute_pair_requests set status = 'withdrawn', approved = true where id = third_req;
+    raise exception 'The computer asking said it was allowed';
+  exception when insufficient_privilege then null; end;
+  reset role;
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  update public.execute_pair_requests set status = 'sent', sealed = pairing, approved = true where id = third_req;
+  select count(*) into n from public.execute_network where device_id = third and active;
+  if n <> 1 then raise exception 'A pairing you allowed didn''t bring the computer into the network'; end if;
+  select private.in_network(pc, third) into yes;
+  if not yes then raise exception 'Two computers of the network aren''t in it together'; end if;
+  reset role;
+
+  -- A computer signed out is out of the network; an agent sees none of it.
+  update public.devices set revoked_at = now() where id = third;
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  select private.in_network(pc, third) into yes;
+  if yes then raise exception 'A computer signed out is still in the network'; end if;
+  reset role;
+  update public.devices set revoked_at = null where id = third;
+  perform set_config('request.jwt.claims', agent_claims, true);
+  set local role authenticated;
+  select count(*) into n from public.execute_network;
+  if n <> 0 then raise exception 'An agent read the network'; end if;
+  reset role;
+  update public.devices set remote_code = true where id = mac;
+
   -- Which areas a computer's threads are under: only that computer says, and only ids.
   perform set_config('request.jwt.claims', mac_claims, true);
   set local role authenticated;
@@ -236,6 +328,8 @@ begin
   set local role authenticated;
   select count(*) into n from public.execute_pair_requests;
   if n <> 0 then raise exception 'Cross-account request read'; end if;
+  select count(*) into n from public.execute_network;
+  if n <> 0 then raise exception 'Cross-account network read'; end if;
   reset role;
 end $test$;
 rollback;

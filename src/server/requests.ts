@@ -9,7 +9,7 @@ import {
 import { deviceConfig, deviceFor, revokeAllSessionTokens, thisPlatform, updateDevice } from "./device";
 import { approvals, clearApprovals, handledRequests, type Approval, type ApprovalFrom } from "./approval-store";
 import { pendingFolderApprovals, syncFolderRequests } from "./folder-requests";
-import { pendingPairApprovals, publishShare, syncPairRequests } from "./execute/pairing";
+import { pendingPairApprovals, publishShare, syncNetwork, syncPairRequests } from "./execute/pairing";
 import { APP_VERSION, deviceIdFor, runsHere, toolsHere } from "./devices";
 import { missingFrom } from "@/lib/needs";
 import { changesProblem, requestChanges } from "./ops";
@@ -301,8 +301,9 @@ export async function syncDevice(): Promise<void> {
     g.__pacedmindSeen = now;
   }
 
-  // Where this computer shares its Execute, within seconds of it changing.
+  // Where this computer shares its Execute, within seconds of it changing; and its part in your computers' network.
   await publishShare(d.deviceId!);
+  await syncNetwork(d.deviceId!).catch((e) => console.error("[organizer] Execute network", e));
 
   // Nothing new for this computer while the account's data hasn't changed (and isn't due a look anyway).
   const { version } = await accountVersion(state.user.id);

@@ -194,10 +194,12 @@ function namer(others: { name: string; platform: string }[]) {
 export async function shareView(): Promise<ExecuteShareView> {
   const want = deviceConfig().executeShare;
   const engine = engineStatus();
+  // The network's part lives with the pairing through the account, which imports this module.
+  const network = await import("./pairing").then((m) => m.networkView()).catch(() => null);
   const base = {
     on: !!want?.on, port: want?.port ?? null, addresses: shareAddresses(),
     engine: engine.state, problem: share.problem ?? (engine.state === "failed" ? engine.detail : null),
-    listening: !!share.server,
+    listening: !!share.server, network,
   };
   try {
     const { clients, codes } = engine.state === "ready" ? await pairedClients() : { clients: [], codes: [] };

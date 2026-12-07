@@ -8,11 +8,14 @@ import { computerAccessProblem } from "@/server/computer-access";
 import { readAuthState, supabase } from "@/server/supabase";
 import { STEP_UP_REFUSED, codeFreshUntil, refusedStepUp, verifyCode } from "@/server/step-up";
 import { handledPairRequests, pairApprovals, type PairApproval } from "@/server/approval-store";
+import { deviceConfig, updateDevice } from "@/server/device";
 import { deviceOnline, type RemoteStart } from "@/lib/types";
 import {
-  executeShareOf, type ExecuteAccountComputer, type ExecutePairAnswer, type ExecutePairRequest,
+  executeShareOf, type ExecuteAccountComputer, type ExecuteNetworkMember, type ExecutePairAnswer, type ExecutePairRequest,
+  type ExecuteShareView,
 } from "@/lib/execute";
-import { isPrivateAddress, pairingLinks, sharedAt } from "./share";
+import { addExecuteRemote, remoteOrigin } from "./remotes";
+import { isPrivateAddress, pairingLinks, setShare, sharedAt } from "./share";
 
 /*
  * Execute on your other computers, through the account. A computer that shares its Execute (share.ts) says where in
@@ -23,6 +26,12 @@ import { isPrivateAddress, pairingLinks, sharedAt } from "./share";
  * key the asking computer made for this request and keeps in memory: X25519, HKDF-SHA256 and AES-256-GCM, bound to the
  * request's id. Anyone else who can read the row (the database, a backup) learns nothing they can use. The asking
  * computer then pairs as Add a computer does, and its frame keeps the session T3 gives it.
+ *
+ * Your computers' network (execute_network) makes one such pairing enough: one sent for a request with a fresh code, or
+ * one you allowed on the computer asked, brings both computers into it (the database decides). Its computers then
+ * share their Execute, ask each other without a code and answer each other without asking you, and Execute's frame
+ * on each pairs by itself with every other one (the fork's PacedMindNetwork.tsx). A computer whose requests from
+ * elsewhere are off still refuses; each one takes part while its own switch is on (Settings → General).
  */
 
 const g = globalThis as typeof globalThis & {
@@ -32,6 +41,8 @@ const g = globalThis as typeof globalThis & {
   __pacedmindSharePublished?: { deviceId: string; key: string; at: number };
   __pacedmindShareFailedAt?: number;
   __pacedmindPairSyncFailed?: boolean;
+  /** When this computer last looked at the network (syncNetwork). */
+  __pacedmindNetworkAt?: number;
 };
 const asked = () => (g.__pacedmindPairAsked ??= new Map());
 
@@ -80,11 +91,12 @@ const signInFirst = "Sign in to PacedMind Cloud to use your other computers.";
  */
 export async function accountComputers(): Promise<ExecuteAccountComputer[]> {
   if (!(await usesCloud())) return [];
-  const [devices, shares, me, state] = await Promise.all([
+  const [devices, shares, me, state, members] = await Promise.all([
     repo.listDevices(), repo.listExecuteShares().catch(() => ({} as Awaited<ReturnType<typeof repo.listExecuteShares>>)),
-    thisDevice(), readAuthState(),
+    thisDevice(), readAuthState(), networkMembers(),
   ]);
   const fresh = (codeFreshUntil(state) ?? 0) > Date.now();
+  const together = inNetworkWith(members, me.id);
   const latest = new Map<string, (typeof devices)[number]>();
   for (const d of devices) {
     if (d.revokedAt || d.id === me.id) continue;
@@ -100,7 +112,8 @@ export async function accountComputers(): Promise<ExecuteAccountComputer[]> {
     return {
       id: d.id, name: d.name, platform: d.platform, online: deviceOnline(d),
       origins: share ? share.addresses.map((a) => `http://${a}:${share.port}`) : null,
-      needsCode: d.remoteCode && !fresh,
+      needsCode: d.remoteCode && !fresh && !together(d.id),
+      network: together(d.id),
     };
   }).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
@@ -123,7 +136,8 @@ export async function askToPair(deviceId: string, code: string | null): Promise<
     return { error: `${device.name} doesn't take requests from elsewhere. Change that there, in Settings → Computers.` };
   }
   const given = !!code?.trim();
-  if (device.remoteCode || given) {
+  const together = inNetworkWith(await networkMembers(), me.id)(device.id);
+  if (given || (device.remoteCode && !together)) {
     const problem = await stepUp(code);
     if (problem) return { error: problem, needCode: true };
   }
@@ -131,7 +145,9 @@ export async function askToPair(deviceId: string, code: string | null): Promise<
   const pair = crypto.generateKeyPairSync("x25519");
   try {
     const r = await repo.createExecutePairRequest(deviceId, rawPublic(pair.publicKey).toString("base64url"));
-    asked().set(r.id, { key: pair.privateKey, deviceId, name: device.name, asks: device.remoteStart === "ask", at: Date.now() });
+    asked().set(r.id, {
+      key: pair.privateKey, deviceId, name: device.name, asks: device.remoteStart === "ask" && !r.network, at: Date.now(),
+    });
     return { id: r.id };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -224,8 +240,8 @@ export async function publishShare(deviceId: string) {
 
 type Settings = { remoteStart: RemoteStart; remoteCode: boolean };
 
-/** Hands out a pairing code, sealed to the asking computer's key. */
-async function send(r: { id: string; publicKey: string }): Promise<string | null> {
+/** Hands out a pairing code, sealed to the asking computer's key; `approved` when you allowed it here. */
+async function send(r: { id: string; publicKey: string }, approved = false): Promise<string | null> {
   const at = sharedAt();
   if (!at) {
     await repo.answerExecutePairRequest(r.id, "refused", { note: "Execute on your other computers is off there" });
@@ -233,7 +249,7 @@ async function send(r: { id: string; publicKey: string }): Promise<string | null
   }
   try {
     const pairing = await pairingLinks();
-    await repo.answerExecutePairRequest(r.id, "sent", { sealed: seal(r.id, r.publicKey, { code: pairing.code, ...at }) });
+    await repo.answerExecutePairRequest(r.id, "sent", { sealed: seal(r.id, r.publicKey, { code: pairing.code, ...at }), approved });
     return null;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
@@ -242,15 +258,21 @@ async function send(r: { id: string; publicKey: string }): Promise<string | null
   }
 }
 
-/** Decides one request by this computer's settings, as for a session asked from elsewhere (requests.ts). */
+/**
+ * Decides one request by this computer's settings, as for a session asked from elsewhere (requests.ts). One from a
+ * computer of your network (the database says so) needs no code and doesn't ask you, while this computer takes part.
+ */
 async function handle(r: ExecutePairRequest, settings: Settings) {
   const refuse = (note: string) => repo.answerExecutePairRequest(r.id, "refused", { note });
   if (!sharedAt()) return refuse("Execute on your other computers is off there");
   if (settings.remoteStart === "off") return refuse("Taking requests from elsewhere is off there");
-  if (!r.freshCode && settings.remoteCode !== false) return refuse("That computer takes requests from elsewhere only with a two-factor code");
+  const together = r.network && networkOn();
+  if (!together && !r.freshCode && settings.remoteCode !== false) {
+    return refuse("That computer takes requests from elsewhere only with a two-factor code");
+  }
   const from = await repo.getDevice(r.fromDeviceId);
   if (!from || from.revokedAt) return refuse("The computer asking isn't signed in to PacedMind anymore");
-  if (settings.remoteStart === "auto") return void (await send(r));
+  if (together || settings.remoteStart === "auto") return void (await send(r));
   pairApprovals().set(r.id, {
     id: r.id, fromDeviceId: r.fromDeviceId, name: from.name, requestedAt: Date.parse(r.requestedAt), expiresAt: Date.parse(r.expiresAt),
   } satisfies PairApproval);
@@ -297,11 +319,87 @@ export async function approvePair(id: string): Promise<{ ok: boolean; error?: st
   if (!a || a.expiresAt <= Date.now()) return { ok: false, error: "That request expired. Ask again from the other computer." };
   const [r] = await repo.listExecutePairRequests({ ids: [id] });
   if (!r || r.status !== "pending") return { ok: false, error: "That request was withdrawn." };
-  const problem = await send(r);
+  const problem = await send(r, true);
   return problem ? { ok: false, error: problem } : { ok: true, message: `${a.name} can use Execute here now` };
 }
 
 export async function refusePair(id: string) {
   pairApprovals().delete(id);
   await repo.answerExecutePairRequest(id, "refused", { note: "Refused on the computer" }).catch(() => {});
+}
+
+/* ---------- your computers' network ---------- */
+
+/** Whether this computer takes part in the network once it's in it (its own switch). */
+const networkOn = () => deviceConfig().executeNetwork !== false;
+
+/** The account's network: who is in it and takes part. Empty without an account, or a database from before it. */
+async function networkMembers(): Promise<ExecuteNetworkMember[]> {
+  if (!(await usesCloud())) return [];
+  return repo.listExecuteNetwork().catch(() => []);
+}
+
+/** Whether a computer and this one (`here`) are both in the network and take part, this one by its switch too. */
+function inNetworkWith(members: ExecuteNetworkMember[], here: string) {
+  const active = new Set(members.filter((m) => m.active).map((m) => m.deviceId));
+  const mine = !!here && networkOn() && active.has(here);
+  return (id: string) => mine && id !== here && active.has(id);
+}
+
+/**
+ * Keeps this computer's part in the network, once a minute from the loop (requests.ts): its row says what its switch
+ * does; while it takes part it shares its Execute, so the others reach it, and lets its Execute frame reach theirs
+ * (remotes.ts), so the frame pairs with them without loading again.
+ */
+export async function syncNetwork(here: string, force = false) {
+  const now = Date.now();
+  if (!force && g.__pacedmindNetworkAt && now - g.__pacedmindNetworkAt < 60_000) return;
+  g.__pacedmindNetworkAt = now;
+  let members: ExecuteNetworkMember[];
+  try {
+    members = await repo.listExecuteNetwork();
+  } catch {
+    return; // A database from before the network.
+  }
+  const mine = members.find((m) => m.deviceId === here);
+  if (!mine) return;
+  const on = networkOn();
+  if (mine.active !== on) await repo.setExecuteNetworkActive(here, on).catch((e) => console.error("[organizer] Execute network", e));
+  if (!on) return;
+  if (!deviceConfig().executeShare?.on) await setShare(true);
+  const shares = await repo.listExecuteShares().catch(() => ({} as Awaited<ReturnType<typeof repo.listExecuteShares>>));
+  for (const m of members) {
+    const share = m.active && m.deviceId !== here ? shares[m.deviceId] : undefined;
+    for (const address of share?.addresses ?? []) {
+      const origin = remoteOrigin(`http://${address}:${share!.port}`);
+      if (origin) {
+        try {
+          addExecuteRemote(origin);
+        } catch { /* not an address after all */ }
+      }
+    }
+  }
+}
+
+/** Takes part in the network or steps out (Settings → General), at once. */
+export async function setNetwork(on: boolean) {
+  updateDevice({ executeNetwork: on });
+  const here = deviceConfig().deviceId;
+  if (here && (await usesCloud())) await syncNetwork(here, true);
+}
+
+/** What Settings shows of the network: null without an account or before the database has it. */
+export async function networkView(): Promise<ExecuteShareView["network"]> {
+  if (!(await usesCloud())) return null;
+  const here = deviceConfig().deviceId ?? "";
+  let members: ExecuteNetworkMember[];
+  try {
+    members = await repo.listExecuteNetwork();
+  } catch {
+    return null;
+  }
+  const devices = new Map((await repo.listDevices().catch(() => [])).filter((d) => !d.revokedAt).map((d) => [d.id, d.name]));
+  const others = [...new Set(members.filter((m) => m.active && m.deviceId !== here && devices.has(m.deviceId))
+    .map((m) => devices.get(m.deviceId)!))].sort((a, b) => a.localeCompare(b));
+  return { on: networkOn(), member: members.some((m) => m.deviceId === here), others };
 }

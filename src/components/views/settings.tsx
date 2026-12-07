@@ -10,7 +10,7 @@ import {
   connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
-  executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteShareAction, setTailscaleAtStartAction, unpairExecuteAction,
+  executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteNetworkAction, setExecuteShareAction, setTailscaleAtStartAction, unpairExecuteAction,
 } from "@/app/actions";
 import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import { showPairCode } from "@/lib/pair-code";
@@ -1002,6 +1002,11 @@ function ExecuteShareSection({ initial }: { initial: ExecuteShareView }) {
     if (!on) setPairing(null);
     return r;
   });
+  const network = (on: boolean) => run(async () => {
+    const r = await setExecuteNetworkAction(on);
+    if (r.view) setView(r.view);
+    return r;
+  });
   const pair = () => run(async () => {
     const r = await pairExecuteAction();
     if (r.pairing) setPairing(r.pairing);
@@ -1026,6 +1031,23 @@ function ExecuteShareSection({ initial }: { initial: ExecuteShareView }) {
         <Switch on={view.on} label={tx("Let your other computers use Execute here")} onChange={toggle} />
       </Row>
       {view.on && view.problem && <Hint>{view.problem}</Hint>}
+      {view.on && view.network && (
+        <Row label={tx("All your computers")}>
+          <span className="flex-1 text-[12.5px] text-fg3">
+            {!view.network.on
+              ? tx("Each computer pairs on its own")
+              : !view.network.member
+                ? tx("Joins once you connect it with one of your computers")
+                : view.network.others.length
+                  ? tx("Connected with {0}", [view.network.others.join(", ")])
+                  : tx("Waiting for your other computers")}
+          </span>
+          <Switch on={view.network.on} label={tx("Connect with all your computers by itself")} onChange={network} />
+        </Row>
+      )}
+      {view.on && view.network?.on && (
+        <Hint>{tx("Connect two of your computers once, from Execute's Run on menu with a two-factor code or allowed on the other computer, and they're in your computers' network: from then on every computer in it connects to every other by itself, both ways. A computer signed out of PacedMind leaves it.")}</Hint>
+      )}
       {view.on && view.listening && (
         <Row label={tx("Pair")}>
           <span className="flex-1 text-[12.5px] text-fg3">{pairing ? tx("Waiting for the other computer…") : tx("A code for one computer, for five minutes")}</span>

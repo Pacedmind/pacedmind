@@ -2540,5 +2540,14 @@
   "Some of them couldn't be signed out. Try again.": "Części z nich nie udało się wylogować. Spróbuj ponownie.",
   "Let {0} use Execute here?": "Pozwolić {0} używać tu Execute?",
   "{0} asks to run Execute's threads on this computer, with its agents, folders and apps, for 30 days. Allow it only if you asked from there.": "{0} prosi o uruchamianie wątków Execute na tym komputerze, z jego agentami, folderami i aplikacjami, przez 30 dni. Pozwól tylko, jeśli prosisz stamtąd.",
-  "Let it in": "Wpuść"
+  "Let it in": "Wpuść",
+  "All your computers": "Wszystkie Twoje komputery",
+  "Each computer pairs on its own": "Każdy komputer paruje się osobno",
+  "Joins once you connect it with one of your computers": "Dołączy, gdy połączysz go z jednym z Twoich komputerów",
+  "Connected with {0}": "Połączony z: {0}",
+  "Waiting for your other computers": "Czeka na inne Twoje komputery",
+  "Connect with all your computers by itself": "Łącz się sam ze wszystkimi Twoimi komputerami",
+  "Connect two of your computers once, from Execute's Run on menu with a two-factor code or allowed on the other computer, and they're in your computers' network: from then on every computer in it connects to every other by itself, both ways. A computer signed out of PacedMind leaves it.": "Połącz raz dwa swoje komputery, z menu „Uruchom na” w Wykonaniu, z kodem dwuetapowym albo po zgodzie na drugim komputerze, a trafią do sieci Twoich komputerów: od tej pory każdy komputer w niej łączy się sam z każdym innym, w obie strony. Komputer wylogowany z PacedMind z niej wychodzi.",
+  "Connecting with your computers": "Łączę z Twoimi komputerami",
+  "Out of your computers' network": "Poza siecią Twoich komputerów"
 }

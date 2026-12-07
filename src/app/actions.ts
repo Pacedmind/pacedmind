@@ -918,8 +918,25 @@ export async function setExecuteShareAction(on: boolean): Promise<Result & { vie
   if (refusal) return { ok: false, error: refusal };
   if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
   const { setShare, shareView } = await import("@/server/execute/share");
+  // Your computers' network needs this computer shared: closing it steps out of the network too, opening it back in.
+  updateDevice({ executeNetwork: on });
   await setShare(on);
   return done({ ok: true, message: on ? "Your other computers can pair with this one" : "Closed to your other computers", view: await shareView() });
+}
+
+/** Takes part in your computers' network (pairing with every one of them by itself) or steps out. */
+export async function setExecuteNetworkAction(on: boolean): Promise<Result & { view?: ExecuteShareView }> {
+  const refusal = await shareRefusal();
+  if (refusal) return { ok: false, error: refusal };
+  if (typeof on !== "boolean") return { ok: false, error: "Unknown setting" };
+  const { setNetwork } = await import("@/server/execute/pairing");
+  const { shareView } = await import("@/server/execute/share");
+  try {
+    await setNetwork(on);
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+  return done({ ok: true, message: on ? "Connecting with your computers" : "Out of your computers' network", view: await shareView() });
 }
 
 /** A one-time code (five minutes) and the links to paste on the other computer. */

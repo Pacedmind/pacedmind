@@ -4,7 +4,7 @@ import type { CalendarConnectionRow } from "@/lib/google-calendar";
 import { noteDisplaysOf, type NoteDisplays, type TaskNoteInput, type TaskNoteRequest } from "@/lib/task-notes";
 import {
   executeShareOf, executeThreadAreasOf,
-  type ExecutePairRequest, type ExecutePairStatus, type ExecuteShareReport, type ExecuteThreadAreas,
+  type ExecuteNetworkMember, type ExecutePairRequest, type ExecutePairStatus, type ExecuteShareReport, type ExecuteThreadAreas,
 } from "@/lib/execute";
 import { checkedModelSelection, modelSelectionOf, modelCatalogOf } from "@/lib/agent-models";
 import crypto from "node:crypto";
@@ -1193,7 +1193,7 @@ export async function saveExecuteShare(deviceId: string, share: ExecuteShareRepo
 
 const toPairRequest = (r: Row): ExecutePairRequest => ({
   id: String(r.id), deviceId: String(r.device_id), fromDeviceId: String(r.from_device_id), publicKey: String(r.public_key),
-  freshCode: r.fresh_code === true, requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
+  freshCode: r.fresh_code === true, network: r.network === true, requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
   status: String(r.status) as ExecutePairStatus, sealed: s(r.sealed), note: s(r.note),
 });
 
@@ -1214,13 +1214,31 @@ export async function listExecutePairRequests(
   return many(await q.order("requested_at", { ascending: false }).limit(50)).map(toPairRequest);
 }
 
-/** The answer, once: the computer asked sends, refuses or lets it expire; the computer asking withdraws. */
+/**
+ * The answer, once: the computer asked sends, refuses or lets it expire; the computer asking withdraws. `approved` says
+ * you allowed it on the computer asked, which (as a fresh code does) brings both into the account's network.
+ */
 export async function answerExecutePairRequest(
-  id: string, status: Exclude<ExecutePairStatus, "pending">, extra: { sealed?: string; note?: string | null } = {},
+  id: string, status: Exclude<ExecutePairStatus, "pending">, extra: { sealed?: string; note?: string | null; approved?: boolean } = {},
 ) {
   const db = await accountDb();
   check(await db.from("execute_pair_requests")
-    .update({ status, sealed: extra.sealed ?? null, note: extra.note?.slice(0, 500) ?? null }).eq("id", id).eq("status", "pending"));
+    .update({
+      status, sealed: extra.sealed ?? null, note: extra.note?.slice(0, 500) ?? null, ...(extra.approved ? { approved: true } : {}),
+    }).eq("id", id).eq("status", "pending"));
+}
+
+/** The account's computers in its network for Execute (execute_network). */
+export async function listExecuteNetwork(): Promise<ExecuteNetworkMember[]> {
+  const db = await accountDb();
+  return many(await db.from("execute_network").select("device_id, active"))
+    .map((r) => ({ deviceId: String(r.device_id), active: r.active === true }));
+}
+
+/** This computer takes part in the network or steps out (the database takes it from its own sign-in only). */
+export async function setExecuteNetworkActive(deviceId: string, active: boolean) {
+  const db = await accountDb();
+  check(await db.from("execute_network").update({ active }).eq("device_id", deviceId));
 }
 
 /* ---------- folders asked of a computer (folder-requests.ts) ---------- */

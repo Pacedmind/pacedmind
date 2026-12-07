@@ -82,6 +82,11 @@ export interface DeviceConfig {
    */
   executeShare?: { on: boolean; port: number };
   /**
+   * Your computers' network for Execute (execute/pairing.ts): whether this computer takes part once it's in it, pairing
+   * by itself with the others in it and answering them without asking. On unless switched off here (false).
+   */
+  executeNetwork?: boolean;
+  /**
    * Computer use for Execute's agents (execute/computer.ts): Cua Driver, downloaded into the data folder, given to
    * every Claude and Codex thread there to see the screen and use this computer's apps without asking. On unless
    * switched off here (false); where Execute runs, the driver downloads by itself.
