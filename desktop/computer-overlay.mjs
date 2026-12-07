@@ -4,7 +4,7 @@ import { createWindowTracker } from "./window-tracker.mjs";
 
 /**
  * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a black edge
- * shading into each window it works in, with a thin line of the agent's color round it and a brighter arc going round,
+ * shading into each window it works in, with a thin arc of the agent's color going round it,
  * cut away wherever another window lies on top. When the agent looks at the whole
  * desktop, or works in a window that fills a screen, the same edge runs along that screen's edges. On Windows it
  * follows those windows as they move, minimize or go behind others (window-tracker.mjs).
@@ -36,12 +36,12 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .fade{position:fixed;inset:0;opacity:0;transition:opacity ${FADE_MS}ms ease}
 .on .fade{opacity:1}
 .cover{position:absolute;inset:0}
-.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 80%,transparent),inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 48px 22px rgba(0,0,0,.86),inset 0 0 170px 64px rgba(0,0,0,.55)}
-.ring{position:absolute;border-radius:8px;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 6s linear infinite}
+.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 48px 22px rgba(0,0,0,.86),inset 0 0 170px 64px rgba(0,0,0,.55)}
+.ring{position:absolute;border-radius:8px;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 270deg,color-mix(in srgb,var(--c) 35%,transparent) 320deg,var(--c) 357deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 6s linear infinite}
 .edge{display:none;position:absolute;inset:0}
 .edge.show{display:block}
-.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 80%,transparent),inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
-.arc{position:absolute;inset:0;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
+.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
+.arc{position:absolute;inset:0;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 270deg,color-mix(in srgb,var(--c) 35%,transparent) 320deg,var(--c) 357deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
 @keyframes spin{to{--a:360deg}}
 @media (prefers-reduced-motion:reduce){.arc,.ring{animation:none}}
 </style></head><body><div class="fade"><div id="wins"></div><div class="edge" id="edge"><div class="shade"></div><div class="arc"></div></div></div>
