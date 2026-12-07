@@ -1629,10 +1629,10 @@ index 0000000000..08754aca04
 +export const refreshAccountComputers = () => void load(true);
 diff --git a/apps/web/src/components/sidebar/PacedMindAddComputer.tsx b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
 new file mode 100644
-index 0000000000..8d04674fc6
+index 0000000000..bd9c2962fc
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,176 @@
 +// PacedMind: pairing with another of your computers, as T3's "Add environment" does (connectPairing), from the code
 +// its PacedMind shows (Devices → Show pairing code: the address, the port and T3's code in one), a pairing link, or
 +// an address and T3's code (PacedMindAccountComputers.tsx, for the account's computers).
@@ -1657,6 +1657,15 @@ index 0000000000..8d04674fc6
 +}
 +
 +const isLink = (text: string) => /[#?]token=/.test(text);
++
++/**
++ * Whether this page can reach an address now: PacedMind put it in the page's Content Security Policy when the page
++ * loaded. One PacedMind added since (by hand, or for your computers' network) takes a reload of the frame.
++ */
++export const reachableNow = (origin: string): boolean => {
++  const remotes = window.__PACEDMIND__?.remotes;
++  return remotes === undefined || remotes.includes(origin);
++};
 +
 +function usePair() {
 +  const connect = useAtomCommand(connectPairing, { reportFailure: false });
@@ -1703,7 +1712,7 @@ index 0000000000..8d04674fc6
 +    };
 +    const pairing: Pairing =
 +      "code" in target ? { host: origin, ...(pairingCode ? { pairingCode } : {}) } : target;
-+    if (added) {
++    if (added || !reachableNow(origin)) {
 +      // The frame reaches the new address only once it loads again.
 +      window.sessionStorage.setItem(PENDING, JSON.stringify(pairing));
 +      window.location.reload();
@@ -2530,17 +2539,17 @@ index 0000000000..2a44694bfe
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindNetwork.tsx b/apps/web/src/components/sidebar/PacedMindNetwork.tsx
 new file mode 100644
-index 0000000000..f315df7710
+index 0000000000..b44c198afa
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNetwork.tsx
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,124 @@
 +// PacedMind: your computers' network. Once two of your computers paired through your PacedMind account (with a
 +// two-factor code, or allowed on the other one), both are in the account's network, as is every computer that pairs
 +// with one of them later. This frame pairs by itself with each computer in it that it isn't paired with yet: it asks
 +// that computer through the account (/api/execute/pair), which answers without asking you, and pairs as Add a
 +// computer does. One at a time; a computer that didn't answer is left alone for a while. PacedMind lets the frame
-+// reach the network's addresses beforehand (its pairing.ts, syncNetwork); one it couldn't yet takes a reload of the
-+// frame, done while it isn't shown, after which it asks again.
++// reach the network's addresses beforehand (its pairing.ts, syncNetwork); one this page couldn't reach as it loaded
++// takes a reload of the frame, done while it isn't shown, after which it asks again.
 +
 +import { useEffect, useRef } from "react";
 +
@@ -2550,6 +2559,7 @@ index 0000000000..f315df7710
 +import { useAtomCommand } from "../../state/use-atom-command";
 +import { toastManager } from "../ui/toast";
 +import { type AccountComputer, accountComputersNow, pairedOrigins, post } from "./PacedMindAccountComputers";
++import { reachableNow } from "./PacedMindAddComputer";
 +
 +const LOOK_MS = 30_000;
 +const FIRST_LOOK_MS = 8_000;
@@ -2626,8 +2636,8 @@ index 0000000000..f315df7710
 +          body: JSON.stringify({ address: url }),
 +        });
 +        if (!reach.ok) return;
-+        const { added } = (await reach.json()) as { added?: boolean };
-+        if (added) {
++        const { added, origin } = (await reach.json()) as { added?: boolean; origin?: string };
++        if (added || (origin && !reachableNow(origin))) {
 +          // A new address: the frame reaches it once it loads again, then asks for a fresh link.
 +          left.delete(next.id);
 +          reloadUnseen = true;
@@ -5652,10 +5662,10 @@ index ad04d04d29..f759e27ff5 100644
        context.authGateState.status !== "authenticated" &&
        context.authGateState.status !== "hosted-static"
 diff --git a/apps/web/src/vite-env.d.ts b/apps/web/src/vite-env.d.ts
-index 63f7cca9cb..da5338c857 100644
+index 63f7cca9cb..4de6d5a1de 100644
 --- a/apps/web/src/vite-env.d.ts
 +++ b/apps/web/src/vite-env.d.ts
-@@ -26,6 +26,14 @@ interface ImportMeta {
+@@ -26,6 +26,16 @@ interface ImportMeta {
  declare global {
    interface Window {
      desktopBridge?: DesktopBridge;
@@ -5666,6 +5676,8 @@ index 63f7cca9cb..da5338c857 100644
 +      readonly token: string;
 +      /** This computer's name in PacedMind, which pairing gives the computers it pairs with. */
 +      readonly computer?: string;
++      /** The other computers' addresses this page may reach (its Content Security Policy's), as it loaded. */
++      readonly remotes?: readonly string[];
 +    };
      /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
      t3dev?: {

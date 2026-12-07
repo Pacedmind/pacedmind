@@ -5,6 +5,7 @@ import { nextStep } from "@/server/auth-flow";
 import { computerAccessProblem } from "@/server/computer-access";
 import { engineConnection, ensureEngine } from "@/server/execute/engine";
 import { deviceConfig } from "@/server/device";
+import { executeRemotes } from "@/server/execute/remotes";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,9 @@ async function page(request: Request, root: string) {
     token: t3.token,
     // The name a device it pairs with knows it by (Devices → Connected here there).
     computer: deviceConfig().name,
+    // The other computers' addresses this page's Content Security Policy lets it reach (proxy.ts, the same list):
+    // one added since takes a reload of the frame.
+    remotes: executeRemotes(),
   };
   const config = `<script nonce="${nonce}">window.__PACEDMIND__=${JSON.stringify(host).replace(/</g, "\\u003c")};</script>`;
   const html = fs.readFileSync(/* turbopackIgnore: true */ path.join(root, "index.html"), "utf8")

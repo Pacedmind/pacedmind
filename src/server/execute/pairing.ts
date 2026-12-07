@@ -169,13 +169,22 @@ const reaches = (host: string, port: number) => new Promise<boolean>((resolve) =
 
 /**
  * The address to pair at: a tailnet's first (it stays the same when either computer changes networks), then the LAN's,
- * the first this computer reaches; the first of them when it reaches none (pairing then says why).
+ * the first this computer reaches; null when it reaches none.
  */
-async function bestAddress(addresses: string[], port: number): Promise<string> {
+async function bestAddress(addresses: string[], port: number): Promise<string | null> {
   const tailnet = (a: string) => a.startsWith("100.");
   const order = [...addresses.filter(tailnet), ...addresses.filter((a) => !tailnet(a))].filter(isPrivateAddress);
   const ok = await Promise.all(order.map((a) => reaches(a, port)));
-  return order[ok.indexOf(true)] ?? order[0] ?? addresses[0];
+  return order[ok.indexOf(true)] ?? null;
+}
+
+/** Why this computer reaches none of another's addresses, and what to look at on each side. */
+function unreachable(name: string, addresses: string[]): string {
+  const here = process.platform === "darwin"
+    ? " On this Mac, allow PacedMind in System Settings → Privacy & Security → Local Network."
+    : "";
+  return `This computer can't reach ${name} at ${addresses.join(" or ")}.${here} Both computers need to be on the same network ` +
+    `or the same tailnet, and ${name}'s firewall has to let PacedMind in on that network.`;
 }
 
 /** What became of a request this computer sent: still waiting, the pairing link once it's answered, or why not. */
@@ -205,6 +214,7 @@ export async function pairAnswer(id: string): Promise<ExecutePairAnswer> {
   const code = typeof payload?.code === "string" && /^[A-Za-z0-9_-]{6,128}$/.test(payload.code) ? payload.code : null;
   if (!share || !code) return { state: "failed", note: `${mine.name}'s answer wasn't a pairing. Ask again.` };
   const address = await bestAddress(share.addresses, share.port);
+  if (!address) return { state: "failed", note: unreachable(mine.name, share.addresses) };
   return { state: "sent", name: mine.name, url: `http://${address}:${share.port}/pair#token=${encodeURIComponent(code)}` };
 }
 

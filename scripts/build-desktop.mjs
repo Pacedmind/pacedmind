@@ -219,6 +219,11 @@ const [packaged] = await packager({
     icon: path.join(root, "desktop", "icon.icns"),
     appBundleId: "com.pacedmind.desktop",
     appCategoryType: "public.app-category.productivity",
+    // macOS asks before an app reaches devices on the local network, and without this text it may never ask:
+    // Execute on your other computers reaches them at their LAN addresses (src/server/execute/share.ts).
+    extendInfo: {
+      NSLocalNetworkUsageDescription: "PacedMind connects to Execute on your other computers on this network.",
+    },
     ...(flags.has("--release") && macRelease()),
   } : {
     // Windows keeps the Organizer names, so updates replace the existing installation.
