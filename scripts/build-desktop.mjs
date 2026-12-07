@@ -150,7 +150,7 @@ else console.log("  Execute's UI isn't built (npm run execute-ui -- build): the 
 const executeEngine = flags.has("--release") ? null : t3Server();
 if (executeEngine) fs.writeFileSync(path.join(stage, "execute-engine.json"), JSON.stringify({ server: executeEngine }));
 else if (!flags.has("--release")) console.log("  No ORGANIZER_T3_SERVER here: Execute will say it isn't set up.");
-for (const file of ["main.mjs", "computer-overlay.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
+for (const file of ["main.mjs", "computer-overlay.mjs", "window-tracker.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
   fs.copyFileSync(path.join(root, "desktop", file), path.join(stage, file));
 }
 if (calendarCredentials) {

@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createWindowTracker } from "./window-tracker.mjs";
 
 /**
- * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a black edge
- * on each window it works in, shading into the window, with an arc of the agent's color going round it, cut
- * away wherever another window lies on top, and who is acting, above the window. When the agent looks at the whole
- * desktop, or works in a window that fills a screen, the same edge runs along that screen's edges.
+ * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a line of the
+ * agent's color round each window it works in, with a black edge shading into the window and a brighter arc going
+ * round, cut away wherever another window lies on top, and who is acting, above the window. When the agent looks at
+ * the whole desktop, or works in a window that fills a screen, the same edge runs along that screen's edges. On
+ * Windows it follows those windows as they move, minimize or go behind others (window-tracker.mjs).
  *
  * The shim between each agent and Cua Driver (src/server/execute/cua-shim.ts) keeps a file in `activeDir` while the
  * agent acts and for a moment after: which agent, its windows and the windows on screen. This draws while one is fresh.
@@ -35,11 +37,11 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .fade{position:fixed;inset:0;opacity:0;transition:opacity ${FADE_MS}ms ease}
 .on .fade{opacity:1}
 .cover{position:absolute;inset:0}
-.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 48px 22px rgba(0,0,0,.86),inset 0 0 170px 64px rgba(0,0,0,.55)}
+.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 2px var(--c),inset 0 0 0 4px rgba(0,0,0,.96),inset 0 0 48px 22px rgba(0,0,0,.86),inset 0 0 170px 64px rgba(0,0,0,.55)}
 .ring{position:absolute;border-radius:8px;padding:2px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 6s linear infinite}
 .edge{display:none;position:absolute;inset:0}
 .edge.show{display:block}
-.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
+.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px var(--c),inset 0 0 0 5px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
 .arc{position:absolute;inset:0;padding:3px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
 @keyframes spin{to{--a:360deg}}
 .pill{position:absolute;display:none;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;background:rgba(12,12,14,.9);color:#f4f4f5;font:500 12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;white-space:nowrap;transform:translateX(-50%);box-shadow:0 6px 22px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent)}
@@ -59,6 +61,8 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
     for(var i=0;i<frames.length;i++){
       var r=frames[i],host=wins,frame=document.createElement("div"),ring=document.createElement("div");
       frame.className="frame";ring.className="ring";place(frame,r,0);place(ring,r,0);
+      // Drawn again as the window moves: the arc goes on where it was.
+      ring.style.animationDelay=(-(Date.now()%6000))+"ms";
       for(var j=0;j<r.cuts.length;j++){
         var c=r.cuts[j],cover=document.createElement("div");cover.className="cover";
         cover.style.clipPath='path(evenodd,"M-99999 -99999H99999V99999H-99999Z M'+c.x+" "+c.y+"h"+c.w+"v"+c.h+"h"+(-c.w)+'Z")';
@@ -141,6 +145,11 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     return { x: d.x, y: d.y, w: d.width, h: d.height };
   };
 
+  const ownIds = () => [...windows.values()].map(nativeId).filter((id) => id !== null);
+  // On Windows, where the agent's windows are right now, redrawn as they change; elsewhere the shim's list.
+  let current = null;
+  const tracker = createWindowTracker({ dir: path.dirname(activeDir), onChange: () => current && show(current) });
+
   function ensureWindows() {
     const displays = screen.getAllDisplays();
     for (const [id, win] of windows) {
@@ -183,9 +192,19 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     const primary = screen.getPrimaryDisplay();
     const color = COLORS[active.agent] ?? FALLBACK;
     const label = text(active.agent ? NAMES[active.agent] : null);
-    const own = new Set([...windows.values()].map(nativeId).filter((id) => id !== null));
+    const own = new Set(ownIds());
     const shown = active.windows.filter((w) => !own.has(w.id) && w.title !== TITLE).map((w) => ({ ...w, ...toDip(w) }));
-    const targets = active.targets.map((id) => shown.find((w) => w.id === id)).filter(Boolean);
+    // Each window and what lies on top of it: as the system has them now, or as the shim last saw them.
+    const targets = [];
+    for (const id of active.targets) {
+      const live = tracker?.get(id);
+      if (live) {
+        if (!live.gone && live.shows) targets.push({ ...toDip(live), id, above: live.above.filter((w) => !own.has(w.id)).map(toDip) });
+        continue;
+      }
+      const t = shown.find((w) => w.id === id);
+      if (t) targets.push({ ...t, above: shown.filter((w) => w.z > t.z && w.id !== t.id) });
+    }
     // A window over a whole screen, taskbar and all, is nearly always an invisible overlay (other apps' like this one,
     // input hosts): a maximized window stops at the taskbar. Those don't cover the agent's windows.
     const overlayLike = (w) => displays.some((d) => area(overlap(w, { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height })) >= d.bounds.width * d.bounds.height - 4 * (d.bounds.width + d.bounds.height));
@@ -201,7 +220,7 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     if (!active.screen) {
       for (const t of targets) {
         // What lies on top of this window covers its outline too.
-        const above = shown.filter((w) => w.z > t.z && w.id !== t.id && !overlayLike(w) && area(overlap(w, t)) > 0);
+        const above = t.above.filter((w) => !overlayLike(w) && area(overlap(w, t)) > 0);
         for (const d of displays) {
           const b = { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height };
           const visible = area(overlap(t, b));
@@ -237,23 +256,29 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     win.webContents.executeJavaScript(`window.pm&&window.pm(${json})`).catch(() => sent.delete(win));
   };
 
+  function show(active) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+    if (!on) ensureWindows();
+    on = true;
+    tracker?.watch(active.screen ? [] : active.targets, ownIds());
+    const states = layout(active);
+    for (const [id, win] of windows) {
+      if (win.isDestroyed()) continue;
+      // Show desktop (Win+D) and the like minimize every window, this one too: it comes back while the agent acts.
+      if (win.isMinimized()) win.restore();
+      if (!win.isVisible()) win.showInactive();
+      const state = states.get(id);
+      if (state) send(win, state);
+    }
+  }
+
   function tick() {
     const active = readActive(activeDir);
-    if (active) {
-      clearTimeout(hideTimer);
-      hideTimer = null;
-      if (!on) ensureWindows();
-      on = true;
-      const states = layout(active);
-      for (const [id, win] of windows) {
-        if (win.isDestroyed()) continue;
-        // Show desktop (Win+D) and the like minimize every window, this one too: it comes back while the agent acts.
-        if (win.isMinimized()) win.restore();
-        if (!win.isVisible()) win.showInactive();
-        const state = states.get(id);
-        if (state) send(win, state);
-      }
-    } else if (on) {
+    current = active;
+    if (active) show(active);
+    else if (on) {
+      tracker?.watch([], []);
       on = false;
       // Fades out as it was.
       for (const win of windows.values()) send(win, { ...(last.get(win) ?? { color: FALLBACK, label: "", edge: false, frames: [], pill: null }), on: false });
@@ -278,6 +303,7 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
   return {
     stop() {
       clearInterval(timer);
+      tracker?.stop();
       clearTimeout(hideTimer);
       screen.off("display-added", reset);
       screen.off("display-removed", reset);
