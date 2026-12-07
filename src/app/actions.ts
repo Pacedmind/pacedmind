@@ -883,7 +883,11 @@ export async function updateDeviceSettingsAction(patch: {
     await repo.updateDeviceRow(id, { name, remoteStart: patch.remoteStart, remoteCode: patch.remoteCode }).catch(() => {});
   }
   // A new command can find a different tool: look again.
-  if (patch.claudeCommand || patch.codexCommand) void checkThisDevice(mcpUrl()).catch(() => {});
+  if (patch.claudeCommand || patch.codexCommand) {
+    void checkThisDevice(mcpUrl()).catch(() => {});
+    // Execute's Claude and Codex run the same program (engine.ts, applyAgentArgs).
+    void import("@/server/execute/engine").then((m) => m.applyAgentArgs()).catch(() => {});
+  }
   return done({ ok: true, message: "Saved" });
 }
 

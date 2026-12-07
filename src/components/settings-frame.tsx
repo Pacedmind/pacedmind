@@ -69,6 +69,11 @@ function Frame({ section }: { section: string | null }) {
         openExecute(data.path);
         return;
       }
+      // A pointer to one of PacedMind's own pages (where this computer is shared): only a Settings page of ours.
+      if (data?.pacedmind === "page" && typeof data.path === "string" && /^\/settings\/[a-z-]+$/.test(data.path)) {
+        if (!isExecuteSettings(data.path.slice("/settings/".length))) router.push(data.path);
+        return;
+      }
       if (data?.pacedmind !== "settings-path" || !isExecuteSettingsHref(data.path)) return;
       const path = data.path;
       showing.current = path;

@@ -564,6 +564,63 @@ index 679d61b1f3..1d7ada3450 100644
    try {
      if (getLocalStorageItem(DISMISSED_KEY, Schema.Boolean)) return;
      const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
+diff --git a/apps/web/src/components/ServerUpdateAction.tsx b/apps/web/src/components/ServerUpdateAction.tsx
+index ef999e5bcd..31ac89473c 100644
+--- a/apps/web/src/components/ServerUpdateAction.tsx
++++ b/apps/web/src/components/ServerUpdateAction.tsx
+@@ -36,6 +36,7 @@ import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
+ import { Button } from "./ui/button";
+ import { toastManager } from "./ui/toast";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
++import { isPacedMind } from "../pacedmind";
+ 
+ const UPDATE_STAGE_LABELS: Record<ServerUpdateStage, string> = {
+   downloading: "Downloading…",
+@@ -169,7 +170,7 @@ export function useServerUpdate() {
+   };
+ }
+ 
+-export function ServerUpdatesAction({
++function ServerUpdatesActionButton({
+   targets,
+   label = "Update all",
+   variant = "outline",
+@@ -256,7 +257,7 @@ export function ServerUpdateProgress({
+ }
+ 
+ /** client-runtime owns self-updates so unmounting during reconnect preserves operation state. */
+-export function ServerUpdateAction({
++function ServerUpdateActionButton({
+   environmentId,
+   serverLabel,
+   selfUpdate,
+@@ -398,7 +399,7 @@ export function ServerUpdateAction({
+ }
+ 
+ /** Read the host descriptor's version because the host never delivers server config. */
+-export function OutdatedServerUpdateAction({
++function OutdatedServerUpdateActionButton({
+   environmentId,
+   serverLabel,
+   fromVersion,
+@@ -445,3 +446,17 @@ export function OutdatedServerUpdateAction({
+     </Button>
+   );
+ }
++
++// Inside PacedMind, Execute's server comes with PacedMind on each computer and updates with it: no button here updates
++// one (it would try to update T3 Code's own install).
++export function ServerUpdatesAction(props: Parameters<typeof ServerUpdatesActionButton>[0]) {
++  return isPacedMind ? null : <ServerUpdatesActionButton {...props} />;
++}
++
++export function ServerUpdateAction(props: Parameters<typeof ServerUpdateActionButton>[0]) {
++  return isPacedMind ? null : <ServerUpdateActionButton {...props} />;
++}
++
++export function OutdatedServerUpdateAction(props: Parameters<typeof OutdatedServerUpdateActionButton>[0]) {
++  return isPacedMind ? null : <OutdatedServerUpdateActionButton {...props} />;
++}
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
 index e6cdb90d5c..dc81a25e49 100644
 --- a/apps/web/src/components/Sidebar.tsx
@@ -1154,6 +1211,128 @@ index cea8f649cc..7267acce4e 100644
      if (composerTriggerKind === "pull-request") {
        if (pullRequestProjectId === null || pullRequestRepository === null) {
          return "Pull requests are not available for this project.";
+diff --git a/apps/web/src/components/settings/AddEnvironmentDialog.tsx b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
+index 1002f188c7..acfb587bd2 100644
+--- a/apps/web/src/components/settings/AddEnvironmentDialog.tsx
++++ b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
+@@ -72,6 +72,7 @@ const sshHostSuggestionValue = (target: DesktopDiscoveredSshHost) =>
+   target.port === null ? target.alias : `[${target.alias}]:${target.port}`;
+ 
+ export function AddEnvironmentDialog({
++  trigger = true,
+   open,
+   routeTarget,
+   error,
+@@ -79,6 +80,8 @@ export function AddEnvironmentDialog({
+   onOpenChange,
+   onErrorChange,
+ }: {
++  /** Whether it shows its own Add environment button; without, it opens only for a route (`routeTarget`). */
++  readonly trigger?: boolean;
+   readonly open: boolean;
+   readonly routeTarget: EnvironmentPresentation | null;
+   readonly error: string | null;
+@@ -615,6 +618,7 @@ export function AddEnvironmentDialog({
+ 
+   return (
+     <Dialog open={open} onOpenChange={handleOpenChange}>
++      {trigger ? (
+       <Tooltip>
+         <TooltipTrigger
+           render={
+@@ -630,6 +634,7 @@ export function AddEnvironmentDialog({
+         />
+         <TooltipPopup side="top">Add environment</TooltipPopup>
+       </Tooltip>
++      ) : null}
+       <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
+         <DialogHeader>
+           <DialogTitle>
+diff --git a/apps/web/src/components/settings/ConnectionsSettings.tsx b/apps/web/src/components/settings/ConnectionsSettings.tsx
+index 9d309a8b90..1925d68e95 100644
+--- a/apps/web/src/components/settings/ConnectionsSettings.tsx
++++ b/apps/web/src/components/settings/ConnectionsSettings.tsx
+@@ -142,6 +142,7 @@ import {
+   SavedBackendListRow,
+ } from "./SavedEnvironmentRows";
+ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
++import { isPacedMind, openPacedMindPage } from "../../pacedmind";
+ import {
+   type ConnectDeviceRevokeRequest,
+   RevokeConnectDeviceDialog,
+@@ -166,6 +167,24 @@ function LocalVersionStatusLabel() {
+   );
+ }
+ 
++/**
++ * Inside PacedMind, PacedMind decides whether your other computers reach Execute on this one (through Tailscale): the
++ * row says where, instead of T3's switch, which can't change it here.
++ */
++function PacedMindSharingRow() {
++  return (
++    <SettingsRow
++      title="Your other computers"
++      description="Whether your other computers can use Execute on this one is set in PacedMind’s Settings, under This computer."
++      control={
++        <Button size="xs" variant="outline" onClick={() => openPacedMindPage("/settings/computer")}>
++          Open
++        </Button>
++      }
++    />
++  );
++}
++
+ /** Environments lists the machines this app connects to; access covers who may reach one of them. */
+ export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
+   return view === "access" ? (
+@@ -1294,7 +1313,11 @@ function ConnectionsSettingsContent({
+                 {renderWslRow()}
+               </>
+             ) : canManageLocalBackend ? (
+-              renderDisabledNetworkAccessRow()
++              isPacedMind ? (
++                <PacedMindSharingRow />
++              ) : (
++                renderDisabledNetworkAccessRow()
++              )
+             ) : null}
+             {canReadRelay || canManageRelay ? (
+               <CloudLinkRow
+@@ -1688,6 +1711,7 @@ function ConnectionsSettingsContent({
+               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
+             ) : null}
+             <AddEnvironmentDialog
++              trigger={!isPacedMind}
+               open={addBackendDialogOpen}
+               routeTarget={routeTarget}
+               error={savedBackendError}
+diff --git a/apps/web/src/components/settings/SavedEnvironmentRows.tsx b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+index 540514e98f..235c96acff 100644
+--- a/apps/web/src/components/settings/SavedEnvironmentRows.tsx
++++ b/apps/web/src/components/settings/SavedEnvironmentRows.tsx
+@@ -69,6 +69,7 @@ import {
+ } from "../ServerUpdateAction";
+ import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
+ import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
++import { isPacedMind } from "../../pacedmind";
+ 
+ type SavedBackendListRowProps = {
+   environment: EnvironmentPresentation;
+@@ -813,9 +814,11 @@ function EmptyRemoteEnvironments({ cloudEnabled = true }: { readonly cloudEnable
+       <EmptyHeader>
+         <EmptyTitle>No saved remote environments</EmptyTitle>
+         <EmptyDescription>
+-          {cloudEnabled
+-            ? "Click “Add environment” to pair another environment, or connect one from T3 Connect."
+-            : "Click “Add environment” to pair another environment."}
++          {isPacedMind
++            ? "To use another of your computers, choose “Add a computer” where you start a new thread."
++            : cloudEnabled
++              ? "Click “Add environment” to pair another environment, or connect one from T3 Connect."
++              : "Click “Add environment” to pair another environment."}
+         </EmptyDescription>
+       </EmptyHeader>
+     </Empty>
 diff --git a/apps/web/src/components/sidebar/PacedMindAddComputer.tsx b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
 new file mode 100644
 index 0000000000..1b573120f8
@@ -4071,10 +4250,10 @@ index 771c714b1f..d6ce66b2c3 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..a1ec135fa3
+index 0000000000..47f302918a
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,284 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows.
 +
@@ -4280,6 +4459,11 @@ index 0000000000..a1ec135fa3
 +/** In PacedMind's Settings: tells it which settings page shows now, so its menu follows. */
 +export function notePacedMindSettingsPath(href: string): void {
 +  tellPacedMind({ pacedmind: "settings-path", path: href });
++}
++
++/** One of PacedMind's own Settings pages (/settings/computer), from Execute's settings in its Settings. */
++export function openPacedMindPage(href: string): void {
++  tellPacedMind({ pacedmind: "page", path: href });
 +}
 +
 +/** In PacedMind's Settings: a link to the rest of the app (a thread, a project) opens it on the Execute page. */

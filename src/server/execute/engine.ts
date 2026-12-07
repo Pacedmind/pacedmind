@@ -23,10 +23,11 @@ import { applyShellStreamEvent } from "./t3/client-runtime/shellReducer.ts";
 import { computerMcp, prepareComputerUse, syncOverlayHost } from "./computer";
 import { EXECUTE_TOKEN_ENV, withAgentArgs } from "./agent-args";
 import { t3ServerPath } from "./here";
-import { dataDir, executeToken } from "@/server/device";
+import { agentCommandFor, dataDir, executeToken } from "@/server/device";
 import { codexOffPath } from "@/server/devices";
 import { agentEnv } from "@/server/shell";
 import type { ExecEngine } from "@/lib/execute";
+import type { AgentId } from "@/lib/types";
 
 /**
  * Execute's engine: T3 Code's server (MIT, github.com/pingdotgg/t3code), which runs the agent threads, started by
@@ -251,10 +252,36 @@ async function start() {
 const AGENT_DRIVERS = { codex: "codex", claudeAgent: "claude" } as const;
 
 /**
+ * The program of PacedMind's command for an agent (Settings → This computer → Sessions: `claude`, or a path with
+ * options), or "" for the plain one, which T3 finds on the PATH itself. Its options stay with PacedMind's terminal
+ * sessions: T3 asks for permissions its own way, and Codex's options are `codex`'s, not those of the `codex app-server`
+ * T3 runs.
+ */
+function agentProgram(kind: AgentId): string {
+  const command = agentCommandFor(kind);
+  const program = /^"([^"]+)"/.exec(command)?.[1] ?? command.split(/\s+/)[0] ?? "";
+  return program === kind ? "" : program;
+}
+
+// The programs last given T3's default Claude and Codex, so a change in PacedMind's commands goes on to them, and one
+// made since in T3's own settings stays.
+const programsFile = () => path.join(baseDir(), "pacedmind-programs.json");
+
+function givenPrograms(): Partial<Record<AgentId, string>> {
+  try {
+    const read = JSON.parse(fs.readFileSync(programsFile(), "utf8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(read).filter(([k, v]) => (k === "claude" || k === "codex") && typeof v === "string"));
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Gives every Claude and Codex instance in T3's settings PacedMind's MCP server, and Cua Driver while this computer's
  * computer use is on: on each start, and when that setting changes. Only the part agent-args.ts adds to an instance's
  * launch arguments changes; the rest of it stays as T3 and you have it. An instance T3 hasn't stored (the default one
- * of each, until its settings change) is stored with only that.
+ * of each, until its settings change) is stored with only that. The default ones also run the program PacedMind's
+ * own command names (agentProgram), whenever that changes.
  */
 export async function applyAgentArgs(): Promise<void> {
   const client = engine.client;
@@ -263,6 +290,7 @@ export async function applyAgentArgs(): Promise<void> {
   const instances: Record<string, { driver: string; config?: unknown }> = { ...settings.providerInstances };
   for (const driver of Object.keys(AGENT_DRIVERS)) instances[driver] ??= { driver };
   syncOverlayHost(computerMcp("codex") !== null);
+  const given = givenPrograms();
   for (const [instanceId, instance] of Object.entries(instances)) {
     const kind = AGENT_DRIVERS[instance.driver as keyof typeof AGENT_DRIVERS];
     if (!kind) continue;
@@ -270,13 +298,26 @@ export async function applyAgentArgs(): Promise<void> {
     const config = (instance.config && typeof instance.config === "object" ? instance.config : {}) as Record<string, unknown>;
     const before = typeof config.launchArgs === "string" ? config.launchArgs : "";
     const after = withAgentArgs(kind, before);
-    if (after === before.trim()) continue;
-    const next = { ...instance, config: { ...config, launchArgs: after } };
+    const next: Record<string, unknown> = { ...config, launchArgs: after };
+    const program = instanceId === instance.driver ? agentProgram(kind) : null;
+    const newProgram = program !== null && program !== (given[kind] ?? "");
+    if (newProgram) {
+      if (program) next.binaryPath = program;
+      else delete next.binaryPath;
+    }
+    if (after === before.trim() && !newProgram) continue;
     await run(client[WS_METHODS.serverUpdateSettings]({
       patch: {},
-      providerInstanceMutation: { operation: "upsert", instanceId: instanceId as ProviderInstanceId, instance: next as ProviderInstanceConfig },
+      providerInstanceMutation: {
+        operation: "upsert", instanceId: instanceId as ProviderInstanceId, instance: { ...instance, config: next } as ProviderInstanceConfig,
+      },
     }));
-    note(`PacedMind: computer use ${mcp ? "on" : "off"} for ${instanceId}`);
+    if (newProgram) {
+      given[kind] = program;
+      fs.writeFileSync(programsFile(), JSON.stringify(given));
+      note(`PacedMind: ${instanceId} runs ${program || kind}`);
+    }
+    if (after !== before.trim()) note(`PacedMind: computer use ${mcp ? "on" : "off"} for ${instanceId}`);
   }
 }
 

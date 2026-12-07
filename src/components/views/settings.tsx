@@ -181,7 +181,7 @@ function ComputersLink() {
 
 const PAGE_ICON: Record<Exclude<SettingsSection, ExecuteSettingsSection>, IconName> = {
   account: "user", plan: "creditCard", security: "shield", team: "users", computers: "laptop", data: "database",
-  appearance: "palette", notifications: "bell", planning: "calendar", calendar: "calendar", preferences: "target", "hidden-projects": "moon",
+  appearance: "palette", notifications: "bell", planning: "calendar", calendar: "calendar", preferences: "target", "hidden-projects": "eyeOff",
   computer: "laptop", sessions: "terminal", projects: "folder", mcp: "plug",
 };
 
@@ -231,7 +231,7 @@ export function SettingsShell({ menu, children }: { menu: SettingsGroup[]; child
       </div>
       <div className="flex min-h-0 flex-1 max-lg:flex-col">
         <nav ref={nav} aria-label={tx("Settings")}
-          className="flex w-[216px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line px-2.5 py-4 max-lg:w-auto max-lg:flex-row max-lg:gap-1 max-lg:overflow-x-auto max-lg:border-b max-lg:border-r-0 max-lg:px-3 max-lg:py-2">
+          className="flex w-[264px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line px-3 py-4 max-lg:w-auto max-lg:flex-row max-lg:gap-1 max-lg:overflow-x-auto max-lg:border-b max-lg:border-r-0 max-lg:px-3 max-lg:py-2">
           {parts.map(({ part, groups }, n) => {
             const shown = !headed || open[part];
             return (
