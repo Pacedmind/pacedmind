@@ -21,6 +21,7 @@
     "desktop": "node scripts/build-desktop.mjs",
     "release": "node scripts/release.mjs",
     "icons": "node scripts/make-icons.mjs",
+    "cursor-themes": "node scripts/cursor-themes.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "skills": "node scripts/install-skills.mjs",
     "t3:vendor": "node scripts/t3-vendor.mjs",

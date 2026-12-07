@@ -8,8 +8,9 @@
  *   delivery, bring_to_front, desktop-scope input, input aimed at no window, which would land in whatever the person
  *   is using) get an error the agent can act on, and never reach the driver;
  * - the agent cursor's look: once a session exists (the connection's own, or a label the agent names), it asks the
- *   driver to move that session's cursor PacedMind's way (`set_agent_cursor_motion`, Cua's own tool), on its own
- *   request ids, whose replies it keeps to itself;
+ *   driver to move that session's cursor PacedMind's way and to draw it with PacedMind's cursor in the agent's color
+ *   (`--theme`, which computer.ts installs: Cua's own `set_agent_cursor_motion` and `set_agent_cursor_theme`), on its
+ *   own request ids, whose replies it keeps to itself;
  * - the glow: while the agent acts, and for a moment after, it keeps a file named after its process in `--active`:
  *   which agent, the windows it works in (the ones its calls name, from the last minute and a half) and the windows on
  *   screen with their bounds and stacking (Cua's `list_windows`, asked twice a second while it acts), or that it looks
@@ -31,7 +32,9 @@ const opts = {};
 for (let i = 0; i + 1 < split; i += 2) opts[argv[i].replace(/^--/, "")] = argv[i + 1];
 const [driver, ...driverArgs] = argv.slice(split + 1);
 
-const MOTION = { style: "comet_swoop", effects: { glow: "on", trail: "on", ripple: "on", squish: "on" } };
+const THEME = opts.theme || "";
+// PacedMind's cursor rings a click itself: the driver's own ripple only with Cua's cursor.
+const MOTION = { style: "comet_swoop", effects: { glow: "on", trail: "on", ripple: THEME ? "off" : "on", squish: "on" } };
 const OURS = "pacedmind-";
 // After the agent's last call, how long it still counts as acting (the overlay fades out after it).
 const LINGER_MS = 2500;
@@ -234,6 +237,8 @@ function style(session) {
   if (styled.has(session)) return;
   styled.add(session);
   ask("set_agent_cursor_motion", Object.assign({ session }, MOTION), (reply) => { if (failed(reply)) styled.delete(session); });
+  // The driver starts with it (computer.ts): this also gives it to sessions the agent starts itself.
+  if (THEME) ask("set_agent_cursor_theme", { session, theme_id: THEME, reduced_motion: "auto" }, () => {});
 }
 function styleOwn() {
   if (styled.has("")) return;

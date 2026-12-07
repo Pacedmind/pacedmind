@@ -124,7 +124,7 @@ T3 Code and its names and logos are trademarks of T3 Tools Inc. PacedMind names 
 
 ## Cua Driver
 
-Computer use in Execute runs [Cua Driver](https://github.com/trycua/cua). PacedMind doesn't ship it: turning computer use on downloads the release pinned in `src/server/execute/computer.ts` from Cua's GitHub releases, checks its size and SHA-256, and runs it unchanged. Cua Driver is under the MIT License:
+Computer use in Execute runs [Cua Driver](https://github.com/trycua/cua). PacedMind doesn't ship it: turning computer use on downloads the release pinned in `src/server/execute/computer.ts` from Cua's GitHub releases, checks its size and SHA-256, and runs it unchanged. PacedMind's agent cursors for it (`scripts/cursor-theme.py`) follow the structure of Cua's generator for its default cursor (`build_default_theme.py`, tag `cua-driver-rs-v0.38.0`); the artwork is PacedMind's own. Cua Driver is under the MIT License:
 
 ```
 MIT License

@@ -8,6 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { dataDir, deviceConfig, updateDevice } from "@/server/device";
 import type { ComputerUseView } from "@/lib/execute";
 import { CUA_SHIM_SOURCE } from "./cua-shim";
+import { CURSOR_THEMES } from "./cursor-themes";
 
 /**
  * Computer use for every agent in Execute: Cua Driver (MIT, github.com/trycua/cua), an MCP server that sees the
@@ -148,6 +149,25 @@ function shimPath(): string {
   return file;
 }
 
+/**
+ * PacedMind's agent cursors (cursor-themes.ts, `npm run cursor-themes`), written next to the driver when they change,
+ * into the folder the driver is told to read its cursor themes from (`CUA_DRIVER_CURSOR_THEME_DIR`) instead of Cua's own
+ * in the user's local app data. The shim picks the agent's for each of its sessions.
+ */
+function cursorThemes(): string {
+  const dir = path.join(driverRoot(), "cursor-themes");
+  fs.mkdirSync(dir, { recursive: true });
+  for (const theme of Object.values(CURSOR_THEMES)) {
+    const file = path.join(dir, `${theme.id}.cua-theme`);
+    const bytes = Buffer.from(theme.data, "base64");
+    if (fs.existsSync(file) && fs.readFileSync(file).equals(bytes)) continue;
+    const partial = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(partial, bytes);
+    fs.renameSync(partial, file);
+  }
+  return dir;
+}
+
 /** This computer's setting: on unless switched off here. */
 const computerUseOn = () => deviceConfig().computerUse !== false;
 
@@ -164,9 +184,12 @@ export function computerMcp(agent: Agent): ComputerMcp | null {
   if (!computerUseOn()) return null;
   const driver = driverPath();
   if (!driver) return null;
-  const mcp = process.platform === "darwin" ? ["mcp", "--direct"] : ["mcp"];
-  const env: Record<string, string> = { ...DRIVER_ENV, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) };
-  return { command: process.execPath, args: [shimPath(), "--agent", agent, "--active", activeDir(), "--", driver, ...mcp], env };
+  // The agent's cursor from its first move (a theme that isn't there leaves Cua's).
+  const mcp = [...(process.platform === "darwin" ? ["mcp", "--direct"] : ["mcp"]), "--cursor-theme", CURSOR_THEMES[agent].id];
+  const env: Record<string, string> = {
+    ...DRIVER_ENV, CUA_DRIVER_CURSOR_THEME_DIR: cursorThemes(), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+  };
+  return { command: process.execPath, args: [shimPath(), "--agent", agent, "--active", activeDir(), "--theme", CURSOR_THEMES[agent].id, "--", driver, ...mcp], env };
 }
 
 const h = globalThis as typeof globalThis & { __pacedmindOverlayHost?: ChildProcess | null };

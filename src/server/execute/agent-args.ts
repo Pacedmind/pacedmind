@@ -67,7 +67,7 @@ function codexArgs(computer: ComputerMcp | null): string {
     ...(computer ? [
       ...set(COMPUTER, [
         `command='${argPath(computer.command)}'`, `args=[${computer.args.map((a) => `'${argPath(a)}'`).join(",")}]`,
-        `env={${Object.entries(computer.env).map(([k, v]) => `${k}='${v}'`).join(",")}}`,
+        `env={${Object.entries(computer.env).map(([k, v]) => `${k}='${argPath(v)}'`).join(",")}}`,
         "startup_timeout_sec=30", "tool_timeout_sec=120",
       ]),
       ...CODEX_OWN_COMPUTER_USE.map((plugin) => `-c "plugins.${plugin}.enabled=false"`),
