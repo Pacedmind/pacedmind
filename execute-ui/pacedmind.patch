@@ -3690,7 +3690,7 @@ index 2467d89091..33427a5469 100644
        window.removeEventListener("storage", handleStorageChange);
      };
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..b5771cd5fc 100644
+index 771c714b1f..d6ce66b2c3 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -3705,7 +3705,7 @@ index 771c714b1f..b5771cd5fc 100644
  }
  
  @theme inline {
-@@ -1277,6 +1277,142 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1277,147 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -3753,8 +3753,6 @@ index 771c714b1f..b5771cd5fc 100644
 +  --pacedmind-line2: #d6d6de;
 +  --terminal-cursor: #172f6f;
 +  --terminal-selection-background: rgb(23 47 111 / 18%);
-+  /* The header's panel buttons as far from the window's edge as PacedMind's own header keeps its buttons. */
-+  --workspace-controls-right: calc(env(safe-area-inset-right) + 1.25rem);
 +
 +  @variant dark {
 +    --background: #040405;
@@ -3840,8 +3838,15 @@ index 771c714b1f..b5771cd5fc 100644
 +  }
 +
 +  html[data-pacedmind] [data-sidebar-control] {
-+    top: 0.5rem;
 +    left: calc(0.5rem + var(--workspace-controls-left));
++  }
++
++  /* The controls drawn over the card's header (the panel buttons on the right, the list's toggle on the left) are
++     placed against the window: move them onto the card, centred in its header, and as far in from its corner as
++     PacedMind's own header keeps its buttons. */
++  html[data-pacedmind] {
++    --workspace-controls-top: calc(0.5rem + 1px);
++    --workspace-controls-right: calc(env(safe-area-inset-right) + 0.5rem + 1px + 0.75rem);
 +  }
 +}
 +
