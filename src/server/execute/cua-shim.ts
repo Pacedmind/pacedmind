@@ -55,10 +55,24 @@ const isObject = (v) => !!v && typeof v === "object";
 // Requests of our own, on our own ids, whose replies stay here.
 let seq = 0;
 const ownReplies = new Map();
+// The agent's per-request MCP metadata. From protocol 2026-07-28 a client sends no initialize: every request carries
+// its protocol version, client and capabilities in _meta, and the driver refuses a request without them. Ours repeat
+// the agent's latest; an older client initialized the connection, and then there are none to repeat.
+const META = "io.modelcontextprotocol/";
+let agentMeta = null;
+function noteMeta(msg) {
+  const meta = isObject(msg.params) && isObject(msg.params._meta) ? msg.params._meta : null;
+  if (!meta) return;
+  const kept = {};
+  for (const k of Object.keys(meta)) if (k.indexOf(META) === 0) kept[k] = meta[k];
+  if (Object.keys(kept).length > 0) agentMeta = kept;
+}
 function ask(name, args, then) {
   const id = OURS + ++seq;
   ownReplies.set(id, then);
-  toDriver({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+  const params = { name, arguments: args };
+  if (agentMeta) params._meta = agentMeta;
+  toDriver({ jsonrpc: "2.0", id, method: "tools/call", params });
 }
 const failed = (reply) => !reply || reply.error || (reply.result && reply.result.isError);
 
@@ -253,6 +267,7 @@ const parse = (line) => { try { return JSON.parse(line); } catch { return null; 
 
 lines(process.stdin, (line) => {
   const msg = parse(line);
+  if (msg) noteMeta(msg);
   if (msg && msg.method === "tools/call" && msg.id !== undefined && msg.id !== null) {
     const params = isObject(msg.params) ? msg.params : {};
     const name = String(params.name || "");
