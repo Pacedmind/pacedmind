@@ -1616,10 +1616,10 @@ index 0000000000..a6159203b7
 +export const refreshAccountComputers = () => void load(true);
 diff --git a/apps/web/src/components/sidebar/PacedMindAddComputer.tsx b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
 new file mode 100644
-index 0000000000..f2e6279f12
+index 0000000000..8d04674fc6
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +// PacedMind: pairing with another of your computers, as T3's "Add environment" does (connectPairing), from the code
 +// its PacedMind shows (Devices → Show pairing code: the address, the port and T3's code in one), a pairing link, or
 +// an address and T3's code (PacedMindAccountComputers.tsx, for the account's computers).
@@ -1688,7 +1688,8 @@ index 0000000000..f2e6279f12
 +      origin: string;
 +      pairingCode?: string;
 +    };
-+    const pairing: Pairing = "code" in target ? { host: origin, pairingCode } : target;
++    const pairing: Pairing =
++      "code" in target ? { host: origin, ...(pairingCode ? { pairingCode } : {}) } : target;
 +    if (added) {
 +      // The frame reaches the new address only once it loads again.
 +      window.sessionStorage.setItem(PENDING, JSON.stringify(pairing));
@@ -3171,10 +3172,10 @@ index 0000000000..d1dc62a363
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..f7104cd03d
+index 0000000000..b21ed57e0b
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,498 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working or settled shelves. A thread's menu (right-click,
 +// or its "…") is T3's own (pin, rename, mark unread, copy, archive, delete…); renaming happens in the row. A thread belongs to the area its T3 project
@@ -3183,6 +3184,7 @@ index 0000000000..f7104cd03d
 +
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
++import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 +import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -3191,6 +3193,7 @@ index 0000000000..f7104cd03d
 +import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 +
 +import { useHandleNewThread } from "../../hooks/useHandleNewThread";
++import { useScratchProject } from "../../hooks/useScratchProject";
 +import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
 +import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
 +import { threadEnvironment } from "../../state/threads";
@@ -3213,12 +3216,13 @@ index 0000000000..f7104cd03d
 +import { usePendingPairing } from "./PacedMindAddComputer";
 +import {
 +  NewThreadInArea,
++  useMachineLabel,
 +  usePinnedChoice,
 +  useStartInArea,
 +  type PlanArea,
 +  type PlanLink,
 +} from "./PacedMindNewThread";
-+import { AreaMark, makeAreaOf, usePlan } from "./pacedmindPlan";
++import { AreaMark, makeAreaOf, publishThreadAreas, usePlan } from "./pacedmindPlan";
 +import { PacedMindModeSwitch } from "./PacedMindModeSwitch";
 +import { PacedMindTaskStart } from "./PacedMindTaskStart";
 +import { isElectron } from "../../env";
@@ -3391,6 +3395,10 @@ index 0000000000..f7104cd03d
 +  const threads = useQuietThreadShells();
 +  const delegatedUnderParent = useDelegatedUnderParent();
 +  const primaryEnvironmentId = usePrimaryEnvironmentId();
++  const machineLabel = useMachineLabel();
++  const { scratchWorkspaceRootFor } = useScratchProject();
++  const isScratch = (project: EnvironmentProject) =>
++    isScratchProject(project, scratchWorkspaceRootFor(project.environmentId));
 +  const { handleNewThread, defaultProjectRef } = useHandleNewThread();
 +  const shown = useShownThreadRouteTarget().shownTarget;
 +  const activeKey = shown?.kind === "server" ? scopedThreadKey(shown.threadRef) : null;
@@ -3425,11 +3433,16 @@ index 0000000000..f7104cd03d
 +        byArea.get(`area:${area.id}`)?.threads.push(thread);
 +        continue;
 +      }
-+      // A folder outside the plan's areas keeps a group of its own, after the areas.
-+      const key = `project:${thread.environmentId}:${thread.projectId}`;
++      // No project's threads, on every computer, share one group. A folder outside the plan's areas keeps a group of
++      // its own, after the areas, named with its computer when it's another one.
++      const scratch = !!project && isScratch(project);
++      const key = scratch ? "scratch" : `project:${thread.environmentId}:${thread.projectId}`;
++      const machine = machineLabel(thread.environmentId);
 +      const group = others.get(key) ?? {
 +        key,
-+        label: project?.title ?? "Other",
++        label: scratch
++          ? "No project"
++          : `${project?.title ?? "Other"}${machine ? ` · ${machine}` : ""}`,
 +        area: null,
 +        project: project ?? null,
 +        threads: [],
@@ -3443,7 +3456,14 @@ index 0000000000..f7104cd03d
 +      ...(words.length ? areaGroups.filter((g) => g.threads.length) : areaGroups),
 +      ...others.values(),
 +    ];
++    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- isScratch and machineLabel follow projects and environments.
 +  }, [areas, links, projects, threads, delegatedUnderParent, query, primaryEnvironmentId]);
++
++  // Where this computer's own threads are, for the account's other computers.
++  useEffect(() => {
++    if (plan) publishThreadAreas(plan.areas, plan.links, projects, primaryEnvironmentId, isScratch);
++    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- isScratch follows projects.
++  }, [plan, projects, primaryEnvironmentId]);
 +
 +  // A thread's menu: T3's own, for the thread asked about (the hook reads it at the render that has it).
 +  const [menuFor, setMenuFor] = useState<{
@@ -4245,10 +4265,10 @@ index 0000000000..b27ff5d33d
 +}
 diff --git a/apps/web/src/components/sidebar/pacedmindPlan.tsx b/apps/web/src/components/sidebar/pacedmindPlan.tsx
 new file mode 100644
-index 0000000000..7ef7d2a959
+index 0000000000..489046f839
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/pacedmindPlan.tsx
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,210 @@
 +// PacedMind: the plan's areas as Execute shows them, shared by the thread list (PacedMindSidebar.tsx) and the thread's
 +// header (ChatHeader.tsx): which area a T3 project belongs to, and the area's mark (its picture, its icon or its dot,
 +// as AreaMark draws it in PacedMind's own sidebar).
@@ -4307,6 +4327,56 @@ index 0000000000..7ef7d2a959
 +      window.removeEventListener("focus", load);
 +    }
 +  };
++}
++
++let sentThreadAreas = "";
++
++/**
++ * Says which areas this computer's own threads are under (its engine's projects, placed as makeAreaOf places them, with
++ * the plan project whose folder holds them), so the account's other computers group them the same way
++ * (/api/execute/links/here). Ids only; sent when they change. Scratch projects (No project) aren't under any area.
++ */
++export function publishThreadAreas(
++  areas: ReadonlyArray<PlanArea>,
++  links: ReadonlyArray<PlanLink>,
++  projects: ReadonlyArray<EnvironmentProject>,
++  primary: string | null,
++  isScratch: (project: EnvironmentProject) => boolean,
++): void {
++  if (!primary) return;
++  const own = projects.filter((p) => p.environmentId === primary && !isScratch(p));
++  // An engine still loading its projects has nothing to say yet.
++  if (!own.length) return;
++  const areaOf = makeAreaOf(areas, links, primary);
++  const linkOf = new Map(links.map((l) => [`${l.environmentId}:${l.projectId}`, l]));
++  const out = own.flatMap((project) => {
++    const area = areaOf(project);
++    if (!area) return [];
++    const link = linkOf.get(`${project.environmentId}:${project.id}`);
++    const root = project.workspaceRoot ? folderKey(project.workspaceRoot) : null;
++    const byFolder = root
++      ? area.projects
++          .filter((p) => p.folder && inside(root, folderKey(p.folder)))
++          .sort((a, b) => (b.folder ?? "").length - (a.folder ?? "").length)[0]
++      : undefined;
++    const planProjectId = link && link.areaId === area.id ? link.planProjectId : (byFolder?.id ?? null);
++    return [{ projectId: String(project.id), areaId: area.id, planProjectId }];
++  });
++  out.sort((a, b) => a.projectId.localeCompare(b.projectId));
++  const body = JSON.stringify({ environmentId: primary, links: out });
++  if (body === sentThreadAreas) return;
++  sentThreadAreas = body;
++  void fetch("/api/execute/links/here", {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body,
++  })
++    .then((response) => {
++      if (!response.ok) sentThreadAreas = "";
++    })
++    .catch(() => {
++      sentThreadAreas = "";
++    });
 +}
 +
 +/** The plan's areas and the T3 projects linked to them. */

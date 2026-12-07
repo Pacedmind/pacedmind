@@ -2,7 +2,10 @@ import "server-only";
 import { calendarDetails, type CalendarDetails } from "@/lib/calendar-sync";
 import type { CalendarConnectionRow } from "@/lib/google-calendar";
 import { noteDisplaysOf, type NoteDisplays, type TaskNoteInput, type TaskNoteRequest } from "@/lib/task-notes";
-import { executeShareOf, type ExecutePairRequest, type ExecutePairStatus, type ExecuteShareReport } from "@/lib/execute";
+import {
+  executeShareOf, executeThreadAreasOf,
+  type ExecutePairRequest, type ExecutePairStatus, type ExecuteShareReport, type ExecuteThreadAreas,
+} from "@/lib/execute";
 import { checkedModelSelection, modelSelectionOf, modelCatalogOf } from "@/lib/agent-models";
 import crypto from "node:crypto";
 import type { PostgrestError } from "@supabase/supabase-js";
@@ -1164,6 +1167,22 @@ export async function listExecuteShares(): Promise<Record<string, ExecuteShareRe
     const share = executeShareOf(r.execute_share);
     return share ? [[String(r.id), share]] : [];
   }));
+}
+
+/** Which areas the account's computers say their Execute threads are under (devices.execute_links), by computer. */
+export async function listExecuteThreadAreas(): Promise<{ deviceId: string; areas: ExecuteThreadAreas }[]> {
+  const db = await accountDb();
+  const rows = many(await db.from("devices").select("id, execute_links").is("revoked_at", null).not("execute_links", "is", null));
+  return rows.flatMap((r) => {
+    const areas = executeThreadAreasOf(r.execute_links);
+    return areas ? [{ deviceId: String(r.id), areas }] : [];
+  });
+}
+
+/** This computer says which areas its threads are under (the database takes it from its own sign-in only). */
+export async function saveExecuteThreadAreas(deviceId: string, areas: ExecuteThreadAreas | null) {
+  const db = await accountDb();
+  check(await db.from("devices").update({ execute_links: areas }).eq("id", deviceId));
 }
 
 /** This computer says where it shares its Execute, or that it doesn't (the database takes it from its own sign-in only). */

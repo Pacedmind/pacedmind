@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as repo from "@/server/repo";
-import { dataDir } from "@/server/device";
+import { dataDir, deviceConfig } from "@/server/device";
+import { usesCloud } from "@/server/scope";
 import { describeTask, isOpen, names } from "@/server/mcp/common";
 import { MODE, authState } from "@/server/supabase";
 import { nextStep } from "@/server/auth-flow";
@@ -97,6 +98,55 @@ export function executeLinks(): ExecLink[] {
   } catch {
     return [];
   }
+}
+
+const g = globalThis as typeof globalThis & {
+  __pacedmindAccountLinks?: { device: string | null; at: number; links: ExecLink[] };
+  __pacedmindThreadAreasSent?: { device: string; key: string; at: number };
+};
+
+/**
+ * Where the account's other computers say their own threads are (devices.execute_links), as links: a thread on another
+ * computer then goes under the same area here. Read at most every 20 seconds; nothing without an account.
+ */
+export async function accountExecuteLinks(): Promise<ExecLink[]> {
+  if (!(await usesCloud())) return [];
+  const me = deviceConfig().deviceId;
+  const cached = g.__pacedmindAccountLinks;
+  if (cached && cached.device === me && Date.now() - cached.at < 20_000) return cached.links;
+  const rows = await repo.listExecuteThreadAreas().catch(() => []);
+  const links = rows.filter((r) => r.deviceId !== me).flatMap((r) => r.areas.links.map((l) => ({
+    environmentId: r.areas.environment, projectId: l.project, areaId: l.area, planProjectId: l.planProject,
+  })));
+  g.__pacedmindAccountLinks = { device: me, at: Date.now(), links };
+  return links;
+}
+
+/**
+ * This computer says which areas its own threads are under (its engine's projects, as Execute's thread list placed them
+ * here: by link or by folder), for the account's other computers. Ids only, of areas and projects it can see. Written
+ * when it changes, and every half hour.
+ */
+export async function publishThreadAreas(
+  environmentId: string, given: { projectId: string; areaId: string; planProjectId: string | null }[],
+): Promise<string | null> {
+  if (!ID.test(environmentId)) return "That isn't Execute's engine.";
+  if (!(await usesCloud())) return null;
+  const device = deviceConfig().deviceId;
+  if (!device) return null;
+  const [areas, projects] = await Promise.all([repo.listAreas(), repo.listProjects()]);
+  const areaIds = new Set(areas.map((a) => a.id));
+  const projectArea = new Map(projects.map((p) => [p.id, p.areaId]));
+  const links = given.filter((l) => ID.test(l.projectId) && areaIds.has(l.areaId)).slice(0, 500).map((l) => ({
+    project: l.projectId, area: l.areaId,
+    planProject: l.planProjectId && projectArea.get(l.planProjectId) === l.areaId ? l.planProjectId : null,
+  }));
+  const key = JSON.stringify({ environmentId, links });
+  const sent = g.__pacedmindThreadAreasSent;
+  if (sent && sent.device === device && sent.key === key && Date.now() - sent.at < 30 * 60_000) return null;
+  await repo.saveExecuteThreadAreas(device, { environment: environmentId, links });
+  g.__pacedmindThreadAreasSent = { device, key, at: Date.now() };
+  return null;
 }
 
 /** Puts a T3 project under an area (and one of its projects), replacing what it was under. Why it couldn't, or null. */

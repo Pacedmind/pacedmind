@@ -194,3 +194,30 @@ export type ExecutePairAnswer =
   | { state: "waiting"; asks: boolean }
   | { state: "sent"; url: string; name: string }
   | { state: "refused" | "expired" | "failed"; note: string };
+
+/**
+ * Which area (and plan project) each of a computer's T3 projects is under, as that computer says in its entry
+ * (devices.execute_links), for the account's other computers to group its threads the same way. Ids only.
+ */
+export interface ExecuteThreadAreas {
+  /** That computer's engine (T3's environment id). */
+  environment: string;
+  links: { project: string; area: string; planProject: string | null }[];
+}
+
+const EXEC_ID = /^[\w.:-]{1,128}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** What the account holds, checked again; null for anything else. */
+export function executeThreadAreasOf(v: unknown): ExecuteThreadAreas | null {
+  if (!v || typeof v !== "object") return null;
+  const { environment, links } = v as { environment?: unknown; links?: unknown };
+  if (typeof environment !== "string" || !EXEC_ID.test(environment) || !Array.isArray(links) || links.length > 500) return null;
+  const ok = links.flatMap((l) => {
+    const { project, area, planProject } = (l ?? {}) as { project?: unknown; area?: unknown; planProject?: unknown };
+    if (typeof project !== "string" || !EXEC_ID.test(project) || typeof area !== "string" || !UUID.test(area)) return [];
+    if (planProject !== null && (typeof planProject !== "string" || !UUID.test(planProject))) return [];
+    return [{ project, area, planProject }];
+  });
+  return { environment, links: ok };
+}

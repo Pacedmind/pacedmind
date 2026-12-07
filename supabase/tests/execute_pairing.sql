@@ -8,7 +8,7 @@ declare
   mac uuid := gen_random_uuid(); pc uuid := gen_random_uuid(); third uuid := gen_random_uuid();
   agent uuid := gen_random_uuid(); client uuid := gen_random_uuid();
   now_s bigint := extract(epoch from now())::bigint;
-  request uuid; second uuid; n integer; i integer; r record;
+  request uuid; second uuid; n integer; i integer; r record; bad jsonb;
   mac_claims text; pc_claims text; pc_fresh text; third_claims text; web_fresh text; agent_claims text;
   share jsonb := '{"port": 4790, "addresses": ["100.101.102.103", "192.168.1.20"]}';
   pairing text := repeat('A', 120);
@@ -62,7 +62,8 @@ begin
     row('{"port": 4790, "addresses": ["8.8.8.8"]}'::jsonb), row('{"port": 4790, "addresses": ["127.0.0.1"]}'::jsonb),
     row('{"port": 80, "addresses": ["10.0.0.2"]}'::jsonb), row('{"port": 4790, "addresses": []}'::jsonb),
     row('{"port": 4790, "addresses": ["10.0.0.2"], "token": "x"}'::jsonb), row('{"port": 4790, "addresses": ["10.0.0.256"]}'::jsonb),
-    row('{"port": "4790", "addresses": ["10.0.0.2"]}'::jsonb), row('{"port": 4790, "addresses": ["100.128.0.1"]}'::jsonb)
+    row('{"port": "4790", "addresses": ["10.0.0.2"]}'::jsonb), row('{"port": 4790, "addresses": ["100.128.0.1"]}'::jsonb),
+    row('{"a": 1, "b": 2}'::jsonb), row('{"port": 4790, "other": ["10.0.0.2"]}'::jsonb)
   ] loop
     begin
       update public.devices set execute_share = (r.f1) where id = mac;
@@ -190,6 +191,43 @@ begin
   set local role authenticated;
   insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into second;
   if (select fresh_code from public.execute_pair_requests where id = second) then raise exception 'fresh_code was not the database''s'; end if;
+  reset role;
+
+  -- Which areas a computer's threads are under: only that computer says, and only ids.
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  update public.devices set execute_links = jsonb_build_object('environment', 'env-mac_1', 'links', jsonb_build_array(
+    jsonb_build_object('project', 'proj:1', 'area', gen_random_uuid(), 'planProject', null),
+    jsonb_build_object('project', 'proj.2', 'area', gen_random_uuid(), 'planProject', gen_random_uuid()))) where id = mac;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'Own thread areas report failed'; end if;
+  foreach bad in array array[
+    '{"environment": "e", "links": [{"project": "p", "area": "not-a-uuid", "planProject": null}]}',
+    '{"environment": "e"}', '{"environment": "e", "links": [], "x": 1}', '{"environment": "e w", "links": []}',
+    '{"environment": "e", "links": [{"project": "p", "area": "6f1c0b8e-2d7a-4c1e-9b3f-0a1b2c3d4e5f", "folder": "/x"}]}',
+    '{"environment": "e", "links": [{"project": "p", "area": "6f1c0b8e-2d7a-4c1e-9b3f-0a1b2c3d4e5f", "planProject": 7}]}',
+    '{"a": 1, "b": 2}'
+  ]::jsonb[] loop
+    begin
+      update public.devices set execute_links = bad where id = mac;
+      raise exception 'Bad thread areas accepted: %', bad;
+    exception when check_violation then null; end;
+  end loop;
+  begin
+    update public.devices set execute_links = jsonb_build_object('environment', 'e', 'links',
+      (select jsonb_agg(jsonb_build_object('project', 'p' || g, 'area', gen_random_uuid(), 'planProject', null)) from generate_series(1, 501) g))
+      where id = mac;
+    raise exception 'Unbounded thread areas accepted';
+  exception when check_violation then null; end;
+  reset role;
+  perform set_config('request.jwt.claims', pc_claims, true);
+  set local role authenticated;
+  begin
+    update public.devices set execute_links = null where id = mac;
+    raise exception 'Another computer changed the thread areas';
+  exception when insufficient_privilege then null; end;
+  select count(*) into n from public.devices where id = mac and execute_links is not null;
+  if n <> 1 then raise exception 'Another computer can''t read the thread areas'; end if;
   reset role;
 
   -- Nothing of another account.

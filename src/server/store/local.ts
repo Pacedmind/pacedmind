@@ -2,7 +2,7 @@ import "server-only";
 import { calendarDetails, type CalendarDetails } from "@/lib/calendar-sync";
 import type { CalendarConnectionRow } from "@/lib/google-calendar";
 import type { NoteDisplays, TaskNoteInput, TaskNoteRequest } from "@/lib/task-notes";
-import type { ExecutePairRequest, ExecuteShareReport } from "@/lib/execute";
+import type { ExecutePairRequest, ExecuteShareReport, ExecuteThreadAreas } from "@/lib/execute";
 import { localNoteDisplays, publishNoteDisplays } from "../task-note-displays";
 import { checkedModelSelection, modelSelectionOf } from "@/lib/agent-models";
 import crypto from "node:crypto";
@@ -877,6 +877,12 @@ export async function listExecuteShares(): Promise<Record<string, ExecuteShareRe
 }
 
 export async function saveExecuteShare() {}
+
+export async function listExecuteThreadAreas(): Promise<{ deviceId: string; areas: ExecuteThreadAreas }[]> {
+  return [];
+}
+
+export async function saveExecuteThreadAreas() {}
 
 export async function createExecutePairRequest(): Promise<ExecutePairRequest> {
   throw new Error("Sign in to PacedMind Cloud to use your other computers.");
