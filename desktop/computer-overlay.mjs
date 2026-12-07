@@ -2,10 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a soft black
- * halo under the windows it works in, with a faint arc of the agent's color going round it, cut away wherever another
- * window lies on top (so the windows you work in stay as they are), and who is acting, above the window. When the agent
- * looks at the whole desktop, or works in a window that fills a screen, the halo lies along that screen's edges.
+ * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a line of the
+ * agent's color on the edge of each window it works in, glowing into the window, with a brighter arc going round it, cut
+ * away wherever another window lies on top, and who is acting, above the window. When the agent looks at the whole
+ * desktop, or works in a window that fills a screen, the same line runs along that screen's edges.
  *
  * The shim between each agent and Cua Driver (src/server/execute/cua-shim.ts) keeps a file in `activeDir` while the
  * agent acts and for a moment after: which agent, its windows and the windows on screen. This draws while one is fresh.
@@ -24,8 +24,6 @@ const LINGER_MS = 2500;
 // A call in flight longer than this without a heartbeat is a shim that went away.
 const STALE_MS = 15_000;
 const FADE_MS = 350;
-// How far a halo reaches past its window, for the screens next to it.
-const REACH = 200;
 // This overlay's windows, and any other PacedMind's (the desktop app's and a development server's): never windows that
 // cover the agent's.
 const TITLE = "PacedMind computer use";
@@ -37,16 +35,16 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .fade{position:fixed;inset:0;opacity:0;transition:opacity ${FADE_MS}ms ease}
 .on .fade{opacity:1}
 .cover{position:absolute;inset:0}
-.halo{position:absolute;border-radius:8px;box-shadow:0 0 0 1px rgba(0,0,0,.92),0 0 44px 18px rgba(0,0,0,.86),0 0 170px 64px rgba(0,0,0,.58)}
-.ring{position:absolute;border-radius:9px;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 300deg,color-mix(in srgb,var(--c) 12%,transparent) 330deg,color-mix(in srgb,var(--c) 38%,transparent) 352deg,transparent 360deg);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 7s linear infinite}
+.frame{position:absolute;border-radius:8px;box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--c) 95%,transparent),inset 0 0 0 3px rgba(0,0,0,.35),inset 0 0 22px 4px color-mix(in srgb,var(--c) 55%,transparent),inset 0 0 72px 12px color-mix(in srgb,var(--c) 22%,transparent)}
+.ring{position:absolute;border-radius:8px;padding:2px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 6s linear infinite}
 .edge{display:none;position:absolute;inset:0}
 .edge.show{display:block}
-.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
-.arc{position:absolute;inset:0;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 300deg,color-mix(in srgb,var(--c) 12%,transparent) 330deg,color-mix(in srgb,var(--c) 38%,transparent) 352deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 7s linear infinite}
+.shade{position:absolute;inset:0;box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--c) 95%,transparent),inset 0 0 0 4px rgba(0,0,0,.35),inset 0 0 36px 6px color-mix(in srgb,var(--c) 50%,transparent),inset 0 0 150px 28px color-mix(in srgb,var(--c) 20%,transparent)}
+.arc{position:absolute;inset:0;padding:3px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
 @keyframes spin{to{--a:360deg}}
-.pill{position:absolute;display:none;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;background:rgba(12,12,14,.9);color:#f4f4f5;font:500 12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;white-space:nowrap;transform:translateX(-50%);box-shadow:0 6px 22px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.06)}
+.pill{position:absolute;display:none;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;background:rgba(12,12,14,.9);color:#f4f4f5;font:500 12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;white-space:nowrap;transform:translateX(-50%);box-shadow:0 6px 22px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent)}
 .pill.show{display:flex}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--c);opacity:.85;animation:pulse 1.6s ease-in-out infinite}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c);animation:pulse 1.6s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.arc,.ring,.dot{animation:none}}
 </style></head><body><div class="fade"><div id="wins"></div><div class="edge" id="edge"><div class="shade"></div><div class="arc"></div></div><div class="pill" id="pill"><span class="dot"></span><span id="t"></span></div></div>
@@ -55,22 +53,22 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
   var wins=document.getElementById("wins"),edge=document.getElementById("edge"),pill=document.getElementById("pill"),drawn="";
   function px(v){return v+"px";}
   function place(el,r,by){el.style.left=px(r.x-by);el.style.top=px(r.y-by);el.style.width=px(r.w+2*by);el.style.height=px(r.h+2*by);}
-  // Per window its halo and arc, inside one layer per window lying on top of it, each with that window cut out.
-  function draw(halos){
+  // Per window its line and arc, inside one layer per window lying on top of it, each with that window cut out.
+  function draw(frames){
     wins.textContent="";
-    for(var i=0;i<halos.length;i++){
-      var r=halos[i],host=wins,halo=document.createElement("div"),ring=document.createElement("div");
-      halo.className="halo";ring.className="ring";place(halo,r,0);place(ring,r,1);
+    for(var i=0;i<frames.length;i++){
+      var r=frames[i],host=wins,frame=document.createElement("div"),ring=document.createElement("div");
+      frame.className="frame";ring.className="ring";place(frame,r,0);place(ring,r,0);
       for(var j=0;j<r.cuts.length;j++){
         var c=r.cuts[j],cover=document.createElement("div");cover.className="cover";
         cover.style.clipPath='path(evenodd,"M-99999 -99999H99999V99999H-99999Z M'+c.x+" "+c.y+"h"+c.w+"v"+c.h+"h"+(-c.w)+'Z")';
         host.appendChild(cover);host=cover;
       }
-      host.appendChild(halo);host.appendChild(ring);
+      host.appendChild(frame);host.appendChild(ring);
     }
   }
   window.pm=function(s){document.documentElement.style.setProperty("--c",s.color);document.body.classList.toggle("on",!!s.on);edge.classList.toggle("show",!!s.edge);
-    var key=JSON.stringify(s.halos);if(key!==drawn){drawn=key;draw(s.halos);}
+    var key=JSON.stringify(s.frames);if(key!==drawn){drawn=key;draw(s.frames);}
     if(s.pill){pill.classList.add("show");pill.style.left=px(s.pill.x);pill.style.top=px(s.pill.y);document.getElementById("t").textContent=s.label;}else pill.classList.remove("show");};
 })();
 </script></body></html>`;
@@ -111,11 +109,10 @@ function overlap(a, b) {
   const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
   return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y };
 }
-const grow = (r, by) => ({ x: r.x - by, y: r.y - by, w: r.w + 2 * by, h: r.h + 2 * by });
 const local = (r, d) => ({ x: Math.round(r.x - d.x), y: Math.round(r.y - d.y), w: Math.round(r.w), h: Math.round(r.h) });
 
 /**
- * Watches `activeDir` and shows the halo while an agent acts. `text(name)` says who is using the computer (the agent's
+ * Watches `activeDir` and shows the outline while an agent acts. `text(name)` says who is using the computer (the agent's
  * name, or null when it's unknown).
  */
 export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, interval = 250 }) {
@@ -192,33 +189,41 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     // A window over a whole screen, taskbar and all, is nearly always an invisible overlay (other apps' like this one,
     // input hosts): a maximized window stops at the taskbar. Those don't cover the agent's windows.
     const overlayLike = (w) => displays.some((d) => area(overlap(w, { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height })) >= d.bounds.width * d.bounds.height - 4 * (d.bounds.width + d.bounds.height));
-    const out = new Map(displays.map((d) => [d.id, { on: true, color, label, edge: active.screen, halos: [], pill: null }]));
+    // Where each screen's overlay window actually lies, which Windows may have kept off the taskbar: what it draws is
+    // placed from there.
+    const origin = (d) => {
+      const win = windows.get(d.id);
+      const b = win && !win.isDestroyed() ? win.getBounds() : d.bounds;
+      return { x: b.x, y: b.y, w: b.width, h: b.height };
+    };
+    const out = new Map(displays.map((d) => [d.id, { on: true, color, label, edge: active.screen, frames: [], pill: null }]));
     let pillAt = null;
     if (!active.screen) {
       for (const t of targets) {
-        // What lies on top of this window covers its halo too.
-        const above = shown.filter((w) => w.z > t.z && w.id !== t.id && !overlayLike(w) && area(overlap(w, grow(t, REACH))) > 0);
+        // What lies on top of this window covers its outline too.
+        const above = shown.filter((w) => w.z > t.z && w.id !== t.id && !overlayLike(w) && area(overlap(w, t)) > 0);
         for (const d of displays) {
-          const screenArea = d.bounds.width * d.bounds.height;
           const b = { x: d.bounds.x, y: d.bounds.y, w: d.bounds.width, h: d.bounds.height };
           const visible = area(overlap(t, b));
-          if (visible >= 0.97 * screenArea) {
+          if (visible >= 0.97 * area(b)) {
             out.get(d.id).edge = true;
             continue;
           }
-          if (area(overlap(grow(t, REACH), b)) <= 0) continue;
-          out.get(d.id).halos.push({ ...local(t, b), cuts: above.map((w) => local(w, b)) });
+          if (visible <= 0) continue;
+          const o = origin(d);
+          out.get(d.id).frames.push({ ...local(t, o), cuts: above.map((w) => local(w, o)) });
         }
         if (!pillAt) {
           const center = { x: t.x + t.w / 2, y: t.y };
           const d = screen.getDisplayNearestPoint({ x: Math.round(center.x), y: Math.round(t.y + Math.min(t.h, 40) / 2) });
-          const top = t.y - d.bounds.y >= 44 ? t.y - 38 : t.y + 10;
-          pillAt = { display: d.id, x: Math.round(center.x - d.bounds.x), y: Math.round(top - d.bounds.y) };
+          const o = origin(d);
+          const top = t.y - o.y >= 44 ? t.y - 38 : t.y + 10;
+          pillAt = { display: d.id, x: Math.round(center.x - o.x), y: Math.round(top - o.y) };
         }
       }
     }
     if (pillAt) out.get(pillAt.display).pill = { x: pillAt.x, y: pillAt.y };
-    else out.get(primary.id).pill = { x: Math.round(primary.bounds.width / 2), y: 12 };
+    else out.get(primary.id).pill = { x: Math.round(origin(primary).w / 2), y: 12 };
     return out;
   }
 
@@ -251,7 +256,7 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
     } else if (on) {
       on = false;
       // Fades out as it was.
-      for (const win of windows.values()) send(win, { ...(last.get(win) ?? { color: FALLBACK, label: "", edge: false, halos: [], pill: null }), on: false });
+      for (const win of windows.values()) send(win, { ...(last.get(win) ?? { color: FALLBACK, label: "", edge: false, frames: [], pill: null }), on: false });
       hideTimer = setTimeout(() => {
         if (on) return;
         for (const win of windows.values()) if (!win.isDestroyed()) win.hide();
