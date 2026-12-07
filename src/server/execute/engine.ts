@@ -55,6 +55,7 @@ interface Engine {
   config: ServerConfig | null;
   shell: OrchestrationV2ShellSnapshot | null;
   shellFiber: Fiber.Fiber<unknown, unknown> | null;
+  settingsFiber: Fiber.Fiber<unknown, unknown> | null;
   listeners: Set<() => void>;
   log: string[];
 }
@@ -62,7 +63,7 @@ interface Engine {
 const g = globalThis as typeof globalThis & { __pacedmindExecute?: Engine };
 const engine: Engine = (g.__pacedmindExecute ??= {
   status: { state: "missing" }, starting: null, child: null, origin: null, token: null, scope: null, client: null,
-  config: null, shell: null, shellFiber: null, listeners: new Set(), log: [],
+  config: null, shell: null, shellFiber: null, settingsFiber: null, listeners: new Set(), log: [],
 });
 
 /** How to run T3's CLI here, or null when this computer has none set. */
@@ -232,6 +233,7 @@ async function start() {
     sleep(30_000).then(() => { throw new Error("T3's server didn't answer on its socket within 30 seconds."); }),
   ]);
   followShell(client);
+  followSettings(client);
   try {
     await applyAgentArgs();
   } catch (e) {
@@ -295,15 +297,17 @@ async function forgetOldSessions() {
 }
 
 function stop() {
-  const { scope, child, shellFiber } = engine;
+  const { scope, child, shellFiber, settingsFiber } = engine;
   engine.client = null;
   engine.scope = null;
   engine.shell = null;
   engine.shellFiber = null;
+  engine.settingsFiber = null;
   engine.child = null;
   engine.origin = null;
   engine.token = null;
   if (shellFiber) Effect.runFork(Fiber.interrupt(shellFiber));
+  if (settingsFiber) Effect.runFork(Fiber.interrupt(settingsFiber));
   if (scope) Effect.runFork(Scope.close(scope, Exit.void));
   if (child && child.exitCode === null) child.kill();
 }
@@ -322,6 +326,45 @@ function followShell(client: Client) {
       else if ("sequence" in item && engine.shell) engine.shell = applyShellStreamEvent(engine.shell, item);
     }))),
   );
+}
+
+/**
+ * Gives an instance added or edited in T3's settings PacedMind's part of its launch arguments right away (a Claude
+ * instance for another account, say), rather than at the engine's next start: until then its threads would start
+ * without PacedMind's MCP server and computer use. Our own update comes back as a change too, and then finds nothing
+ * left to do.
+ */
+function followSettings(client: Client) {
+  engine.settingsFiber = Effect.runFork(
+    client[WS_METHODS.subscribeServerConfig]({}).pipe(Stream.runForEach((item) => Effect.sync(() => {
+      if (item.type === "settingsUpdated") scheduleAgentArgs();
+    }))),
+  );
+}
+
+let argsTimer: NodeJS.Timeout | null = null;
+let argsRunning: Promise<void> | null = null;
+let argsAgain = false;
+
+/** applyAgentArgs shortly after a burst of changes, one run at a time. */
+function scheduleAgentArgs() {
+  if (argsTimer) clearTimeout(argsTimer);
+  argsTimer = setTimeout(() => {
+    argsTimer = null;
+    if (argsRunning) {
+      argsAgain = true;
+      return;
+    }
+    argsRunning = applyAgentArgs()
+      .catch((e) => note(`PacedMind: couldn't set up the agents: ${e instanceof Error ? e.message : String(e)}`))
+      .finally(() => {
+        argsRunning = null;
+        if (argsAgain) {
+          argsAgain = false;
+          scheduleAgentArgs();
+        }
+      });
+  }, 300);
 }
 
 /** Calls `onChange` whenever the engine's state changes. */

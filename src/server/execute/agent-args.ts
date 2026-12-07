@@ -18,8 +18,8 @@ import { MCP_NAME, OLD_MCP_NAME } from "@/lib/types";
  * - Computer use (computer.ts) while it's on: Cua Driver as `cua-driver`, with Codex's own computer use switched off,
  *   since it works only inside the Codex app.
  *
- * What you wrote there yourself stays; only the part this module adds changes, each time the engine starts or the
- * computer use setting does.
+ * What you wrote there yourself stays; only the part this module adds changes, each time the engine starts, the
+ * computer use setting changes or T3's settings do (an instance added or edited there gets it at once).
  */
 
 export const EXECUTE_TOKEN_ENV = "PACEDMIND_EXECUTE_TOKEN";
