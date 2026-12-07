@@ -37,8 +37,9 @@ import type { ExecEngine } from "@/lib/execute";
  * T3 listens on 127.0.0.1 on a port of its own, keeps its data in `t3/` in PacedMind's data folder (not the
  * user's own ~/.t3), and lets in only sessions issued with T3's own CLI as the computer's user. Where T3's server
  * is: `ORGANIZER_T3_SERVER`, its `bin.mjs` (run with this Node) or its `t3` executable. Until PacedMind ships one,
- * that's a development setting (.env.local), which `npm run desktop` records in the app it installs
- * (`execute-engine.json`, passed on by desktop/main.mjs).
+ * that's a development setting: `npm run desktop` builds T3's server from Execute's checkout (scripts/execute-ui.mjs)
+ * unless .env.local names one, and records it in the app it installs (`execute-engine.json`, passed on by
+ * desktop/main.mjs).
  */
 
 type Client = Effect.Success<ReturnType<typeof makeClient>>;
