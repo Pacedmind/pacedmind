@@ -2261,8 +2261,6 @@
   "Your other computers can pair with this one": "Inne Twoje komputery mogą się sparować z tym",
   "Closed to your other computers": "Zamknięte dla innych Twoich komputerów",
   "Computer use": "Obsługa komputera",
-  "{0} is using this computer": "{0} używa tego komputera",
-  "An agent is using this computer": "Agent używa tego komputera",
   "Downloading Cua Driver…": "Pobieranie Cua Driver…",
   "On: Claude and Codex threads can see the screen and use apps": "Włączona: wątki Claude i Codex widzą ekran i używają aplikacji",
   "Off": "Wyłączona",

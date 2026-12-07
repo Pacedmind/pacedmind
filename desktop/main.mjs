@@ -833,10 +833,7 @@ if (process.argv.includes("--install")) {
     createTray();
     createWindow();
     // The glow around the screens while an agent in Execute uses this computer (src/server/execute/computer.ts).
-    createComputerOverlay({
-      BrowserWindow, screen, activeDir: path.join(dataDir(), "cua-driver", "active"),
-      text: (name) => (name ? tx("{0} is using this computer", [name]) : tx("An agent is using this computer")),
-    });
+    createComputerOverlay({ BrowserWindow, screen, activeDir: path.join(dataDir(), "cua-driver", "active") });
     boot().then(watchSessions);
   });
 }

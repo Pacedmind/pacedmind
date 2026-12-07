@@ -5,7 +5,7 @@ import { createWindowTracker } from "./window-tracker.mjs";
 /**
  * What shows while an agent in Execute uses the computer (computer use, src/server/execute/computer.ts): a black edge
  * shading into each window it works in, with a thin line of the agent's color round it and a brighter arc going round,
- * cut away wherever another window lies on top, and who is acting, above the window. When the agent looks at the whole
+ * cut away wherever another window lies on top. When the agent looks at the whole
  * desktop, or works in a window that fills a screen, the same edge runs along that screen's edges. On Windows it
  * follows those windows as they move, minimize or go behind others (window-tracker.mjs).
  *
@@ -19,7 +19,6 @@ import { createWindowTracker } from "./window-tracker.mjs";
 
 // The agents' colors, as globals.css has them.
 const COLORS = { claude: "#d97757", codex: "#7b8cff" };
-const NAMES = { claude: "Claude", codex: "Codex" };
 const FALLBACK = "#7b8cff";
 // After an agent's last call, how long it shows: the next step usually comes within it.
 const LINGER_MS = 2500;
@@ -44,15 +43,11 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 .shade{position:absolute;inset:0;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c) 80%,transparent),inset 0 0 0 3px rgba(0,0,0,.96),inset 0 0 56px 26px rgba(0,0,0,.88),inset 0 0 200px 80px rgba(0,0,0,.58)}
 .arc{position:absolute;inset:0;padding:1px;background:conic-gradient(from var(--a),transparent 0deg,transparent 290deg,color-mix(in srgb,#fff 25%,var(--c)) 335deg,color-mix(in srgb,#fff 80%,var(--c)) 356deg,transparent 360deg);-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);animation:spin 8s linear infinite}
 @keyframes spin{to{--a:360deg}}
-.pill{position:absolute;display:none;align-items:center;gap:8px;padding:7px 14px 7px 11px;border-radius:999px;background:rgba(12,12,14,.9);color:#f4f4f5;font:500 12.5px/1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:.01em;white-space:nowrap;transform:translateX(-50%);box-shadow:0 6px 22px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--c) 45%,transparent)}
-.pill.show{display:flex}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c);animation:pulse 1.6s ease-in-out infinite}
-@keyframes pulse{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.arc,.ring,.dot{animation:none}}
-</style></head><body><div class="fade"><div id="wins"></div><div class="edge" id="edge"><div class="shade"></div><div class="arc"></div></div><div class="pill" id="pill"><span class="dot"></span><span id="t"></span></div></div>
+@media (prefers-reduced-motion:reduce){.arc,.ring{animation:none}}
+</style></head><body><div class="fade"><div id="wins"></div><div class="edge" id="edge"><div class="shade"></div><div class="arc"></div></div></div>
 <script>
 (function(){
-  var wins=document.getElementById("wins"),edge=document.getElementById("edge"),pill=document.getElementById("pill"),drawn="";
+  var wins=document.getElementById("wins"),edge=document.getElementById("edge"),drawn="";
   function px(v){return v+"px";}
   function place(el,r,by){el.style.left=px(r.x-by);el.style.top=px(r.y-by);el.style.width=px(r.w+2*by);el.style.height=px(r.h+2*by);}
   // Per window its line and arc, inside one layer per window lying on top of it, each with that window cut out.
@@ -72,8 +67,7 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
     }
   }
   window.pm=function(s){document.documentElement.style.setProperty("--c",s.color);document.body.classList.toggle("on",!!s.on);edge.classList.toggle("show",!!s.edge);
-    var key=JSON.stringify(s.frames);if(key!==drawn){drawn=key;draw(s.frames);}
-    if(s.pill){pill.classList.add("show");pill.style.left=px(s.pill.x);pill.style.top=px(s.pill.y);document.getElementById("t").textContent=s.label;}else pill.classList.remove("show");};
+    var key=JSON.stringify(s.frames);if(key!==drawn){drawn=key;draw(s.frames);}};
 })();
 </script></body></html>`;
 
@@ -116,10 +110,9 @@ function overlap(a, b) {
 const local = (r, d) => ({ x: Math.round(r.x - d.x), y: Math.round(r.y - d.y), w: Math.round(r.w), h: Math.round(r.h) });
 
 /**
- * Watches `activeDir` and shows the outline while an agent acts. `text(name)` says who is using the computer (the agent's
- * name, or null when it's unknown).
+ * Watches `activeDir` and shows the outline while an agent acts.
  */
-export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, interval = 250 }) {
+export function createComputerOverlay({ BrowserWindow, screen, activeDir, interval = 250 }) {
   const windows = new Map();
   const sent = new WeakMap();
   let on = false;
@@ -189,9 +182,7 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
   /** What each screen shows for this agent's state. */
   function layout(active) {
     const displays = screen.getAllDisplays();
-    const primary = screen.getPrimaryDisplay();
     const color = COLORS[active.agent] ?? FALLBACK;
-    const label = text(active.agent ? NAMES[active.agent] : null);
     const own = new Set(ownIds());
     const shown = active.windows.filter((w) => !own.has(w.id) && w.title !== TITLE).map((w) => ({ ...w, ...toDip(w) }));
     // Each window and what lies on top of it: as the system has them now, or as the shim last saw them.
@@ -217,8 +208,7 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
       const b = win && !win.isDestroyed() ? win.getBounds() : d.bounds;
       return { x: b.x, y: b.y, w: b.width, h: b.height };
     };
-    const out = new Map(displays.map((d) => [d.id, { on: true, color, label, edge: active.screen, frames: [], pill: null }]));
-    let pillAt = null;
+    const out = new Map(displays.map((d) => [d.id, { on: true, color, edge: active.screen, frames: [] }]));
     if (!active.screen) {
       for (const t of targets) {
         // What lies on top of this window covers its outline too.
@@ -234,17 +224,8 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
           const o = origin(d);
           out.get(d.id).frames.push({ ...local(t, o), cuts: above.map((w) => local(w, o)) });
         }
-        if (!pillAt) {
-          const center = { x: t.x + t.w / 2, y: t.y };
-          const d = screen.getDisplayNearestPoint({ x: Math.round(center.x), y: Math.round(t.y + Math.min(t.h, 40) / 2) });
-          const o = origin(d);
-          const top = t.y - o.y >= 44 ? t.y - 38 : t.y + 10;
-          pillAt = { display: d.id, x: Math.round(center.x - o.x), y: Math.round(top - o.y) };
-        }
       }
     }
-    if (pillAt) out.get(pillAt.display).pill = { x: pillAt.x, y: pillAt.y };
-    else out.get(primary.id).pill = { x: Math.round(origin(primary).w / 2), y: 12 };
     return out;
   }
 
@@ -283,7 +264,7 @@ export function createComputerOverlay({ BrowserWindow, screen, activeDir, text, 
       tracker?.watch([], []);
       on = false;
       // Fades out as it was.
-      for (const win of windows.values()) send(win, { ...(last.get(win) ?? { color: FALLBACK, label: "", edge: false, frames: [], pill: null }), on: false });
+      for (const win of windows.values()) send(win, { ...(last.get(win) ?? { color: FALLBACK, edge: false, frames: [] }), on: false });
       hideTimer = setTimeout(() => {
         if (on) return;
         for (const win of windows.values()) if (!win.isDestroyed()) win.hide();

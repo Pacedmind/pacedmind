@@ -16,10 +16,7 @@ app.on("window-all-closed", () => {});
 
 app.whenReady().then(() => {
   app.dock?.hide();
-  createComputerOverlay({
-    BrowserWindow, screen, activeDir,
-    text: (name) => (name ? `${name} is using this computer` : "An agent is using this computer"),
-  });
+  createComputerOverlay({ BrowserWindow, screen, activeDir });
   setInterval(() => {
     try {
       process.kill(Number(parent), 0);
