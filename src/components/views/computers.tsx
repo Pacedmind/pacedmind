@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { checkDeviceAction, connectAgentAction, renameDeviceAction, setDefaultDeviceAction, updateDeviceSettingsAction } from "@/app/actions";
-import { revokeDeviceAction } from "@/app/auth/actions";
+import { revokeDeviceAction, revokeDevicesAction } from "@/app/auth/actions";
 import { ago } from "@/lib/ago";
 import { parseLocal, toDateStr } from "@/lib/dates";
 import { REMOTE_START_LABEL, REMOTE_START_OPTIONS, fromElsewhereText, remoteCodeLabel } from "@/lib/from-elsewhere";
@@ -105,6 +105,7 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
   const [ticked, setTicked] = useState(serverNow);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<Device | null>(null);
+  const [leavingEarlier, setLeavingEarlier] = useState(false);
   const now = Math.max(ticked, serverNow);
   const others = devices.some((d) => d.id !== hereId);
   // Tailscale as this computer sees it (the desktop app): each computer on the tailnet, and the tailnet's devices.
@@ -130,6 +131,12 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
 
   const online = (d: Device) => d.id === hereId || deviceOnline(d, now);
   const onlineCount = devices.filter(online).length;
+  const { earlier, latest } = earlierEntries(devices, hereId, online, now);
+  const current = devices.filter((d) => !earlier.has(d.id));
+  const folded = devices.filter((d) => earlier.has(d.id));
+  // The default among the earlier ones passes to the newest entry of its computer.
+  const oldDefault = folded.find((d) => d.isDefault);
+  const defaultTo = oldDefault ? latest(oldDefault)?.id ?? null : null;
   const subtitle = !account ? tx("This computer")
     : devices.length ? tx("{0} signed in · {1} online", [devices.length, onlineCount]) : registering ? tx("Adding this computer") : tx("None signed in yet");
 
@@ -139,6 +146,20 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
       run(() => connectAgentAction(agent));
     }
   };
+
+  const renderComputer = (d: Device) => (
+    <Computer key={d.id} d={d} here={d.id === hereId} desktop={hereId !== null} account={account} online={online(d)} now={now}
+      tailscale={onTailnet(d)}
+      sessions={sessions.filter((s) => (account ? s.deviceId === d.id : d.id === hereId))}
+      renaming={renaming === d.id} pending={pending}
+      onRename={() => setRenaming(d.id)} onRenamed={() => setRenaming(null)}
+      onSave={(name) => { setRenaming(null); run(() => renameDeviceAction(d.id, name)); }}
+      onDefault={() => run(() => setDefaultDeviceAction(d.id))}
+      onCheck={() => run(() => checkDeviceAction())}
+      onConnect={connect}
+      onRemote={(patch) => run(() => updateDeviceSettingsAction(patch))}
+      onSignOut={() => setLeaving(d)} />
+  );
 
   return (
     <section aria-label={tx("Computers")} className="@container flex min-w-0 flex-col gap-5 max-md:gap-4">
@@ -150,19 +171,20 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
           {tx("Adding this computer to your account…")}</div>
       )}
 
-      {devices.map((d) => (
-        <Computer key={d.id} d={d} here={d.id === hereId} desktop={hereId !== null} account={account} online={online(d)} now={now}
-          tailscale={onTailnet(d)}
-          sessions={sessions.filter((s) => (account ? s.deviceId === d.id : d.id === hereId))}
-          renaming={renaming === d.id} pending={pending}
-          onRename={() => setRenaming(d.id)} onRenamed={() => setRenaming(null)}
-          onSave={(name) => { setRenaming(null); run(() => renameDeviceAction(d.id, name)); }}
-          onDefault={() => run(() => setDefaultDeviceAction(d.id))}
-          onCheck={() => run(() => checkDeviceAction())}
-          onConnect={connect}
-          onRemote={(patch) => run(() => updateDeviceSettingsAction(patch))}
-          onSignOut={() => setLeaving(d)} />
-      ))}
+      {current.map(renderComputer)}
+      {folded.length > 0 && (
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg border border-line2 px-4 py-3 text-[12.5px] text-mut hover:bg-hover [&::-webkit-details-marker]:hidden">
+            <Icon name="chevronRight" size={12} className="shrink-0 text-mut2 transition-transform group-open:rotate-90" />
+            <span className="min-w-0 flex-1" title={tx("Each sign-in on a computer, and each development server on it, joins as an entry of its own. These haven't been seen since a newer entry of the same computer.")}>
+              {tx("Earlier sign-ins of these computers · {0}", [folded.length])}</span>
+            {account && (
+              <Button size="sm" disabled={pending} onClick={(e) => { e.preventDefault(); setLeavingEarlier(true); }}>{tx("Sign them out")}</Button>
+            )}
+          </summary>
+          <div className="mt-5 flex flex-col gap-5">{folded.map(renderComputer)}</div>
+        </details>
+      )}
 
       {hereId !== null && tailnet && <TailnetSection view={tailnet} computers={devices} set={setTailnet} />}
 
@@ -193,6 +215,15 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
         </div>
       )}
 
+      {leavingEarlier && (
+        <ConfirmDialog title={tx("Sign out {0} earlier entries?", [folded.length])} confirmLabel={tx("Sign them out")} danger
+          onCancel={() => setLeavingEarlier(false)}
+          onConfirm={() => { setLeavingEarlier(false); run(() => revokeDevicesAction(folded.map((d) => d.id), defaultTo)); }}>
+          {tx("Their sign-ins end and they leave this list. A computer or development server that still uses one of them is signed out within a minute; sign in there again to bring it back.")}
+          {oldDefault && defaultTo ? ` ${tx("{0} becomes your default computer.", [latest(oldDefault)?.name ?? ""])}` : ""}
+        </ConfirmDialog>
+      )}
+
       {leaving && (
         <ConfirmDialog title={leaving.id === hereId ? tx("Sign this computer out?") : tx("Sign {0} out?", [leaving.name])} confirmLabel={tx("Sign out")} danger
           onCancel={() => setLeaving(null)}
@@ -204,6 +235,24 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
       )}
     </section>
   );
+}
+
+/**
+ * The entries that are an earlier sign-in of a computer: offline, not this one, and with the name and system of one
+ * that's this computer or was seen later. Each sign-in on a computer (and each development server on it) joins as an
+ * entry of its own, so without this one computer shows up again and again. `latest` is the newest entry of a computer.
+ */
+function earlierEntries(devices: Device[], hereId: string | null, online: (d: Device) => boolean, now: number) {
+  const key = (d: Device) => `${d.platform} ${d.name.trim().toLowerCase()}`;
+  const seen = (d: Device) => (d.id === hereId ? Infinity : online(d) ? now : Date.parse(d.lastSeenAt ?? d.createdAt) || 0);
+  const newest = new Map<string, Device>();
+  for (const d of devices) {
+    const k = key(d);
+    const was = newest.get(k);
+    if (!was || seen(d) > seen(was)) newest.set(k, d);
+  }
+  const earlier = new Set(devices.filter((d) => d.id !== hereId && !online(d) && newest.get(key(d)) !== d).map((d) => d.id));
+  return { earlier, latest: (d: Device) => newest.get(key(d)) ?? null };
 }
 
 /* ---------- one computer ---------- */

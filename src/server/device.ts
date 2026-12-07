@@ -131,7 +131,9 @@ function defaults(userId: string | null, keep?: DeviceConfig): DeviceConfig {
     userId,
     deviceId: null,
     claimedSession: null,
-    name: keep?.name ?? os.hostname().slice(0, 80) ?? "This computer",
+    // A development server (npm run dev) keeps data of its own, so it joins the account as a computer of its own: its
+    // name says so, next to the desktop app on the same computer.
+    name: keep?.name ?? `${os.hostname().slice(0, 72) || "This computer"}${process.env.NODE_ENV === "development" ? " (dev)" : ""}`,
     terminal: keep?.terminal ?? (process.platform === "darwin" ? "terminal" : "wt"),
     claudeCommand: keep?.claudeCommand ?? "claude",
     codexCommand: keep?.codexCommand ?? "codex",

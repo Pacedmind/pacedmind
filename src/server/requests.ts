@@ -15,7 +15,7 @@ import { changesProblem, requestChanges } from "./ops";
 import { attachedConversations } from "./attach";
 import { scanOtherSessions } from "./other-sessions";
 import { MODE, authState, supabase } from "./supabase";
-import { cleanDeviceName } from "./store/shared";
+import { cleanDeviceName, Refused } from "./store/shared";
 import {
   AGENT_LABEL, SURFACE_LABEL, agentOf,
   type AgentId, type LaunchRequest, type LaunchRequestKind, type OtherSession, type RemoteStart, type Session, type Surface, type Task,
@@ -251,9 +251,15 @@ export async function syncDevice(): Promise<void> {
     try {
       await repo.claimDevice(d.deviceId);
       updateDevice({ claimedSession: state.sessionId });
-    } catch {
-      // Signed out from another device while this one was away: register again as a new computer.
+    } catch (e) {
+      // Not taken (offline, say): try again at the next sync rather than joining as another computer.
+      if (!(e instanceof Refused)) throw e;
+      // Signed out from elsewhere while away, or its earlier sign-in here still stands: this computer joins as a new
+      // entry, and its earlier one (this computer's own: its id is kept here) goes, so the list doesn't show it twice.
+      const earlier = await repo.getDevice(d.deviceId).catch(() => null);
+      if (earlier && !earlier.revokedAt) await repo.revokeDevice(d.deviceId).catch(() => {});
       updateDevice({ deviceId: await repo.registerDevice(d.name, thisPlatform()), claimedSession: state.sessionId });
+      if (earlier?.isDefault && !earlier.revokedAt) await repo.setDefaultDevice(deviceConfig().deviceId!).catch(() => {});
     }
     d = deviceConfig();
   }

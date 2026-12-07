@@ -2505,5 +2505,13 @@
   "Version and licenses": "Wersja i licencje",
   "Archive": "Archiwum",
   "Connections": "Połączenia",
-  "PacedMind": "PacedMind"
+  "PacedMind": "PacedMind",
+  "Each sign-in on a computer, and each development server on it, joins as an entry of its own. These haven't been seen since a newer entry of the same computer.": "Każde logowanie na komputerze i każdy serwer deweloperski na nim to osobny wpis. Tych nie widziano od czasu nowszego wpisu tego samego komputera.",
+  "Earlier sign-ins of these computers · {0}": "Wcześniejsze logowania tych komputerów · {0}",
+  "Sign them out": "Wyloguj je",
+  "Sign out {0} earlier entries?": "Wylogować wcześniejsze wpisy ({0})?",
+  "Their sign-ins end and they leave this list. A computer or development server that still uses one of them is signed out within a minute; sign in there again to bring it back.": "Ich logowania się kończą i znikają z tej listy. Komputer lub serwer deweloperski, który nadal używa któregoś z nich, zostanie wylogowany w ciągu minuty; zaloguj się tam ponownie, żeby go przywrócić.",
+  "{0} becomes your default computer.": "{0} staje się twoim domyślnym komputerem.",
+  "Signed them out.": "Wylogowane.",
+  "Some of them couldn't be signed out. Try again.": "Części z nich nie udało się wylogować. Spróbuj ponownie."
 }

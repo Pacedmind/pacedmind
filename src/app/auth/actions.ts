@@ -318,6 +318,28 @@ export async function revokeDeviceAction(deviceId: string): Promise<AuthResult> 
   return { ok: true, message: "Signed out that computer." };
 }
 
+/**
+ * Signs out the earlier entries of the account's computers at once (Settings → Computers), never this computer's own;
+ * `defaultTo`, when one of them was the default, becomes the default instead.
+ */
+export async function revokeDevicesAction(deviceIds: string[], defaultTo: string | null): Promise<AuthResult> {
+  await guard();
+  await requireAal2();
+  const here = MODE === "desktop" ? deviceConfig().deviceId : null;
+  const ids = [...new Set(Array.isArray(deviceIds) ? deviceIds : [])].filter((id) => typeof id === "string" && id !== here).slice(0, 20);
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await repo.revokeDevice(id);
+    } catch {
+      failed++;
+    }
+  }
+  if (typeof defaultTo === "string" && !ids.includes(defaultTo)) await repo.setDefaultDevice(defaultTo).catch(() => {});
+  refresh();
+  return failed ? { ok: false, error: "Some of them couldn't be signed out. Try again." } : { ok: true, message: "Signed them out." };
+}
+
 /** An email confirmation path for accounts without a password (for example Google sign-in). */
 export async function sendDeletionLinkAction(): Promise<AuthResult> {
   await guard();
