@@ -480,6 +480,31 @@ function showWindow(url) {
   win.focus();
 }
 
+/**
+ * A request started a task while Execute runs the agents here (src/server/execute/handoff.ts): the window opens Execute
+ * with the task, as the task's Execute button does. Execute's frame takes it from the tab's sessionStorage, at once
+ * when it's open (a storage event), else when it loads, and starts the thread (or asks where).
+ */
+function openInExecute(taskId) {
+  showWindow();
+  const task = JSON.stringify(JSON.stringify({ taskId, at: Date.now() }));
+  // On a planner page, the mode switch goes to Execute with its own transition (mode-switch.tsx), else the page loads it.
+  const leave = `(() => {
+    sessionStorage.setItem("pacedmind:execute-task", ${task});
+    if (location.pathname.startsWith("/execute")) return;
+    if (window.dispatchEvent(new Event("pacedmind:open-execute", { cancelable: true }))) location.assign("/execute");
+  })()`;
+  const contents = win.webContents;
+  if (contents.getURL().startsWith(`${ORIGIN}/`) && !contents.isLoading()) {
+    contents.executeJavaScript(leave).catch((error) => console.error("[PacedMind] Opening Execute failed", error));
+    return;
+  }
+  contents.once("did-finish-load", () => {
+    if (contents.getURL().startsWith(`${ORIGIN}/`)) contents.executeJavaScript(leave).catch(() => {});
+  });
+  win.loadURL(`${ORIGIN}/execute`);
+}
+
 /* ---------- tray, menu, notifications ---------- */
 
 function trayMenu() {
@@ -569,6 +594,7 @@ function watchSessions() {
   let heard = null;
   let asked = new Set();
   let browserAsked = null;
+  const handedOff = new Set();
   let checking = false;
   const check = async () => {
     if (!serverReady || checking) return;
@@ -587,6 +613,11 @@ function watchSessions() {
       const browser = state.browserAsk ?? null;
       if (browser && browser.id !== browserAsked) notifyBrowserAsk(browser);
       browserAsked = browser?.id ?? null;
+      for (const h of state.executeTasks ?? []) {
+        if (typeof h?.id !== "string" || handedOff.has(h.id) || !Number.isSafeInteger(h.taskId)) continue;
+        handedOff.add(h.id);
+        openInExecute(h.taskId);
+      }
       known = new Set(waiting.map((s) => s.id));
       heard = new Set(attention.map((s) => `${s.id}:${s.eventId}`));
       asked = new Set(approvals.map((a) => a.id));

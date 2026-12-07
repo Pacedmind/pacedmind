@@ -169,7 +169,7 @@ export async function approve(id: string): Promise<LaunchResult> {
   approvals().delete(id);
   if (!a || a.expiresAt <= Date.now()) return { ok: false, error: "That request expired. Ask for the session again." };
   const r = await act(a);
-  if (a.requestId) await repo.settleLaunchRequest(a.requestId, r.ok ? "launched" : "failed", { sessionId: r.session?.id, note: r.error });
+  if (a.requestId) await repo.settleLaunchRequest(a.requestId, r.ok ? "launched" : "failed", { sessionId: r.session?.id, note: r.error ?? (r.execute ? "Opened in Execute" : undefined) });
   return r;
 }
 
@@ -342,7 +342,7 @@ async function handle(r: LaunchRequest, settings: { remoteStart: RemoteStart; re
   if (task.agent === "human") return settle("failed", { note: `${task.key} is marked as yours` });
   const times = { at: Date.parse(r.requestedAt), until: Date.parse(r.expiresAt) };
   const done = (res: LaunchResult, sessionId?: string) =>
-    settle(res.ok ? "launched" : "failed", { sessionId: res.ok ? res.session?.id ?? sessionId : null, note: res.error });
+    settle(res.ok ? "launched" : "failed", { sessionId: res.ok ? res.session?.id ?? sessionId : null, note: res.error ?? (res.execute ? "Opened in Execute" : undefined) });
 
   if (r.kind === "start") {
     const project = task.projectId ? await repo.getProject(task.projectId) : null;

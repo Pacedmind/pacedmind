@@ -41,6 +41,32 @@ export function useExecuteTask() {
   }, [router]);
 }
 
+// Also sent by the desktop app's main process when a request starts a task here (openInExecute in desktop/main.mjs).
+const OPEN_EXECUTE = "pacedmind:open-execute";
+
+/**
+ * The same outside a component (startSessionOrAsk, when a Start runs in Execute): the mode switch goes there with the
+ * page's own transition (useOpenExecuteOnAsk), else the page loads Execute.
+ */
+export function executeTaskNow(taskId: number) {
+  sessionStorage.setItem(EXECUTE_TASK, JSON.stringify({ taskId, at: Date.now() }));
+  const taken = !window.dispatchEvent(new Event(OPEN_EXECUTE, { cancelable: true }));
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- no router out here, and no mode switch to ask
+  if (!taken) window.location.assign("/execute");
+}
+
+function useOpenExecuteOnAsk() {
+  const router = useRouter();
+  useEffect(() => {
+    const go = (e: Event) => {
+      e.preventDefault();
+      router.push("/execute", { transitionTypes: [MODE_SWITCH] });
+    };
+    window.addEventListener(OPEN_EXECUTE, go);
+    return () => window.removeEventListener(OPEN_EXECUTE, go);
+  }, [router]);
+}
+
 /** Keeps the planner page you're on, for the way back from Execute. */
 export function useRememberPlanPage() {
   const path = usePathname();
@@ -55,6 +81,7 @@ export function useRememberPlanPage() {
  * in place.
  */
 export function ModeSwitch() {
+  useOpenExecuteOnAsk();
   const tx = useTranslation();
   const mode = modeOf(usePathname());
   const go = useSwitchMode();

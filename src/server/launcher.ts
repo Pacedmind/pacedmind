@@ -19,7 +19,9 @@ import { activeDevice } from "./scope";
 import { dataDir, deviceConfig, issueSessionToken, projectServers } from "./device";
 import { noteStart } from "./diff";
 import { desktopStartText } from "@/lib/session-health";
-import { resolveFolder } from "./task-folder";
+import { plannedFolder, resolveFolder } from "./task-folder";
+import { executeHere } from "./execute/here";
+import { handToExecute } from "./execute/handoff";
 export { plannedFolder } from "./task-folder";
 import { TELEMETRY_VAR, claudeServers, claudeTelemetrySet, codexServersOff, codexTelemetrySet } from "./extras";
 import { HOST_SESSION_VARS, agentEnv, execLine, openUrl } from "./shell";
@@ -49,6 +51,11 @@ export interface LaunchResult {
   error?: string;
   /** What happened, for a toast. */
   message?: string;
+  /**
+   * It starts as a thread in Execute instead (no session here): the window that asked opens Execute with the task
+   * itself (`reason` "you"), else the desktop app's main process does (execute/handoff.ts).
+   */
+  execute?: boolean;
 }
 
 /** Where agents reach this server. Next sets PORT to the port it listens on (the app uses 4319, `npm run dev` 4320). */
@@ -654,6 +661,16 @@ export function startSession(
       return { ok: false, error: `${task.key} runs on ${other ? safe(other.name, 80) : "another computer"}. Start it there, or pick this computer in its details.` };
     }
     const surface = options.surface ?? plannedSurface(task, agent);
+    const e = options.expect;
+    // With Execute here, its threads run the agents on this computer: Execute picks the folder, agent and model (or
+    // asks), as its button does. Only the agent's own cloud, which Execute doesn't reach, still starts from here.
+    if (surface !== "cloud" && executeHere()) {
+      if (e && (e.key !== task.key || e.agent !== agent || e.folder !== plannedFolder(task))) {
+        return { ok: false, error: `${task.key} changed after you allowed it (its task, agent or folder). Ask for the session again.` };
+      }
+      if (options.reason !== "you") handToExecute(task.id);
+      return { ok: true, execute: true, message: `Opened ${task.key} in Execute` };
+    }
     const problem = surfaceProblem(agent, surface);
     if (problem) return { ok: false, error: problem };
     const modelProblem = await checkModelSettings(task, agent, surface);
@@ -670,7 +687,6 @@ export function startSession(
     if (surface === "cloud" && !repoRoot(folder)) {
       return { ok: false, error: `${CLOUD_LABEL[agent]} works on a git repository, and ${folder} isn't in one. Give ${task.key} or its project a repository folder.` };
     }
-    const e = options.expect;
     if (e && (e.key !== task.key || e.agent !== agent || e.folder !== folder || e.surface !== surface || JSON.stringify(e.modelSettings) !== JSON.stringify(task.modelSettings))) {
       return { ok: false, error: `${task.key} changed after you allowed it (its task, agent, folder, model settings or where it runs). Ask for the session again.` };
     }
