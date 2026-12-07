@@ -48,6 +48,11 @@ export function startBackground() {
   setTimeout(() => void import("./execute/engine").then(async (m) => {
     if (m.engineAvailable()) await (await import("./execute/computer")).prepareComputerUse();
   }).catch((e) => console.error("[organizer] computer use setup failed", e)), 5_000);
+  // Back after `npm run desktop -- --continue`: the thread that ran the update hears how it went (execute/after-update.ts).
+  const afterUpdate = () => void import("./execute/after-update").then((m) => m.deliverAfterUpdate())
+    .catch((e) => console.error("[organizer] after-update delivery failed", e));
+  setTimeout(afterUpdate, 8_000);
+  setInterval(afterUpdate, 15_000);
 
   /**
    * Runs `work` for the data in use: the signed-in account's once it passed its second factor (nothing while

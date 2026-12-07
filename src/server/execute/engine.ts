@@ -511,6 +511,20 @@ export const engineAvailable = () => t3Command() !== null;
 /** The port T3 listens on here (127.0.0.1), once it's ready. */
 export const enginePort = () => (engine.client && engine.origin ? Number(new URL(engine.origin).port) : null);
 
+/**
+ * Writes `text` to one of this engine's threads, as a message its agent answers (after the turn it's in, if any).
+ * `key` makes it once only: T3 takes a command id it already has as that command again, never a second message.
+ */
+export async function messageThread(threadId: string, text: string, key: string): Promise<void> {
+  const client = engine.client;
+  if (!client) throw new Error("T3's server isn't ready yet.");
+  const id = `pacedmind:${key}`;
+  await run(client[V2.dispatchCommand]({
+    type: "message.dispatch", commandId: id as never, messageId: id as never, threadId: threadId as never,
+    text, attachments: [], dispatchMode: { type: "queue_after_active" }, createdBy: "user", creationSource: "server",
+  }));
+}
+
 /** T3's project for a folder, made the first time it's needed. */
 export async function projectFor(folder: string, title: string): Promise<string> {
   const client = engine.client;

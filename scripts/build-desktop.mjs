@@ -13,6 +13,10 @@
 //   npm run desktop -- --allow-unlanded
 //                                   install from a checkout that doesn't contain master (a test): without it,
 //                                   installing refuses, so it can't roll back work already on master (landed.mjs)
+//   npm run desktop -- --continue ["what next"]
+//                                   from an agent in Execute: the build runs outside the app, which closes while it
+//                                   installs, and the restarted app writes to the agent's thread with the result
+//                                   and that text, so it carries on (scripts/desktop-continue.mjs)
 //
 // The app keeps its data in %APPDATA%\Organizer, or ~/Library/Application Support/Organizer on macOS,
 // so reinstalling never touches it.
@@ -28,6 +32,11 @@ const root = path.resolve(import.meta.dirname, "..");
 const dist = path.join(root, "dist");
 const stage = path.join(dist, "app");
 const flags = new Set(process.argv.slice(2));
+// Run from inside the app (an agent in Execute): the build goes outside it and comes back to the thread.
+if (flags.has("--continue")) {
+  (await import("./desktop-continue.mjs")).handOff(process.argv.slice(2));
+  process.exit(0);
+}
 const installs = !flags.has("--no-install") && ["win32", "darwin"].includes(process.platform);
 // The installed app is this computer's, whichever checkout builds it.
 if (installs && !flags.has("--allow-unlanded")) assertLanded(root, { skip: "npm run desktop -- --allow-unlanded" });

@@ -82,6 +82,9 @@ Run it again after updating the code: it replaces the running app and keeps the 
 | `npm run desktop` | Builds, installs and starts the app. |
 | `npm run desktop -- --no-launch` | Builds and installs the app without starting it. |
 | `npm run desktop -- --no-install` | Builds and packages the app into `dist/package` without installing it. |
+| `npm run desktop -- --continue "<text>"` | For an agent in Execute: builds and installs outside PacedMind, starts it again, then writes to the agent's thread. |
+
+An agent working in Execute runs inside PacedMind, so when `npm run desktop` closes the app, the agent's turn ends with it. With `--continue`, the command hands the build to a process outside PacedMind (on Windows a one-time Task Scheduler task) and returns at once. Once PacedMind is back, it writes to the agent's thread once: whether the build worked, the commit, where its log is, and the text given after `--continue`, so the agent carries on. The log stays in the `updates` folder of PacedMind's data folder for two weeks.
 
 If the running app can't be closed, the command stops with *Organizer is still running. Quit it from the tray icon and run this again.* on Windows, or *PacedMind is still running. Quit it from its menu bar icon and run this again.* on macOS. Quit PacedMind and run `npm run desktop` again.
 
