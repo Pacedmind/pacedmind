@@ -2529,5 +2529,16 @@
   "This computer has no address on a private network (Wi-Fi, a LAN or Tailscale).": "Ten komputer nie ma adresu w sieci prywatnej (Wi-Fi, LAN ani Tailscale).",
   "That isn't a code from another computer. Check it and try again.": "To nie jest kod z innego komputera. Sprawdź go i spróbuj jeszcze raz.",
   "Execute here isn't open to your other computers yet. Try again in a moment.": "Wykonanie tutaj nie jest jeszcze otwarte dla Twoich innych komputerów. Spróbuj za chwilę.",
-  "Type it on the other computer: Devices → Code from another device.": "Wpisz go na drugim komputerze: Urządzenia → Kod z innego urządzenia."
+  "Type it on the other computer: Devices → Code from another device.": "Wpisz go na drugim komputerze: Urządzenia → Kod z innego urządzenia.",
+  "Each sign-in on a computer, and each development server on it, joins as an entry of its own. These haven't been seen since a newer entry of the same computer.": "Każde logowanie na komputerze i każdy serwer deweloperski na nim to osobny wpis. Tych nie widziano od czasu nowszego wpisu tego samego komputera.",
+  "Earlier sign-ins of these computers · {0}": "Wcześniejsze logowania tych komputerów · {0}",
+  "Sign them out": "Wyloguj je",
+  "Sign out {0} earlier entries?": "Wylogować wcześniejsze wpisy ({0})?",
+  "Their sign-ins end and they leave this list. A computer or development server that still uses one of them is signed out within a minute; sign in there again to bring it back.": "Ich logowania się kończą i znikają z tej listy. Komputer lub serwer deweloperski, który nadal używa któregoś z nich, zostanie wylogowany w ciągu minuty; zaloguj się tam ponownie, żeby go przywrócić.",
+  "{0} becomes your default computer.": "{0} staje się twoim domyślnym komputerem.",
+  "Signed them out.": "Wylogowane.",
+  "Some of them couldn't be signed out. Try again.": "Części z nich nie udało się wylogować. Spróbuj ponownie.",
+  "Let {0} use Execute here?": "Pozwolić {0} używać tu Execute?",
+  "{0} asks to run Execute's threads on this computer, with its agents, folders and apps, for 30 days. Allow it only if you asked from there.": "{0} prosi o uruchamianie wątków Execute na tym komputerze, z jego agentami, folderami i aplikacjami, przez 30 dni. Pozwól tylko, jeśli prosisz stamtąd.",
+  "Let it in": "Wpuść"
 }

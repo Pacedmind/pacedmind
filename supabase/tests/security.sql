@@ -1622,6 +1622,11 @@ begin
   out := out || '26 task-note restrictive policies=' || n || ' (want 3)' || E'\n';
   select count(*) into n from pg_class where oid = 'public.task_note_requests'::regclass and relrowsecurity;
   out := out || '26b task-note RLS=' || n || ' (want 1)' || E'\n';
+  -- Execute pairing's behavioral checks live in execute_pairing.sql; its RLS boundary here too.
+  select count(*) into n from pg_policies where schemaname = 'public' and tablename = 'execute_pair_requests' and permissive = 'RESTRICTIVE';
+  out := out || '27 execute-pair restrictive policies=' || n || ' (want 3)' || E'\n';
+  select count(*) into n from pg_class where oid = 'public.execute_pair_requests'::regclass and relrowsecurity;
+  out := out || '27b execute-pair RLS=' || n || ' (want 1)' || E'\n';
   raise exception E'RESULTS (rolled back)\n%', out;
 end
 $test$;

@@ -2,8 +2,8 @@ import "server-only";
 import type { AgentId, FolderTargetKind, LaunchRequestKind, Surface } from "@/lib/types";
 
 /*
- * What waits for you to allow it in this computer's PacedMind window: sessions (requests.ts decides what goes in) and
- * folders (folder-requests.ts). A separate module, so that signing out anywhere (supabase.ts) can clear them without
+ * What waits for you to allow it in this computer's PacedMind window: sessions (requests.ts decides what goes in),
+ * folders (folder-requests.ts) and other computers asking for this one's Execute (execute/pairing.ts). A separate module, so that signing out anywhere (supabase.ts) can clear them without
  * importing the launcher.
  */
 
@@ -53,7 +53,19 @@ export interface FolderApproval {
   expiresAt: number;
 }
 
+/** Another of your computers asking to use this computer's Execute (execute/pairing.ts): its request in the account. */
+export interface PairApproval {
+  id: string;
+  fromDeviceId: string;
+  /** The asking computer's name, as the account lists it. */
+  name: string;
+  requestedAt: number;
+  expiresAt: number;
+}
+
 const g = globalThis as unknown as {
+  __pacedmindPairApprovals?: Map<string, PairApproval>;
+  __pacedmindPairsHandled?: Set<string>;
   __pacedmindApprovals?: Map<string, Approval>;
   __pacedmindHandled?: Set<string>;
   __pacedmindFolderApprovals?: Map<string, FolderApproval>;
@@ -70,7 +82,13 @@ export const folderApprovals = () => (g.__pacedmindFolderApprovals ??= new Map()
 /** Folder requests this computer already put in front of you (or settled): never asked twice. */
 export const handledFolderRequests = () => (g.__pacedmindFoldersHandled ??= new Set());
 
+export const pairApprovals = () => (g.__pacedmindPairApprovals ??= new Map());
+
+/** Requests for Execute this computer already decided or put in front of you: never twice. */
+export const handledPairRequests = () => (g.__pacedmindPairsHandled ??= new Set());
+
 export function clearApprovals() {
   approvals().clear();
   folderApprovals().clear();
+  pairApprovals().clear();
 }

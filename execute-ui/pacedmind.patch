@@ -1333,18 +1333,300 @@ index 540514e98f..235c96acff 100644
          </EmptyDescription>
        </EmptyHeader>
      </Empty>
+diff --git a/apps/web/src/components/sidebar/PacedMindAccountComputers.tsx b/apps/web/src/components/sidebar/PacedMindAccountComputers.tsx
+new file mode 100644
+index 0000000000..a6159203b7
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindAccountComputers.tsx
+@@ -0,0 +1,275 @@
++// PacedMind: your other computers, from your PacedMind account (/api/execute/computers), in Execute's Run on menus.
++// One that shares its Execute pairs in a click: this computer asks it through the account (/api/execute/pair), it
++// answers by its own setting for requests from elsewhere (or you allow it there), and the pairing goes on as Add a
++// computer's does. Those already paired at one of their addresses aren't offered again.
++
++import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
++
++import { useEnvironments } from "~/state/environments";
++import { usePairAt } from "./PacedMindAddComputer";
++
++export interface AccountComputer {
++  id: string;
++  name: string;
++  platform: "windows" | "macos" | "linux";
++  online: boolean;
++  /** Where its Execute is reached ("http://192.168.1.5:41234"), or null when it doesn't share it. */
++  origins: string[] | null;
++  /** Whether asking it takes a two-factor code not entered in the last few minutes. */
++  needsCode: boolean;
++}
++
++let computers: AccountComputer[] = [];
++let loadedAt = 0;
++let loading: Promise<void> | null = null;
++const listeners = new Set<() => void>();
++
++function load(force = false): Promise<void> {
++  if (loading) return loading;
++  if (!force && Date.now() - loadedAt < 15_000) return Promise.resolve();
++  loading = fetch("/api/execute/computers", { cache: "no-store" })
++    .then((r) => (r.ok ? r.json() : { computers: [] }))
++    .then((body: { computers?: unknown }) => {
++      computers = Array.isArray(body?.computers) ? (body.computers as AccountComputer[]) : [];
++      loadedAt = Date.now();
++      for (const l of listeners) l();
++    })
++    .catch(() => {})
++    .finally(() => {
++      loading = null;
++    });
++  return loading;
++}
++
++const subscribe = (l: () => void) => {
++  listeners.add(l);
++  return () => {
++    listeners.delete(l);
++  };
++};
++const read = () => computers;
++
++/** The account's other computers not paired here yet. Looks again when a menu showing them opens. */
++export function useAccountComputers(): AccountComputer[] {
++  const list = useSyncExternalStore(subscribe, read, read);
++  const { environments } = useEnvironments();
++  useEffect(() => {
++    void load();
++  }, []);
++  const paired = new Set(
++    environments.flatMap((e) => {
++      try {
++        return e.displayUrl ? [new URL(e.displayUrl).origin] : [];
++      } catch {
++        return [];
++      }
++    }),
++  );
++  return list.filter((c) => !(c.origins ?? []).some((o) => paired.has(o)));
++}
++
++/** A row's words under the computer's name. */
++export function accountComputerDetail(c: AccountComputer): string {
++  if (!c.origins) return "Doesn't share Execute yet";
++  return c.online ? "Connect" : "Offline · Connect";
++}
++
++type Step =
++  | { at: "off" }
++  | { at: "code"; error?: string }
++  | { at: "asking" }
++  | { at: "waiting"; id: string; asks: boolean }
++  | { at: "pairing" }
++  | { at: "failed"; note: string };
++
++async function post<T>(body: object): Promise<T> {
++  const response = await fetch("/api/execute/pair", {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify(body),
++  });
++  if (!response.ok && response.headers.get("content-type")?.includes("json") !== true) {
++    throw new Error(await response.text());
++  }
++  return (await response.json()) as T;
++}
++
++/** Connecting one of your computers, in the menu that offered it (as Add a computer's form). */
++export function ConnectComputer(props: {
++  computer: AccountComputer;
++  onBack: () => void;
++  onAdded: () => void;
++}) {
++  const { computer, onAdded } = props;
++  const pairAt = usePairAt();
++  const [step, setStep] = useState<Step>(() =>
++    !computer.origins ? { at: "off" } : computer.needsCode ? { at: "code" } : { at: "asking" },
++  );
++  const [code, setCode] = useState("");
++  const waiting = useRef<string | null>(null);
++  const started = useRef(false);
++  // The latest of these, so a parent's render doesn't restart the wait (an answer is read once).
++  const then = useRef({ pairAt, onAdded });
++  useEffect(() => {
++    then.current = { pairAt, onAdded };
++  });
++
++  const ask = useCallback(
++    async (typed: string | null) => {
++      setStep({ at: "asking" });
++      try {
++        const r = await post<{ id?: string; error?: string; needCode?: boolean }>({
++          ask: computer.id,
++          ...(typed ? { code: typed } : {}),
++        });
++        if (r.id) {
++          waiting.current = r.id;
++          setStep({ at: "waiting", id: r.id, asks: false });
++        } else if (r.needCode) {
++          setStep({ at: "code", error: r.error ?? "Enter a current two-factor code." });
++        } else {
++          setStep({ at: "failed", note: r.error ?? "That didn't work." });
++        }
++      } catch (error) {
++        setStep({ at: "failed", note: error instanceof Error ? error.message : String(error) });
++      }
++    },
++    [computer.id],
++  );
++
++  // Asks at once when no code is needed.
++  useEffect(() => {
++    if (started.current || step.at !== "asking") return;
++    started.current = true;
++    void ask(null);
++  }, [ask, step.at]);
++
++  // Waits for the answer, then pairs with it.
++  const waitingId = step.at === "waiting" ? step.id : null;
++  useEffect(() => {
++    if (!waitingId) return;
++    let stop = false;
++    const tick = async () => {
++      if (stop) return;
++      try {
++        const a = await post<
++          | { state: "waiting"; asks: boolean }
++          | { state: "sent"; url: string; name: string }
++          | { state: "refused" | "expired" | "failed"; note: string }
++        >({ answer: waitingId });
++        if (stop) return;
++        if (a.state === "waiting") {
++          setStep((s) => (s.at === "waiting" && s.asks !== a.asks ? { ...s, asks: a.asks } : s));
++          window.setTimeout(() => void tick(), 2000);
++          return;
++        }
++        waiting.current = null;
++        if (a.state !== "sent") {
++          setStep({ at: "failed", note: a.note });
++          return;
++        }
++        setStep({ at: "pairing" });
++        if (await then.current.pairAt({ pairingUrl: a.url })) then.current.onAdded();
++        else setStep({ at: "failed", note: `Couldn't pair with ${computer.name}.` });
++      } catch (error) {
++        if (!stop) setStep({ at: "failed", note: error instanceof Error ? error.message : String(error) });
++      }
++    };
++    void tick();
++    return () => {
++      stop = true;
++    };
++  }, [waitingId, computer.name]);
++
++  // Closing the menu takes back a request still waiting.
++  useEffect(
++    () => () => {
++      if (waiting.current) void post({ withdraw: waiting.current }).catch(() => {});
++    },
++    [],
++  );
++
++  const field =
++    "h-8 min-w-0 rounded-md border border-input bg-background px-2 text-[12px] outline-none focus:ring-1 focus:ring-ring/70";
++  const primary =
++    "flex h-8 items-center justify-center rounded-md bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
++  const text = "px-1 text-[11.5px] leading-relaxed text-muted-foreground";
++  const ready = code.replace(/\s/g, "").length === 6;
++
++  return (
++    <form
++      className="flex w-72 max-w-full flex-col gap-1.5 px-1"
++      onSubmit={(event) => {
++        event.preventDefault();
++        if (step.at === "code" && ready) void ask(code.replace(/\s/g, ""));
++      }}
++    >
++      <p className="px-2 pt-1 text-[12px] font-medium text-muted-foreground">
++        Connect {computer.name}
++      </p>
++      {step.at === "off" ? (
++        <p className={text}>
++          On {computer.name}, open PacedMind's Settings → General and turn on Execute on your other
++          computers. It shows up here within a minute.
++        </p>
++      ) : step.at === "code" ? (
++        <>
++          <p className={text}>
++            {step.error ??
++              `${computer.name} takes requests with a two-factor code. Enter a current one from your authenticator app.`}
++          </p>
++          <input
++            autoFocus
++            inputMode="numeric"
++            autoComplete="one-time-code"
++            value={code}
++            onChange={(event) => setCode(event.currentTarget.value.replace(/[^\d\s]/g, ""))}
++            placeholder="123456"
++            aria-label="Two-factor code"
++            maxLength={7}
++            className={`${field} font-mono tracking-[0.2em]`}
++          />
++          <button type="submit" disabled={!ready} className={primary}>
++            Connect
++          </button>
++        </>
++      ) : step.at === "asking" ? (
++        <p className={text}>Asking {computer.name}…</p>
++      ) : step.at === "waiting" ? (
++        <p className={text}>
++          {step.asks
++            ? `Allow it on ${computer.name}: PacedMind there asks you. This waits up to 10 minutes.`
++            : `Waiting for ${computer.name}…`}
++          {computer.online ? "" : ` ${computer.name} hasn't been online in the last few minutes.`}
++        </p>
++      ) : step.at === "pairing" ? (
++        <p className={text}>Pairing with {computer.name}…</p>
++      ) : (
++        <>
++          <p className={text}>{step.note}</p>
++          <button
++            type="button"
++            className={primary}
++            onClick={() => {
++              setCode("");
++              if (computer.needsCode) setStep({ at: "code" });
++              else void ask(null);
++            }}
++          >
++            Try again
++          </button>
++        </>
++      )}
++      <button
++        type="button"
++        onClick={props.onBack}
++        className="h-7 rounded-md text-[12px] text-muted-foreground hover:bg-accent"
++      >
++        Back
++      </button>
++    </form>
++  );
++}
++
++/** Looks for the account's computers again, as a menu opens. */
++export const refreshAccountComputers = () => void load(true);
 diff --git a/apps/web/src/components/sidebar/PacedMindAddComputer.tsx b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
 new file mode 100644
-index 0000000000..0e70956cf4
+index 0000000000..f2e6279f12
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,166 @@
 +// PacedMind: pairing with another of your computers, as T3's "Add environment" does (connectPairing), from the code
-+// its PacedMind shows (Devices → Show pairing code: the address, the port and T3's code in one), or a pairing link.
++// its PacedMind shows (Devices → Show pairing code: the address, the port and T3's code in one), a pairing link, or
++// an address and T3's code (PacedMindAccountComputers.tsx, for the account's computers).
 +//
-+// Execute's frame may only reach the addresses PacedMind lets it (its Content Security Policy), so the code goes to
-+// PacedMind first (/api/execute/remotes), which reads it; a new address takes a reload of the frame, after which the
-+// pairing goes on. PacedMind's devices panel leaves a pairing for the frame the same way (PENDING).
++// Execute's frame may only reach the addresses PacedMind lets it (its Content Security Policy), so the code or address
++// goes to PacedMind first (/api/execute/remotes), which reads it; a new address takes a reload of the frame, after
++// which the pairing goes on. PacedMind's devices panel leaves a pairing for the frame the same way (PENDING).
 +
 +import { useEffect, useRef, useState } from "react";
 +
@@ -1355,7 +1637,7 @@ index 0000000000..0e70956cf4
 +
 +const PENDING = "pacedmind:execute:pairing";
 +
-+interface Pairing {
++export interface Pairing {
 +  pairingUrl?: string;
 +  host?: string;
 +  pairingCode?: string;
@@ -1387,6 +1669,36 @@ index 0000000000..0e70956cf4
 +  };
 +}
 +
++/**
++ * Pairs at a link, an address and code, or a PacedMind pairing code (`{ code }`, which PacedMind reads into an address
++ * and T3's code): PacedMind lets the frame reach the address first, and a new one takes a reload of the frame, after
++ * which usePendingPairing goes on (false here, as the page is going away). Throws when PacedMind refuses it.
++ */
++export function usePairAt() {
++  const pair = usePair();
++  return async (target: Pairing | { code: string }): Promise<boolean> => {
++    const response = await fetch("/api/execute/remotes", {
++      method: "POST",
++      headers: { "content-type": "application/json" },
++      body: JSON.stringify("code" in target ? { code: target.code } : { address: target.pairingUrl ?? target.host }),
++    });
++    if (!response.ok) throw new Error(await response.text());
++    const { added, origin, pairingCode } = (await response.json()) as {
++      added: boolean;
++      origin: string;
++      pairingCode?: string;
++    };
++    const pairing: Pairing = "code" in target ? { host: origin, pairingCode } : target;
++    if (added) {
++      // The frame reaches the new address only once it loads again.
++      window.sessionStorage.setItem(PENDING, JSON.stringify(pairing));
++      window.location.reload();
++      return false;
++    }
++    return pair(pairing);
++  };
++}
++
 +/** Goes on with a pairing that took a reload of the frame. Mounted once, with the thread list. */
 +export function usePendingPairing() {
 +  const pair = usePair();
@@ -1406,11 +1718,14 @@ index 0000000000..0e70956cf4
 +  }, [pair]);
 +}
 +
-+/** The form "Add a computer" opens in the new-thread menu: the code the other computer shows, or its link. */
++/**
++ * The form "Add a computer" opens in the new-thread menu, for a computer outside your PacedMind account (the
++ * account's are offered by themselves, PacedMindAccountComputers.tsx): the code it shows, or its link.
++ */
 +export function AddComputer(props: { onBack: () => void; onAdded: () => void }) {
 +  const [code, setCode] = useState("");
 +  const [busy, setBusy] = useState(false);
-+  const pair = usePair();
++  const pairAt = usePairAt();
 +  const text = code.trim();
 +  const ready = isLink(text) || text.replace(/[\s-]/g, "").length > 12;
 +
@@ -1418,25 +1733,7 @@ index 0000000000..0e70956cf4
 +    if (!ready || busy) return;
 +    setBusy(true);
 +    try {
-+      const response = await fetch("/api/execute/remotes", {
-+        method: "POST",
-+        headers: { "content-type": "application/json" },
-+        body: JSON.stringify(isLink(text) ? { address: text } : { code: text }),
-+      });
-+      if (!response.ok) throw new Error(await response.text());
-+      const { added, origin, pairingCode } = (await response.json()) as {
-+        added: boolean;
-+        origin: string;
-+        pairingCode?: string;
-+      };
-+      const pairing: Pairing = pairingCode ? { host: origin, pairingCode } : { pairingUrl: text };
-+      if (added) {
-+        // The frame reaches the new address only once it loads again.
-+        window.sessionStorage.setItem(PENDING, JSON.stringify(pairing));
-+        window.location.reload();
-+        return;
-+      }
-+      if (await pair(pairing)) props.onAdded();
++      if (await pairAt(isLink(text) ? { pairingUrl: text } : { code: text })) props.onAdded();
 +    } catch (error) {
 +      toastManager.add({
 +        type: "error",
@@ -1491,10 +1788,10 @@ index 0000000000..0e70956cf4
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..be37404206
+index 0000000000..e099f67c4f
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,592 @@
+@@ -0,0 +1,626 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -1549,6 +1846,13 @@ index 0000000000..be37404206
 +} from "../ui/combobox";
 +import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 +import { AddComputer } from "./PacedMindAddComputer";
++import {
++  ConnectComputer,
++  accountComputerDetail,
++  refreshAccountComputers,
++  useAccountComputers,
++  type AccountComputer,
++} from "./PacedMindAccountComputers";
 +import {
 +  folderKey,
 +  pickFolderFor,
@@ -1703,6 +2007,8 @@ index 0000000000..be37404206
 +  const [placeOpen, setPlaceOpen] = useState(false);
 +  const [machineOpen, setMachineOpen] = useState(false);
 +  const [adding, setAdding] = useState(false);
++  const [connecting, setConnecting] = useState<AccountComputer | null>(null);
++  const accountComputers = useAccountComputers();
 +  const [moving, setMoving] = useState(false);
 +  // A machine picked that has no place for the thread yet: its places show until one is picked.
 +  const [chosen, setChosen] = useState<EnvironmentId | null>(null);
@@ -1872,7 +2178,11 @@ index 0000000000..be37404206
 +        open={machineOpen}
 +        onOpenChange={(next) => {
 +          setMachineOpen(next);
-+          if (!next) setAdding(false);
++          if (next) refreshAccountComputers();
++          else {
++            setAdding(false);
++            setConnecting(null);
++          }
 +        }}
 +      >
 +        <PopoverTrigger
@@ -1896,12 +2206,18 @@ index 0000000000..be37404206
 +        <PopoverPopup
 +          side="bottom"
 +          align="start"
-+          width={adding ? "lg" : "auto"}
++          width={adding || connecting ? "lg" : "auto"}
 +          padding="compact"
 +          aria-label="Computer"
 +          {...composerFloatingLayerProps}
 +        >
-+          {adding ? (
++          {connecting ? (
++            <ConnectComputer
++              computer={connecting}
++              onBack={() => setConnecting(null)}
++              onAdded={() => setConnecting(null)}
++            />
++          ) : adding ? (
 +            <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
 +          ) : (
 +            <div className="flex min-w-56 flex-col gap-px">
@@ -1916,6 +2232,21 @@ index 0000000000..be37404206
 +                  detail={m.environmentId === primary ? "This computer" : ""}
 +                  checked={m.environmentId === machine}
 +                  onClick={() => pickMachine(m.environmentId)}
++                />
++              ))}
++              {accountComputers.map((c) => (
++                <MenuRow
++                  key={c.id}
++                  icon={
++                    <EnvironmentMachineIcon
++                      kind={c.platform === "macos" ? "laptop" : c.platform === "linux" ? "linux" : "desktop"}
++                      className="size-3.5"
++                    />
++                  }
++                  label={c.name}
++                  detail={accountComputerDetail(c)}
++                  muted
++                  onClick={() => setConnecting(c)}
 +                />
 +              ))}
 +              <div className="mt-1 border-t border-border/60 pt-1">
@@ -2172,10 +2503,10 @@ index 0000000000..2a44694bfe
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindNewThread.tsx b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
 new file mode 100644
-index 0000000000..8b22cae52d
+index 0000000000..d1dc62a363
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
-@@ -0,0 +1,631 @@
+@@ -0,0 +1,662 @@
 +// PacedMind: starting a thread in an area: in the area's workspace, one of its projects' folders or a folder used for
 +// it before, or any folder on any connected machine, picked in T3's own "Add project" palette (pacedmindAreaIntent.ts;
 +// other computers are paired with Add a computer, PacedMindAddComputer.tsx). The folder's T3 project is made the
@@ -2207,6 +2538,13 @@ index 0000000000..8b22cae52d
 +import { toastManager } from "../ui/toast";
 +import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 +import { AddComputer } from "./PacedMindAddComputer";
++import {
++  ConnectComputer,
++  accountComputerDetail,
++  refreshAccountComputers,
++  useAccountComputers,
++  type AccountComputer,
++} from "./PacedMindAccountComputers";
 +import { pickFolderForArea } from "./pacedmindAreaIntent";
 +
 +/** An area as /api/execute/plan gives it (ExecArea in PacedMind's src/lib/execute.ts). */
@@ -2610,11 +2948,14 @@ index 0000000000..8b22cae52d
 +  onStart: (target: Target) => void;
 +  onPick: (planProjectId: string | null) => void;
 +  onAddComputer: () => void;
++  /** Connecting one of your other computers from the account. */
++  onConnectComputer: (computer: AccountComputer) => void;
 +  /** The area's pinned place (its key), and pinning one: given only for an area's "+". */
 +  pinned?: string | null;
 +  onPin?: (choice: Choice | null) => void;
 +}) {
 +  const { onPin } = props;
++  const accountComputers = useAccountComputers();
 +  return (
 +    <div className="flex flex-col gap-1">
 +      <p className="truncate px-2 pt-1 pb-1 text-[12px] font-medium text-muted-foreground">
@@ -2672,6 +3013,15 @@ index 0000000000..8b22cae52d
 +          disabled={props.busy}
 +          onClick={() => props.onPick(null)}
 +        />
++        {accountComputers.map((c) => (
++          <Row
++            key={c.id}
++            icon={<MonitorSmartphoneIcon className="size-3.5" />}
++            label={c.name}
++            detail={accountComputerDetail(c)}
++            onClick={() => props.onConnectComputer(c)}
++          />
++        ))}
 +        <Row
 +          icon={<MonitorSmartphoneIcon className="size-3.5" />}
 +          label="Add a computer"
@@ -2705,6 +3055,7 @@ index 0000000000..8b22cae52d
 +  const { area, links, projects, onLinked } = props;
 +  const [open, setOpen] = useState(false);
 +  const [adding, setAdding] = useState(false);
++  const [connecting, setConnecting] = useState<AccountComputer | null>(null);
 +  const primary = usePrimaryEnvironmentId();
 +  const machineLabel = useMachineLabel();
 +  const { start, busy } = useStartInArea(area, onLinked);
@@ -2718,7 +3069,11 @@ index 0000000000..8b22cae52d
 +      open={open}
 +      onOpenChange={(next) => {
 +        setOpen(next);
-+        if (!next) setAdding(false);
++        if (next) refreshAccountComputers();
++        else {
++          setAdding(false);
++          setConnecting(null);
++        }
 +      }}
 +    >
 +      {pinned ? (
@@ -2763,7 +3118,13 @@ index 0000000000..8b22cae52d
 +        padding="compact"
 +        aria-label={`New thread in ${area.name}`}
 +      >
-+        {adding ? (
++        {connecting ? (
++          <ConnectComputer
++            computer={connecting}
++            onBack={() => setConnecting(null)}
++            onAdded={() => setConnecting(null)}
++          />
++        ) : adding ? (
 +          <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
 +        ) : (
 +          <ThreadPlaces
@@ -2781,6 +3142,7 @@ index 0000000000..8b22cae52d
 +              pickFolderFor(area, planProjectId, primary, onLinked);
 +            }}
 +            onAddComputer={() => setAdding(true)}
++            onConnectComputer={setConnecting}
 +            pinned={pinned?.key ?? null}
 +            onPin={(choice) => {
 +              // The "+" and its chevron swap which one opens this menu, so it closes, and says what changed.
@@ -3294,10 +3656,10 @@ index 0000000000..f7104cd03d
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindTaskStart.tsx b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
 new file mode 100644
-index 0000000000..b4241951f3
+index 0000000000..3d6368532c
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,211 @@
 +// PacedMind: a task's Execute button (task-detail.tsx there) leaves the task in sessionStorage and switches to
 +// Execute (useExecuteTask in mode-switch.tsx); this frame shares the tab's sessionStorage, so it takes the task at
 +// once when it's loaded (a storage event) or when it opens. The thread starts in the task's folder: its own on this
@@ -3311,6 +3673,7 @@ index 0000000000..b4241951f3
 +import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 +import { toastManager } from "../ui/toast";
 +import { AddComputer } from "./PacedMindAddComputer";
++import { ConnectComputer, type AccountComputer } from "./PacedMindAccountComputers";
 +import {
 +  pickFolderFor,
 +  threadChoices,
@@ -3442,6 +3805,7 @@ index 0000000000..b4241951f3
 +  const machineLabel = useMachineLabel();
 +  const { start, busy } = useStartInArea(area, onLinked);
 +  const [adding, setAdding] = useState(false);
++  const [connecting, setConnecting] = useState<AccountComputer | null>(null);
 +  const { choices, missing } = threadChoices({
 +    area,
 +    links,
@@ -3475,7 +3839,13 @@ index 0000000000..b4241951f3
 +      <DialogPopup className="max-w-md">
 +        <DialogTitle className="sr-only">Start {brief.key}</DialogTitle>
 +        <DialogPanel className="p-2">
-+          {adding ? (
++          {connecting ? (
++            <ConnectComputer
++              computer={connecting}
++              onBack={() => setConnecting(null)}
++              onAdded={() => setConnecting(null)}
++            />
++          ) : adding ? (
 +            <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
 +          ) : (
 +            <ThreadPlaces
@@ -3493,6 +3863,7 @@ index 0000000000..b4241951f3
 +                pickFolderFor(area, planProjectId, primary, onLinked, prompt);
 +              }}
 +              onAddComputer={() => setAdding(true)}
++              onConnectComputer={setConnecting}
 +            />
 +          )}
 +        </DialogPanel>

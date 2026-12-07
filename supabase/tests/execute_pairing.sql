@@ -1,0 +1,203 @@
+-- Execute pairing through the account: who reports a share, who asks, who answers, and who reads. Rolled back.
+begin;
+do $test$
+declare
+  account uuid := gen_random_uuid(); outsider uuid := gen_random_uuid();
+  factor uuid := gen_random_uuid();
+  mac_s uuid := gen_random_uuid(); pc_s uuid := gen_random_uuid(); third_s uuid := gen_random_uuid(); web_s uuid := gen_random_uuid();
+  mac uuid := gen_random_uuid(); pc uuid := gen_random_uuid(); third uuid := gen_random_uuid();
+  agent uuid := gen_random_uuid(); client uuid := gen_random_uuid();
+  now_s bigint := extract(epoch from now())::bigint;
+  request uuid; second uuid; n integer; i integer; r record;
+  mac_claims text; pc_claims text; pc_fresh text; third_claims text; web_fresh text; agent_claims text;
+  share jsonb := '{"port": 4790, "addresses": ["100.101.102.103", "192.168.1.20"]}';
+  pairing text := repeat('A', 120);
+  key text := repeat('k', 43);
+begin
+  insert into auth.users(instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    values ('00000000-0000-0000-0000-000000000000', account, 'authenticated', 'authenticated', 'pair@example.invalid', '', now(), '{}', '{}', now(), now()),
+           ('00000000-0000-0000-0000-000000000000', outsider, 'authenticated', 'authenticated', 'pair-other@example.invalid', '', now(), '{}', '{}', now(), now());
+  insert into auth.mfa_factors(id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+    values(factor, account, 'Pair fixture', 'totp', 'verified', now() - interval '1 day', now(), 'x');
+  insert into auth.sessions(id, user_id, created_at, updated_at, aal, factor_id)
+    values (mac_s, account, now() - interval '1 hour', now(), 'aal2', factor), (pc_s, account, now() - interval '1 hour', now(), 'aal2', factor),
+           (third_s, account, now() - interval '1 hour', now(), 'aal2', factor), (web_s, account, now() - interval '1 hour', now(), 'aal2', factor);
+  insert into public.devices(id, user_id, name, platform, auth_session_id)
+    values (mac, account, 'Mac', 'macos', mac_s), (pc, account, 'PC', 'windows', pc_s), (third, account, 'Laptop', 'windows', third_s);
+  insert into auth.oauth_clients(id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
+    values(client, 'dynamic', 'http://localhost:1/callback', 'authorization_code,refresh_token', 'Pair MCP', 'public', 'none');
+  insert into auth.sessions(id, user_id, created_at, updated_at, aal, oauth_client_id) values(agent, account, now(), now(), 'aal1', client);
+  insert into public.agent_logins(user_id, request_id, client_id, request_expires_at, session_id, claimed_at, mfa_approved)
+    values(account, 'pair-consent', client, now() + interval '2 minutes', agent, now(), true);
+  mac_claims := jsonb_build_object('sub', account, 'session_id', mac_s, 'role', 'authenticated', 'aal', 'aal2')::text;
+  pc_claims := jsonb_build_object('sub', account, 'session_id', pc_s, 'role', 'authenticated', 'aal', 'aal2')::text;
+  pc_fresh := (pc_claims::jsonb || jsonb_build_object('amr', jsonb_build_array(jsonb_build_object('method', 'totp', 'timestamp', now_s - 10))))::text;
+  third_claims := jsonb_build_object('sub', account, 'session_id', third_s, 'role', 'authenticated', 'aal', 'aal2')::text;
+  web_fresh := jsonb_build_object('sub', account, 'session_id', web_s, 'role', 'authenticated', 'aal', 'aal2',
+    'amr', jsonb_build_array(jsonb_build_object('method', 'totp', 'timestamp', now_s - 10)))::text;
+  agent_claims := jsonb_build_object('sub', account, 'session_id', agent, 'client_id', client, 'role', 'authenticated', 'aal', 'aal1')::text;
+
+  set local role anon;
+  begin
+    perform 1 from public.execute_pair_requests;
+    raise exception 'Anonymous read was allowed';
+  exception when insufficient_privilege then null; end;
+  reset role;
+
+  -- Only the computer itself says where it shares its Execute, and only private addresses and a port.
+  perform set_config('request.jwt.claims', pc_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'A computer that shares nothing was asked';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.devices set execute_share = share where id = mac;
+    raise exception 'Another computer reported the share';
+  exception when insufficient_privilege then null; end;
+  reset role;
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  foreach r in array array[
+    row('{"port": 4790, "addresses": ["8.8.8.8"]}'::jsonb), row('{"port": 4790, "addresses": ["127.0.0.1"]}'::jsonb),
+    row('{"port": 80, "addresses": ["10.0.0.2"]}'::jsonb), row('{"port": 4790, "addresses": []}'::jsonb),
+    row('{"port": 4790, "addresses": ["10.0.0.2"], "token": "x"}'::jsonb), row('{"port": 4790, "addresses": ["10.0.0.256"]}'::jsonb),
+    row('{"port": "4790", "addresses": ["10.0.0.2"]}'::jsonb), row('{"port": 4790, "addresses": ["100.128.0.1"]}'::jsonb)
+  ] loop
+    begin
+      update public.devices set execute_share = (r.f1) where id = mac;
+      raise exception 'Bad share accepted: %', r.f1;
+    exception when check_violation then null; end;
+  end loop;
+  update public.devices set execute_share = share where id = mac;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'Own share report failed'; end if;
+  reset role;
+
+  -- Asking needs a fresh code while the computer asked wants one.
+  perform set_config('request.jwt.claims', pc_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'Asked without a code';
+  exception when insufficient_privilege then null; end;
+  reset role;
+  perform set_config('request.jwt.claims', pc_fresh, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, 'not a key');
+    raise exception 'A bad key was taken';
+  exception when check_violation then null; end;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into request;
+  select * into r from public.execute_pair_requests where id = request;
+  if r.from_device_id <> pc or not r.fresh_code or r.status <> 'pending' or r.sealed is not null
+     or r.expires_at <> r.requested_at + interval '10 minutes' then
+    raise exception 'Request defaults were not the database''s';
+  end if;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (pc, key);
+    raise exception 'A computer asked itself';
+  exception when insufficient_privilege or check_violation then null; end;
+  -- The asking computer can't answer its own request.
+  begin
+    update public.execute_pair_requests set status = 'sent', sealed = pairing where id = request;
+    raise exception 'The asking computer sent the pairing';
+  exception when insufficient_privilege then null; end;
+  reset role;
+
+  -- Neither a web session (no computer), an agent, nor a third computer asks or reads.
+  perform set_config('request.jwt.claims', web_fresh, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'The web app asked';
+  exception when insufficient_privilege then null; end;
+  select count(*) into n from public.execute_pair_requests;
+  if n <> 0 then raise exception 'The web app read a request'; end if;
+  reset role;
+  perform set_config('request.jwt.claims', agent_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'An agent asked';
+  exception when insufficient_privilege then null; end;
+  select count(*) into n from public.execute_pair_requests;
+  if n <> 0 then raise exception 'An agent read a request'; end if;
+  begin
+    update public.devices set execute_share = null where id = mac;
+    get diagnostics n = row_count;
+    if n <> 0 then raise exception 'An agent changed the share'; end if;
+  exception when insufficient_privilege then null; end;
+  reset role;
+  perform set_config('request.jwt.claims', third_claims, true);
+  set local role authenticated;
+  select count(*) into n from public.execute_pair_requests;
+  if n <> 0 then raise exception 'A third computer read the request'; end if;
+  update public.execute_pair_requests set status = 'refused' where id = request;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'A third computer answered'; end if;
+  reset role;
+
+  -- The computer asked answers once.
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  select count(*) into n from public.execute_pair_requests where id = request;
+  if n <> 1 then raise exception 'The computer asked can''t see its request'; end if;
+  begin
+    update public.execute_pair_requests set public_key = repeat('z', 43) where id = request;
+    raise exception 'The key was changed';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.execute_pair_requests set status = 'sent' where id = request;
+    raise exception 'Sent without the sealed pairing';
+  exception when check_violation then null; end;
+  update public.execute_pair_requests set status = 'sent', sealed = pairing where id = request;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'The computer asked couldn''t answer'; end if;
+  begin
+    update public.execute_pair_requests set status = 'refused' where id = request;
+    raise exception 'Answered twice';
+  exception when insufficient_privilege then null; end;
+  reset role;
+
+  -- The asking computer reads the answer, and can withdraw a request still waiting.
+  perform set_config('request.jwt.claims', pc_fresh, true);
+  set local role authenticated;
+  if (select sealed from public.execute_pair_requests where id = request) is distinct from pairing then
+    raise exception 'The asking computer can''t read the answer';
+  end if;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into second;
+  begin
+    update public.execute_pair_requests set status = 'refused' where id = second;
+    raise exception 'The asking computer refused for the other';
+  exception when insufficient_privilege then null; end;
+  update public.execute_pair_requests set status = 'withdrawn' where id = second;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'Couldn''t withdraw'; end if;
+  for i in 1..10 loop
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+  end loop;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
+    raise exception 'Unbounded requests';
+  exception when program_limit_exceeded then null; end;
+  reset role;
+
+  -- A computer that takes requests without a code is asked without one, and the request says so.
+  delete from public.execute_pair_requests where user_id = account and status = 'pending';
+  update public.devices set remote_code = false where id = mac;
+  perform set_config('request.jwt.claims', pc_claims, true);
+  set local role authenticated;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into second;
+  if (select fresh_code from public.execute_pair_requests where id = second) then raise exception 'fresh_code was not the database''s'; end if;
+  reset role;
+
+  -- Nothing of another account.
+  update auth.sessions set user_id = outsider where id = pc_s;
+  perform set_config('request.jwt.claims', (pc_claims::jsonb || jsonb_build_object('sub', outsider))::text, true);
+  set local role authenticated;
+  select count(*) into n from public.execute_pair_requests;
+  if n <> 0 then raise exception 'Cross-account request read'; end if;
+  reset role;
+end $test$;
+rollback;

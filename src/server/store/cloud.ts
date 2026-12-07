@@ -2,6 +2,7 @@ import "server-only";
 import { calendarDetails, type CalendarDetails } from "@/lib/calendar-sync";
 import type { CalendarConnectionRow } from "@/lib/google-calendar";
 import { noteDisplaysOf, type NoteDisplays, type TaskNoteInput, type TaskNoteRequest } from "@/lib/task-notes";
+import { executeShareOf, type ExecutePairRequest, type ExecutePairStatus, type ExecuteShareReport } from "@/lib/execute";
 import { checkedModelSelection, modelSelectionOf, modelCatalogOf } from "@/lib/agent-models";
 import crypto from "node:crypto";
 import type { PostgrestError } from "@supabase/supabase-js";
@@ -1148,6 +1149,59 @@ export async function settleLaunchRequest(
   check(await db.from("launch_requests").update({
     status, decided_at: new Date().toISOString(), session_id: extra.sessionId ?? null, note: extra.note?.slice(0, 500) ?? null,
   }).eq("id", id).eq("status", "pending"));
+}
+
+/* ---------- Execute on your other computers (execute/pairing.ts) ---------- */
+
+/**
+ * Where the account's computers share their Execute, by computer. A query of its own, not in DEVICE_COLS: an account's
+ * database from before execute_share fails here alone.
+ */
+export async function listExecuteShares(): Promise<Record<string, ExecuteShareReport>> {
+  const db = await accountDb();
+  const rows = many(await db.from("devices").select("id, execute_share").is("revoked_at", null).not("execute_share", "is", null));
+  return Object.fromEntries(rows.flatMap((r) => {
+    const share = executeShareOf(r.execute_share);
+    return share ? [[String(r.id), share]] : [];
+  }));
+}
+
+/** This computer says where it shares its Execute, or that it doesn't (the database takes it from its own sign-in only). */
+export async function saveExecuteShare(deviceId: string, share: ExecuteShareReport | null) {
+  const db = await accountDb();
+  check(await db.from("devices").update({ execute_share: share }).eq("id", deviceId));
+}
+
+const toPairRequest = (r: Row): ExecutePairRequest => ({
+  id: String(r.id), deviceId: String(r.device_id), fromDeviceId: String(r.from_device_id), publicKey: String(r.public_key),
+  freshCode: r.fresh_code === true, requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
+  status: String(r.status) as ExecutePairStatus, sealed: s(r.sealed), note: s(r.note),
+});
+
+/** Asks another computer for its Execute: the database sets who asks, the code it came with and the times. */
+export async function createExecutePairRequest(deviceId: string, publicKey: string): Promise<ExecutePairRequest> {
+  const db = await accountDb();
+  return toPairRequest(one(await db.from("execute_pair_requests").insert({ device_id: deviceId, public_key: publicKey }).select().single())!);
+}
+
+export async function listExecutePairRequests(
+  filter: { deviceId?: string; ids?: string[]; status?: ExecutePairStatus[] } = {},
+): Promise<ExecutePairRequest[]> {
+  const db = await accountDb();
+  let q = db.from("execute_pair_requests").select("*");
+  if (filter.deviceId) q = q.eq("device_id", filter.deviceId);
+  if (filter.ids) q = q.in("id", filter.ids);
+  if (filter.status) q = q.in("status", filter.status);
+  return many(await q.order("requested_at", { ascending: false }).limit(50)).map(toPairRequest);
+}
+
+/** The answer, once: the computer asked sends, refuses or lets it expire; the computer asking withdraws. */
+export async function answerExecutePairRequest(
+  id: string, status: Exclude<ExecutePairStatus, "pending">, extra: { sealed?: string; note?: string | null } = {},
+) {
+  const db = await accountDb();
+  check(await db.from("execute_pair_requests")
+    .update({ status, sealed: extra.sealed ?? null, note: extra.note?.slice(0, 500) ?? null }).eq("id", id).eq("status", "pending"));
 }
 
 /* ---------- folders asked of a computer (folder-requests.ts) ---------- */

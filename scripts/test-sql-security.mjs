@@ -59,6 +59,8 @@ try {
   console.log("workspaces.sql: membership isolation, invitations, domains, roles, keys, assignees, billing, leaving, account deletion, copies and webhooks passed; fixtures rolled back.");
   await db.exec(await read("supabase/tests/work_email.sql"));
   console.log("work_email.sql: proof access, rate limits, replay, expiry, team admission and private areas passed.");
+  await db.exec(await read("supabase/tests/execute_pairing.sql"));
+  console.log("execute_pairing.sql: share reports, fresh codes, the two computers alone, answered once and quotas passed.");
   await db.exec(await read("supabase/tests/shared_task_people.sql"));
   console.log("shared_task_people.sql: creator integrity, avatar choices and team isolation passed.");
   const { rows } = await db.query("select count(*)::int as accounts from auth.users");
