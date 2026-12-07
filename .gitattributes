@@ -1,3 +1,7 @@
 # The deploy files run or are read on the Linux server (sh, systemd, Caddy): LF endings in every
 # checkout, also on Windows with core.autocrlf.
 deploy/** text eol=lf
+
+# Execute's fork patch goes to `git apply` on a checkout with LF endings, and scripts/execute-ui.mjs compares it with
+# the checkout's diff byte for byte: CRLF from core.autocrlf would break both on Windows.
+execute-ui/pacedmind.patch text eol=lf
