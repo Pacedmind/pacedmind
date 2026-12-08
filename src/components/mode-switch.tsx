@@ -1,6 +1,6 @@
 "use client";
 import { usePathname, useRouter } from "next/navigation";
-import { addTransitionType, startTransition, useCallback, useEffect } from "react";
+import { addTransitionType, startTransition, useCallback, useEffect, useSyncExternalStore } from "react";
 import { useTranslation } from "@/components/language";
 import { Icon } from "./icons";
 import { cx } from "./ui";
@@ -76,10 +76,40 @@ export function useExecuteTask() {
   }, [router]);
 }
 
-/** Opens a planner page from Execute's frame (its settings, which Settings shows), crossfading to Plan. */
+const isSettingsPath = (path: string) => path === "/settings" || path.startsWith("/settings/");
+
+// Settings opened from Execute (its gear, its thread list's Settings) stay Execute's: Plan's sidebar keeps away and
+// Settings' header leads back to Execute, as T3's own settings did. Kept for the tab until a page other than Settings.
+const SETTINGS_FROM_EXECUTE = "pacedmind:settings-from-execute";
+const fromExecuteListeners = new Set<() => void>();
+const settingsFromExecute = () => sessionStorage.getItem(SETTINGS_FROM_EXECUTE) === "1";
+
+function setSettingsFromExecute(on: boolean) {
+  if (on === settingsFromExecute()) return;
+  if (on) sessionStorage.setItem(SETTINGS_FROM_EXECUTE, "1");
+  else sessionStorage.removeItem(SETTINGS_FROM_EXECUTE);
+  for (const listener of fromExecuteListeners) listener();
+}
+
+function onSettingsFromExecute(listener: () => void) {
+  fromExecuteListeners.add(listener);
+  return () => void fromExecuteListeners.delete(listener);
+}
+
+/** Whether the Settings page showing was opened from Execute. */
+export function useSettingsFromExecute(): boolean {
+  const path = usePathname();
+  const from = useSyncExternalStore(onSettingsFromExecute, settingsFromExecute, () => false);
+  return from && isSettingsPath(path);
+}
+
+/** Opens a planner page from Execute's frame (its settings, which Settings shows there, still in Execute), crossfading. */
 export function useOpenFromExecute() {
   const router = useRouter();
-  return useCallback((href: string) => router.push(href, { transitionTypes: [MODE_SWITCH] }), [router]);
+  return useCallback((href: string) => {
+    setSettingsFromExecute(isSettingsPath(href.split(/[?#]/)[0]));
+    router.push(href, { transitionTypes: [MODE_SWITCH] });
+  }, [router]);
 }
 
 // A pairing with another computer, left for Execute's frame the same way (the fork's usePendingPairing in
@@ -136,11 +166,14 @@ function useOpenExecuteOnAsk() {
   }, [router]);
 }
 
-/** Keeps the planner page you're on, for the way back from Execute. */
+/** Keeps the planner page you're on, for the way back from Execute (not Settings opened from Execute, which is Execute's). */
 export function useRememberPlanPage() {
   const path = usePathname();
   useEffect(() => {
-    if (modeOf(path) === "plan") sessionStorage.setItem(PLAN_PAGE, path + window.location.search);
+    if (!isSettingsPath(path)) setSettingsFromExecute(false);
+    if (modeOf(path) === "plan" && !(isSettingsPath(path) && settingsFromExecute())) {
+      sessionStorage.setItem(PLAN_PAGE, path + window.location.search);
+    }
   }, [path]);
 }
 

@@ -40,6 +40,7 @@ import { useOpenBilling } from "../billing";
 import { ConfirmDialog } from "../dialog";
 import { AgentIcon, AreaIconSvg, AreaMark, Icon, type IconName } from "../icons";
 import { ExecuteSettingsFrame } from "../settings-frame";
+import { useSettingsFromExecute, useSwitchMode } from "../mode-switch";
 import { ImportProjects } from "../import-projects";
 import { MAC_PERMISSIONS, MacPermissionState, macReady, useMacPermissions } from "../mac-permissions";
 import { AreaWorkspace } from "../area-workspace";
@@ -202,6 +203,9 @@ export function SettingsShell({ menu, children }: { menu: SettingsGroup[]; child
   const current = useSelectedLayoutSegment();
   const router = useRouter();
   const nav = useRef<HTMLElement>(null);
+  // Opened from Execute, Settings are Execute's: their header leads back there.
+  const fromExecute = useSettingsFromExecute();
+  const switchMode = useSwitchMode();
   useEffect(() => {
     if (current) return;
     const ids: string[] = menu.flatMap((g) => g.pages.map((p) => p.id));
@@ -227,7 +231,15 @@ export function SettingsShell({ menu, children }: { menu: SettingsGroup[]; child
   }, [current]);
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <div className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-line pl-5 pr-4">
+      <div className={cx("flex h-[52px] shrink-0 items-center gap-2.5 border-b border-line pr-4", fromExecute ? "pl-3" : "pl-5")}>
+        {fromExecute && <>
+          <button type="button" onClick={() => switchMode("execute")} title={tx("Back")}
+            className="flex h-7 items-center gap-1 rounded-md pl-1 pr-2 text-[13px] text-fg3 hover:bg-hover hover:text-fg2">
+            <Icon name="chevronLeft" size={14} />
+            {tx("Execute")}
+          </button>
+          <span aria-hidden className="h-4 w-px bg-line" />
+        </>}
         <Icon name="settings" className="text-mut" />
         <h1 className="text-[14px] font-semibold text-strong">{tx("Settings")}</h1>
       </div>

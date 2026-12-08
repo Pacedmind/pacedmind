@@ -4,7 +4,7 @@ import { addTransitionType, startTransition, useEffect, useRef, useState, ViewTr
 import { useTranslation } from "@/components/language";
 import { useEngine } from "@/components/execute-engine";
 import { isExecuteSettingsHref, settingsHrefFor } from "@/lib/execute-settings";
-import { MODE_SWITCH, modeOf, noteFrameDrawn, RELOAD_EXECUTE, useOpenFromExecute, useRememberPlanPage, useSwitchMode } from "./mode-switch";
+import { MODE_SWITCH, modeOf, noteFrameDrawn, RELOAD_EXECUTE, useOpenFromExecute, useRememberPlanPage, useSettingsFromExecute, useSwitchMode } from "./mode-switch";
 import { openDevices, openNoteLayout } from "./sidebar-tools";
 import { isThemePreference, setTheme } from "./theme";
 import { cx } from "./ui";
@@ -18,6 +18,8 @@ import { cx } from "./ui";
  */
 export function ModeStage({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
   const execute = modeOf(usePathname()) === "execute";
+  // Settings opened from Execute show without Plan's sidebar: they're Execute's, and lead back there.
+  const overExecute = useSettingsFromExecute();
   useRememberPlanPage();
   // The frame comes with the first visit to Execute and stays: T3's app takes a moment to open.
   const [visited, setVisited] = useState(execute);
@@ -29,9 +31,11 @@ export function ModeStage({ sidebar, children }: { sidebar: ReactNode; children:
   return (
     <ViewTransition update={{ [MODE_SWITCH]: "auto", default: "none" }} default="none">
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div inert={framed} aria-hidden={framed || undefined} className={cx("flex shrink-0 max-md:contents", framed && "invisible")}>{sidebar}</div>
+        <div inert={framed || overExecute} aria-hidden={framed || overExecute || undefined}
+          className={overExecute ? "hidden" : cx("flex shrink-0 max-md:contents", framed && "invisible")}>{sidebar}</div>
         {/* On a phone the sidebar is a panel over the page, and the page takes the whole width. */}
-        <main className="m-2 ml-0 flex min-w-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-panel max-md:m-0 max-md:rounded-none max-md:border-x-0 max-md:border-b-0">{children}</main>
+        <main className={cx("m-2 ml-0 flex min-w-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-panel max-md:m-0 max-md:rounded-none max-md:border-x-0 max-md:border-b-0",
+          overExecute && "ml-2")}>{children}</main>
         {visited && <ExecuteFrame shown={framed} onDrawn={setDrawn} />}
       </div>
     </ViewTransition>
