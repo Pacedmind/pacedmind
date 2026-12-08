@@ -1,13 +1,13 @@
 diff --git a/apps/web/index.html b/apps/web/index.html
-index 051e3090a5..42ff7d28c4 100644
+index 051e3090a5..40f4c308f8 100644
 --- a/apps/web/index.html
 +++ b/apps/web/index.html
-@@ -392,7 +392,50 @@
+@@ -392,7 +392,61 @@
          }
        })();
      </script>
 +    <script>
-+      // PacedMind: inside its Execute page, the splash follows PacedMind's light or dark setting
++      // PacedMind: inside its Execute page (or its phone app), the splash follows PacedMind's light or dark setting
 +      // (unless a theme was picked here) and shows no T3 logo.
 +      (() => {
 +        if (!window.__PACEDMIND__) return;
@@ -15,9 +15,20 @@ index 051e3090a5..42ff7d28c4 100644
 +        root.dataset.pacedmind = "";
 +        document.title = "PacedMind";
 +        let theme = null;
-+        try {
-+          theme = window.parent.document.documentElement.dataset.theme;
-+        } catch {}
++        if (window.__PACEDMIND__.phone) {
++          // PacedMind's phone app, over a computer's share port: no PacedMind page around it, and dark, as the
++          // phone app is, unless light was picked here.
++          root.dataset.pacedmindPhone = "";
++          let saved = null;
++          try {
++            saved = window.localStorage.getItem("pacedmind-theme");
++          } catch {}
++          theme = saved === "light" ? "light" : "dark";
++        } else {
++          try {
++            theme = window.parent.document.documentElement.dataset.theme;
++          } catch {}
++        }
 +        if (theme !== "dark" && theme !== "light") return;
 +        let mode = null;
 +        try {
@@ -54,7 +65,7 @@ index 051e3090a5..42ff7d28c4 100644
        body,
        #root {
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index d1873481ee..a9a8a8beb8 100644
+index d1873481ee..fb33072736 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
 @@ -5,7 +5,11 @@ import {
@@ -78,7 +89,7 @@ index d1873481ee..a9a8a8beb8 100644
 +  adoptPacedMindFonts,
 +  adoptPacedMindPanelAnimations,
 +  adoptPacedMindSidebarWidth,
-+  isPacedMind,
++  pacedmindFrame,
 +  isPacedMindSettings,
 +  startPacedMindBridge,
 +} from "./pacedmind";
@@ -110,7 +121,7 @@ index d1873481ee..a9a8a8beb8 100644
  /**
   * Starts every app-lifetime service once, before the first render, and returns the router.
   * They run for the life of the page, so their disposers are dropped here.
-@@ -249,9 +279,20 @@ function startThreadOverlayRetention(router: AppRouter): void {
+@@ -249,9 +279,21 @@ function startThreadOverlayRetention(router: AppRouter): void {
  export function startAppServices(): AppRouter {
    // Ahead of the history: the provider auth code must leave the address before anything reads it.
    startProviderAuthDelivery();
@@ -120,9 +131,10 @@ index d1873481ee..a9a8a8beb8 100644
  
    // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
 -  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
-+  // PacedMind serves only the files of this build, so its routes live in the hash there too.
++  // PacedMind serves only the files of this build, so its routes live in the hash there too. On your other devices the
++  // share port serves its page at every route, as T3's server does (/pair among them), so they're paths there.
 +  const router = getRouter(
-+    isPacedMind
++    pacedmindFrame
 +      ? pacedmindHashHistory()
 +      : isElectron
 +        ? createHashHistory()
@@ -132,7 +144,7 @@ index d1873481ee..a9a8a8beb8 100644
  
    if (isElectron) {
      syncDocumentElectronPlatformClasses(navigator.platform);
-@@ -269,7 +310,8 @@ export function startAppServices(): AppRouter {
+@@ -269,7 +311,8 @@ export function startAppServices(): AppRouter {
    startBrowserChromeThemeSync(router);
    startDefaultThemeAdoption();
    startModelPreferencesMigration();
@@ -142,7 +154,7 @@ index d1873481ee..a9a8a8beb8 100644
    if (isElectron) startElectronBrowserHost();
    startPreviewTitleRecording();
    startBrowserProfileReporting();
-@@ -292,17 +334,17 @@ export function startAppServices(): AppRouter {
+@@ -292,17 +335,17 @@ export function startAppServices(): AppRouter {
    });
    startMainAppLocationTracking(router);
    startWorkspaceFocus(router);
@@ -376,18 +388,19 @@ index eae9e43459..655bce4698 100644
          <div className="contents @xl/composer-surface:hidden">
            <RunContextSelector
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec562059..48043bd458 100644
+index fbec562059..d99812d0bc 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -151,6 +151,7 @@ import {
+@@ -151,6 +151,8 @@ import {
  } from "@t3tools/client-runtime/state/runtime";
  import { AsyncResult } from "effect/reactivity";
  import { isElectron } from "../env";
-+import { isPacedMind } from "../pacedmind";
++import { isPacedMind, isPacedMindPhone } from "../pacedmind";
++import { PhoneBackButton } from "./PacedMindPhone";
  import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
  import { composerRequiresModifier } from "../composer-logic";
  import {
-@@ -284,6 +285,7 @@ import {
+@@ -284,6 +286,7 @@ import {
  import { useEnvironmentShellHasSnapshot } from "../state/shell";
  import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
  import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -395,7 +408,7 @@ index fbec562059..48043bd458 100644
  import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
  import {
    BranchRestoreConfirmHost,
-@@ -1790,6 +1792,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1790,6 +1793,9 @@ export default function ChatView(props: ChatViewProps) {
            providerSubagentModels,
            reportedModelSelection,
          );
@@ -405,16 +418,42 @@ index fbec562059..48043bd458 100644
    const showComposerContextStrip =
      !embedded &&
      shouldShowComposerContextStrip({
-@@ -3361,6 +3366,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3335,7 +3341,7 @@ export default function ChatView(props: ChatViewProps) {
+           state={deviceState}
+         />
+       )}
+-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
++      {rightPanelControlsAtRoot && !embedded && !isPacedMindPhone ? panelLayoutControls : null}
+       <div
+         className={cn(
+           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+@@ -3360,7 +3366,12 @@ export default function ChatView(props: ChatViewProps) {
+                       "wco:pr-(--workspace-native-controls-inset)",
                    )
                  : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-               COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
++              // A phone has no sidebar to make room for.
++              !isPacedMindPhone && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
 +              // PacedMind: a line under the title row, as under its pages' headers, and their right padding.
 +              isPacedMind && "border-b border-(--sidebar-border) pr-4 sm:pr-4",
++              // On a phone: one row, the way back to the list, then the thread (no panels to toggle).
++              isPacedMindPhone && "gap-1 pl-1 pr-3 sm:pr-3",
              )}
            >
              {isElectron && rightPanelControlsAtRoot ? (
-@@ -3577,11 +3584,15 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3369,7 +3380,10 @@ export default function ChatView(props: ChatViewProps) {
+                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
+               />
+             ) : null}
+-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
++            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel && !isPacedMindPhone
++              ? panelLayoutControls
++              : null}
++            {isPacedMindPhone ? <PhoneBackButton /> : null}
+             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+             <ChatHeader
+               activeThreadEnvironmentId={activeThread.environmentId}
+@@ -3577,11 +3591,15 @@ export default function ChatView(props: ChatViewProps) {
                              : undefined
                          }
                        >
@@ -435,7 +474,7 @@ index fbec562059..48043bd458 100644
                        </div>
                      </div>
                    ) : null}
-@@ -3730,6 +3741,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3730,6 +3748,7 @@ export default function ChatView(props: ChatViewProps) {
                                  getShortcutContext={getShortcutContextStable}
                                  terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                  gitCwd={gitCwd}
@@ -443,7 +482,7 @@ index fbec562059..48043bd458 100644
                                  pullRequestProjectId={
                                    supportsPullRequests ? (activeProject?.id ?? null) : null
                                  }
-@@ -3817,7 +3829,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3817,7 +3836,7 @@ export default function ChatView(props: ChatViewProps) {
                                    {...(canCheckoutPullRequestIntoThread
                                      ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                                      : {})}
@@ -452,7 +491,7 @@ index fbec562059..48043bd458 100644
                                      ? { onEnvironmentChange: onEnvironmentChangeStable }
                                      : {})}
                                    autoEnvironmentLabel={autoEnvironmentLabel}
-@@ -3829,7 +3841,16 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3829,7 +3848,16 @@ export default function ChatView(props: ChatViewProps) {
                                        ? onAutoEnvironmentStable
                                        : undefined
                                    }
@@ -610,6 +649,95 @@ index 679d61b1f3..1d7ada3450 100644
    try {
      if (getLocalStorageItem(DISMISSED_KEY, Schema.Boolean)) return;
      const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
+diff --git a/apps/web/src/components/Icons.tsx b/apps/web/src/components/Icons.tsx
+index d6977fc043..a4c7c2312a 100644
+--- a/apps/web/src/components/Icons.tsx
++++ b/apps/web/src/components/Icons.tsx
+@@ -428,6 +428,20 @@ export const ClaudeAI: Icon = ({ className, ...props }) => (
+   </svg>
+ );
+ 
++// PacedMind's marks for the agents that run its sessions, as its own app draws them (src/components/icons.tsx there):
++// Claude's spark from Simple Icons (CC0), Codex's prompt from LobeHub Icons (MIT). One colour, the text's.
++export const PacedMindClaudeMark: Icon = ({ className, ...props }) => (
++  <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>
++    <path fillRule="evenodd" clipRule="evenodd" d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z" />
++  </svg>
++);
++
++export const PacedMindCodexMark: Icon = ({ className, ...props }) => (
++  <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>
++    <path fillRule="evenodd" clipRule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z" />
++  </svg>
++);
++
+ // Brand marks from Simple Icons (CC0).
+ export const OpenRouterIcon: Icon = ({ className, ...props }) => (
+   <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>
+diff --git a/apps/web/src/components/PacedMindPhone.tsx b/apps/web/src/components/PacedMindPhone.tsx
+new file mode 100644
+index 0000000000..d5744fd002
+--- /dev/null
++++ b/apps/web/src/components/PacedMindPhone.tsx
+@@ -0,0 +1,20 @@
++import { useNavigate } from "@tanstack/react-router";
++import { ChevronLeftIcon } from "lucide-react";
++
++/**
++ * PacedMind's phone app shows Execute at its own size, with no sidebar: the thread list is the home page
++ * (routes/_chat.index.tsx), and a thread's header starts with the way back to it.
++ */
++export function PhoneBackButton() {
++  const navigate = useNavigate();
++  return (
++    <button
++      type="button"
++      aria-label="Threads"
++      onClick={() => void navigate({ to: "/" })}
++      className="-ml-1 flex size-10 shrink-0 items-center justify-center rounded-lg text-(--secondary-label) active:bg-(--sidebar-row-hover)"
++    >
++      <ChevronLeftIcon className="size-[22px]" strokeWidth={1.75} />
++    </button>
++  );
++}
+diff --git a/apps/web/src/components/ProjectFavicon.tsx b/apps/web/src/components/ProjectFavicon.tsx
+index 3545a0aa5d..9d9b03b6c2 100644
+--- a/apps/web/src/components/ProjectFavicon.tsx
++++ b/apps/web/src/components/ProjectFavicon.tsx
+@@ -3,7 +3,7 @@ import {
+   getProjectFaviconResourceKey,
+   isProjectFaviconFallbackUrl,
+ } from "@t3tools/shared/projectFavicon";
+-import { FolderCodeIcon } from "lucide-react";
++import { FolderCodeIcon, FolderIcon } from "lucide-react";
+ import type { ComponentType } from "react";
+ import { createElement, lazy, Suspense, useState } from "react";
+ import { useAtomValue } from "@effect/atom-react";
+@@ -12,6 +12,7 @@ import { deriveProjectIdentity } from "../projectIdentity";
+ import { projectIconColorClassName } from "../projectIconColors";
+ import { ProjectMonogram } from "./ProjectMonogram";
+ import { cn } from "~/lib/utils";
++import { isPacedMind } from "~/pacedmind";
+ 
+ // All lucide icons load as one chunk, only once a project uses a lucide override.
+ const LucideProjectIcon = lazy(() =>
+@@ -126,6 +127,16 @@ function ProjectFaviconFallback({
+   readonly emoji?: string | undefined;
+   readonly projectName?: string | undefined;
+ }) {
++  // PacedMind marks a folder without its own icon as a folder, not with letters (its area's mark is the colour).
++  if (isPacedMind && !emoji) {
++    return (
++      <FolderIcon
++        aria-hidden
++        strokeWidth={1.75}
++        className={cn("size-3.5 shrink-0 text-muted-foreground", className)}
++      />
++    );
++  }
+   if (projectName && projectName.trim().length > 0) {
+     const identity = deriveProjectIdentity(projectName);
+     return (
 diff --git a/apps/web/src/components/ServerUpdateAction.tsx b/apps/web/src/components/ServerUpdateAction.tsx
 index ef999e5bcd..31ac89473c 100644
 --- a/apps/web/src/components/ServerUpdateAction.tsx
@@ -725,8 +853,57 @@ index d0882a5dd6..98e60ebfd9 100644
    return (
      <svg {...props} viewBox="15.5309 37 94.3941 56.96" xmlns="http://www.w3.org/2000/svg">
        <path
+diff --git a/apps/web/src/components/auth/PairingRouteSurface.tsx b/apps/web/src/components/auth/PairingRouteSurface.tsx
+index 8bedc8b2e7..6ccfb8ac2c 100644
+--- a/apps/web/src/components/auth/PairingRouteSurface.tsx
++++ b/apps/web/src/components/auth/PairingRouteSurface.tsx
+@@ -14,12 +14,13 @@ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+ import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+ import { useAtomCommand } from "../../state/use-atom-command";
++import { isPacedMindPhone } from "../../pacedmind";
+ 
+ export function PairingPendingSurface() {
+   return (
+     <StandalonePage>
+       <StandalonePageHeader
+-        title="Pairing with this environment"
++        title={isPacedMindPhone ? "Pairing with this computer" : "Pairing with this environment"}
+         description="Validating the pairing link and preparing your session."
+       />
+     </StandalonePage>
+@@ -85,8 +86,12 @@ export function PairingRouteSurface({
+   return (
+     <StandalonePage>
+       <StandalonePageHeader
+-        title="Pair with this environment"
+-        description={describeAuthGate(auth.bootstrapMethods)}
++        title={isPacedMindPhone ? "Pair with this computer" : "Pair with this environment"}
++        description={
++          isPacedMindPhone
++            ? "PacedMind's phone app asks this computer for a new pairing through your account. If it can't, paste a one-time token from the computer here."
++            : describeAuthGate(auth.bootstrapMethods)
++        }
+       />
+ 
+       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
+@@ -129,9 +134,11 @@ export function PairingRouteSurface({
+         </div>
+       </form>
+ 
+-      <div className="mt-6 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
+-        {describeSupportedMethods(auth.bootstrapMethods)}
+-      </div>
++      {isPacedMindPhone ? null : (
++        <div className="mt-6 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
++          {describeSupportedMethods(auth.bootstrapMethods)}
++        </div>
++      )}
+     </StandalonePage>
+   );
+ }
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index be3144efb4..db12dced2a 100644
+index be3144efb4..3a4eb85828 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -48,6 +48,7 @@ import {
@@ -742,7 +919,7 @@ index be3144efb4..db12dced2a 100644
  const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
  import { toastManager } from "../ui/toast";
 +import { pacedmindTaskFile } from "./pacedmindTasks";
-+import { isPacedMind } from "~/pacedmind";
++import { pacedmindFrame } from "~/pacedmind";
  import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
  import { useNavigate } from "@tanstack/react-router";
  import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
@@ -802,21 +979,21 @@ index be3144efb4..db12dced2a 100644
                    ? isComposerMenuLoading
                      ? composerTriggerKind === "pull-request"
 -                      ? "Finding pull request..."
-+                      ? isPacedMind
++                      ? pacedmindFrame
 +                        ? "Finding tasks..."
 +                        : "Finding pull request..."
                        : composerTriggerKind === "skill" || composerTriggerKind === "slash-command"
                          ? "Searching workspace skills..."
                          : "Searching workspace files..."
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
-index 22e02b228a..e27df000f5 100644
+index 22e02b228a..87058d648a 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
 +++ b/apps/web/src/components/chat/ChatHeader.tsx
 @@ -43,6 +43,8 @@ import { cn } from "~/lib/utils";
  import { textDirection } from "~/textDirection";
  import { useClientSettings } from "../../hooks/useSettings";
  import { GuestShareIndicator } from "./GuestShareControls";
-+import { isPacedMind } from "~/pacedmind";
++import { isPacedMind, isPacedMindPhone } from "~/pacedmind";
 +import { PacedMindProjectMark } from "../sidebar/pacedmindPlan";
  
  interface ChatHeaderProps {
@@ -868,8 +1045,9 @@ index 22e02b228a..e27df000f5 100644
        ref={breadcrumbContainerRef}
        className={cn(
          "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+-        rightPanelOpen ? "pr-10" : "pr-24",
 +        isPacedMind && "gap-2.5 sm:gap-2.5",
-         rightPanelOpen ? "pr-10" : "pr-24",
++        isPacedMindPhone ? "pr-0" : rightPanelOpen ? "pr-10" : "pr-24",
        )}
        onContextMenu={handleHeaderContextMenu}
      >
@@ -957,7 +1135,7 @@ index 22e02b228a..e27df000f5 100644
        {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
      </div>
 diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
-index 7d1bbd6121..fcb9fada59 100644
+index 7d1bbd6121..5599e3dd4e 100644
 --- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
 +++ b/apps/web/src/components/chat/ComposerCommandMenu.tsx
 @@ -17,6 +17,9 @@ import {
@@ -974,7 +1152,7 @@ index 7d1bbd6121..fcb9fada59 100644
  import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
  import { ComposerBanner } from "./ComposerBanner";
  import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
-+import { isPacedMind } from "~/pacedmind";
++import { pacedmindFrame } from "~/pacedmind";
 +import type { PacedMindTask } from "./pacedmindTasks";
 +import { AreaMark } from "../sidebar/pacedmindPlan";
 +import type { PlanArea } from "../sidebar/PacedMindNewThread";
@@ -1002,7 +1180,7 @@ index 7d1bbd6121..fcb9fada59 100644
                    ? "Searching workspace skills..."
                    : props.triggerKind === "pull-request"
 -                    ? "Finding pull request..."
-+                    ? isPacedMind
++                    ? !!pacedmindFrame
 +                      ? "Finding tasks..."
 +                      : "Finding pull request..."
                      : "Searching workspace files..."
@@ -1032,10 +1210,55 @@ index 7d1bbd6121..fcb9fada59 100644
  const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
    path: "Files and folders",
 -  "pull-request": "Pull requests",
-+  "pull-request": isPacedMind ? "Tasks and pull requests" : "Pull requests",
++  "pull-request": !!pacedmindFrame ? "Tasks and pull requests" : "Pull requests",
    "slash-command": "Commands",
    skill: "Skills",
  };
+diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
+index e7e3253d2c..d2bfb3e96a 100644
+--- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
++++ b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
+@@ -15,7 +15,10 @@ import {
+   OllamaIcon,
+   OpenAI,
+   OpenRouterIcon,
++  PacedMindClaudeMark,
++  PacedMindCodexMark,
+ } from "../Icons";
++import { isPacedMind } from "~/pacedmind";
+ 
+ import { cn } from "~/lib/utils";
+ import { providerClients } from "../settings/providerDriverMeta";
+@@ -27,8 +30,9 @@ import {
+ } from "../settings/AcpRegistryIcon";
+ 
+ const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
+-  [ProviderDriverKind.make("codex")]: OpenAI,
+-  [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
++  // Inside PacedMind, the agents carry PacedMind's own marks, as everywhere else in it.
++  [ProviderDriverKind.make("codex")]: isPacedMind ? PacedMindCodexMark : OpenAI,
++  [ProviderDriverKind.make("claudeAgent")]: isPacedMind ? PacedMindClaudeMark : ClaudeAI,
+   [ProviderDriverKind.make("antigravity")]: AntigravityIcon,
+   // Text generators, by the service they reach (see textGeneratorBrand).
+   [ProviderDriverKind.make("openai")]: OpenAI,
+@@ -39,7 +43,7 @@ const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
+ 
+ const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
+   [ProviderDriverKind.make("codex")]: "text-black dark:text-white",
+-  [ProviderDriverKind.make("claudeAgent")]: "text-[#d97757]",
++  [ProviderDriverKind.make("claudeAgent")]: isPacedMind ? "text-foreground" : "text-[#d97757]",
+   [ProviderDriverKind.make("antigravity")]: "text-[#5b87bf]",
+   [ProviderDriverKind.make("openai")]: "text-black dark:text-white",
+   [ProviderDriverKind.make("anthropic")]: "text-black dark:text-white",
+@@ -56,6 +60,8 @@ const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>
+ export function providerLogoColor(driverKind: ProviderDriverKind): string | null {
+   const fill = providerClients.get(driverKind)?.icon?.fill;
+   if (fill) return fill.light === fill.dark ? fill.light : null;
++  // PacedMind's marks take the text's colour.
++  if (isPacedMind) return null;
+   return BUNDLED_LOGO_COLOR_BY_PROVIDER[driverKind] ?? null;
+ }
+ 
 diff --git a/apps/web/src/components/chat/QueuedRunsControl.tsx b/apps/web/src/components/chat/QueuedRunsControl.tsx
 index 8972bf4684..22cfaaddb5 100644
 --- a/apps/web/src/components/chat/QueuedRunsControl.tsx
@@ -1081,7 +1304,7 @@ index 549b9c7a42..543ba0df83 100644
  export function TimelineRowTimestamp({
 diff --git a/apps/web/src/components/chat/pacedmindTasks.ts b/apps/web/src/components/chat/pacedmindTasks.ts
 new file mode 100644
-index 0000000000..2a0b7fb1dc
+index 0000000000..3f3c505a7a
 --- /dev/null
 +++ b/apps/web/src/components/chat/pacedmindTasks.ts
 @@ -0,0 +1,70 @@
@@ -1092,7 +1315,7 @@ index 0000000000..2a0b7fb1dc
 +
 +import { useEffect, useState } from "react";
 +
-+import { isPacedMind } from "~/pacedmind";
++import { pacedmindFrame } from "~/pacedmind";
 +import { useDebouncedValue } from "~/state/queries";
 +
 +/** An open task of the plan (ExecTask in PacedMind's src/lib/execute.ts). */
@@ -1120,7 +1343,7 @@ index 0000000000..2a0b7fb1dc
 +  readonly pending: boolean;
 +} {
 +  // The area and the query as one value (an area id never holds a "|"), so a change of either asks again.
-+  const asked = isPacedMind && query !== null ? `${areaId ?? ""}|${query}` : null;
++  const asked = !!pacedmindFrame && query !== null ? `${areaId ?? ""}|${query}` : null;
 +  const settled = useDebouncedValue(asked, 120);
 +  const [found, setFound] = useState<{ query: string; tasks: ReadonlyArray<PacedMindTask> } | null>(
 +    null,
@@ -1156,7 +1379,7 @@ index 0000000000..2a0b7fb1dc
 +  });
 +}
 diff --git a/apps/web/src/components/chat/useComposerMenuItems.ts b/apps/web/src/components/chat/useComposerMenuItems.ts
-index cea8f649cc..7267acce4e 100644
+index cea8f649cc..37635fe547 100644
 --- a/apps/web/src/components/chat/useComposerMenuItems.ts
 +++ b/apps/web/src/components/chat/useComposerMenuItems.ts
 @@ -49,6 +49,12 @@ import {
@@ -1164,7 +1387,7 @@ index cea8f649cc..7267acce4e 100644
  import type { ComposerCommandItem } from "./ComposerCommandMenu";
  import { matchComposerModelItems } from "./composerModelMentions";
 +import { usePacedMindTasks } from "./pacedmindTasks";
-+import { isPacedMind } from "~/pacedmind";
++import { pacedmindFrame } from "~/pacedmind";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import { usePrimaryEnvironmentId } from "~/state/environments";
 +import { makeAreaOf, usePlan } from "../sidebar/pacedmindPlan";
@@ -1241,7 +1464,7 @@ index cea8f649cc..7267acce4e 100644
      return [];
    })();
    const isLoading =
-+    (isPacedMind && composerTriggerKind === "pull-request" && pacedmindTasks.pending) ||
++    (!!pacedmindFrame && composerTriggerKind === "pull-request" && pacedmindTasks.pending) ||
      (composerTriggerKind === "path" && workspaceEntries.isPending) ||
      ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
        workspaceSkillsScanning) ||
@@ -1249,7 +1472,7 @@ index cea8f649cc..7267acce4e 100644
      if (composerTriggerKind === "skill") {
        return "No skills found. Try / to browse provider commands.";
      }
-+    if (composerTriggerKind === "pull-request" && isPacedMind) {
++    if (composerTriggerKind === "pull-request" && !!pacedmindFrame) {
 +      return composerTrigger?.query
 +        ? `No open task matches ${composerTrigger.query}.`
 +        : "No open tasks.";
@@ -1675,10 +1898,10 @@ index 0000000000..08754aca04
 +export const refreshAccountComputers = () => void load(true);
 diff --git a/apps/web/src/components/sidebar/PacedMindAddComputer.tsx b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
 new file mode 100644
-index 0000000000..bd9c2962fc
+index 0000000000..7f482ed824
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindAddComputer.tsx
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,177 @@
 +// PacedMind: pairing with another of your computers, as T3's "Add environment" does (connectPairing), from the code
 +// its PacedMind shows (Devices → Show pairing code: the address, the port and T3's code in one), a pairing link, or
 +// an address and T3's code (PacedMindAccountComputers.tsx, for the account's computers).
@@ -1709,7 +1932,8 @@ index 0000000000..bd9c2962fc
 + * loaded. One PacedMind added since (by hand, or for your computers' network) takes a reload of the frame.
 + */
 +export const reachableNow = (origin: string): boolean => {
-+  const remotes = window.__PACEDMIND__?.remotes;
++  const host = window.__PACEDMIND__;
++  const remotes = host && host.phone !== true ? host.remotes : undefined;
 +  return remotes === undefined || remotes.includes(origin);
 +};
 +
@@ -1857,10 +2081,10 @@ index 0000000000..bd9c2962fc
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..6b1212bc96
+index 0000000000..1ecd9d18c9
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,643 @@
+@@ -0,0 +1,849 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -1934,6 +2158,7 @@ index 0000000000..6b1212bc96
 +  type Target,
 +} from "./PacedMindNewThread";
 +import { AreaMark, makeAreaOf, usePlan } from "./pacedmindPlan";
++import { isPacedMindPhone } from "~/pacedmind";
 +
 +/** The headline over a new thread's composer. */
 +export function PacedMindDraftHeadline() {
@@ -2049,6 +2274,211 @@ index 0000000000..6b1212bc96
 + * before its branch and permissions.
 + */
 +export function PacedMindPlaceBar(props: {
++  draftId: DraftId | null;
++  activeProjectRef: ScopedProjectRef | null;
++}) {
++  return isPacedMindPhone ? <PhonePlaceBar {...props} /> : <WindowPlaceBar {...props} />;
++}
++
++/** Moves a draft to a T3 project: an empty draft opens there; one with text keeps it, as T3's own picker does. */
++function useMoveDraft(draftId: DraftId | null, activeProjectRef: ScopedProjectRef | null) {
++  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
++  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
++  const setLogicalProjectDraftThreadId = useComposerDraftStore(
++    (store) => store.setLogicalProjectDraftThreadId,
++  );
++  const openProjectDraft = useNewThreadHandler();
++  return async (ref: ScopedProjectRef) => {
++    if (!draftId) return;
++    if (activeProjectRef && scopedProjectKey(activeProjectRef) === scopedProjectKey(ref)) return;
++    if (!composerDraftHasUserContent(getComposerDraft(draftId))) {
++      await openProjectDraft(ref);
++      return;
++    }
++    const project = readProject(ref);
++    if (!project) return;
++    setLogicalProjectDraftThreadId(
++      deriveLogicalProjectKeyFromSettings(project, groupingSettings),
++      ref,
++      draftId,
++    );
++    seedDraftModelSelection(draftId, ref);
++  };
++}
++
++type PhonePlace = {
++  value: string;
++  label: string;
++  area: PlanArea | null;
++  folder: string | null;
++  project: EnvironmentProject | null;
++};
++
++/**
++ * On PacedMind's phone app the thread runs on the computer the phone is paired with, in a folder its Execute already
++ * has: the place is one of those (named by the plan's area and project when linked), or no folder. Linking a new
++ * folder, other computers and Add a computer stay in PacedMind's window, which has the plan and the folder dialog.
++ */
++function PhonePlaceBar(props: { draftId: DraftId | null; activeProjectRef: ScopedProjectRef | null }) {
++  const { draftId, activeProjectRef } = props;
++  const { plan } = usePlan();
++  const projects = useProjects();
++  const primary = usePrimaryEnvironmentId();
++  const { scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
++  const moveDraft = useMoveDraft(draftId, activeProjectRef);
++  const [open, setOpen] = useState(false);
++  const [moving, setMoving] = useState(false);
++  const [query, setQuery] = useState("");
++  const filter = useComboboxFilter();
++  const areaOf = plan ? makeAreaOf(plan.areas, plan.links, primary) : () => null;
++  const isScratch = (p: EnvironmentProject) =>
++    isScratchProject(p, scratchWorkspaceRootFor(p.environmentId));
++
++  const named = (p: EnvironmentProject): PhonePlace => {
++    const area = areaOf(p);
++    const link = plan?.links.find((l) => l.environmentId === p.environmentId && l.projectId === p.id);
++    const planProject = area?.projects.find((x) => x.id === link?.planProjectId) ?? null;
++    return {
++      value: p.id,
++      label: area ? (planProject ? `${area.name} / ${planProject.name}` : area.name) : p.title,
++      area,
++      folder: p.workspaceRoot ?? null,
++      project: p,
++    };
++  };
++  const places: PhonePlace[] = projects
++    .filter((p) => p.environmentId === primary && p.archivedAt == null && !isScratch(p))
++    .map(named)
++    .sort(
++      (a, b) =>
++        Number(b.area !== null) - Number(a.area !== null) || a.label.localeCompare(b.label),
++    );
++  if (primary !== null && scratchWorkspaceRootFor(primary) !== null) {
++    places.push({ value: "none", label: "No folder", area: null, folder: null, project: null });
++  }
++  const search = query.trim();
++  const shown = search
++    ? places.filter((p) => filter.contains(p, search, (c) => `${c.label} ${c.folder ?? ""}`))
++    : places;
++  const active =
++    activeProjectRef === null
++      ? null
++      : (projects.find(
++          (p) =>
++            p.environmentId === activeProjectRef.environmentId &&
++            p.id === activeProjectRef.projectId,
++        ) ?? null);
++  const current = active
++    ? isScratch(active)
++      ? (places.find((p) => p.value === "none") ?? null)
++      : (places.find((p) => p.value === active.id) ?? null)
++    : null;
++
++  const pick = async (place: PhonePlace) => {
++    setOpen(false);
++    setMoving(true);
++    try {
++      if (place.project) {
++        await moveDraft(scopeProjectRef(place.project.environmentId, place.project.id));
++      } else if (primary !== null) {
++        const scratch = await openScratchProject(primary);
++        if (scratch) await moveDraft(scopeProjectRef(scratch.environmentId, scratch.id));
++      }
++    } finally {
++      setMoving(false);
++    }
++  };
++
++  return (
++    <div className="flex min-w-0 items-center gap-0.5" data-pacedmind-place-bar>
++      <Combobox
++        items={places}
++        filteredItems={shown}
++        autoHighlight
++        itemToStringLabel={(item: PhonePlace) => item.label}
++        isItemEqualToValue={(a: PhonePlace, b: PhonePlace) => a.value === b.value}
++        open={open}
++        onOpenChange={(next) => {
++          setOpen(next);
++          setQuery("");
++        }}
++        value={current}
++        onValueChange={(item: PhonePlace | null) => {
++          if (item) void pick(item);
++        }}
++      >
++        <ComboboxTrigger
++          disabled={moving}
++          render={
++            <ComposerControl
++              size="xs"
++              className="min-w-0 max-w-[16rem]"
++              aria-label="Where it runs"
++              data-composer-context-control
++            />
++          }
++        >
++          {current?.area ? (
++            <AreaMark area={current.area} />
++          ) : current?.value === "none" ? (
++            <MessageSquareDashedIcon className="size-3 shrink-0" />
++          ) : (
++            <FolderIcon className="size-3 shrink-0" />
++          )}
++          <span className="min-w-0 truncate">
++            {moving ? "Moving…" : (current?.label ?? "Choose where")}
++          </span>
++          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
++        </ComboboxTrigger>
++        <ComboboxPopup
++          align="start"
++          className="w-[min(22rem,calc(100vw-1.5rem))] overflow-hidden"
++          {...composerFloatingLayerProps}
++        >
++          <ComboboxSearchInput
++            aria-label="Search areas and folders"
++            placeholder="Search areas and folders…"
++            value={query}
++            onChange={(event) => setQuery(event.target.value)}
++          />
++          <ComboboxEmpty>Nothing matches.</ComboboxEmpty>
++          <ComboboxList className="max-h-80">
++            {(item: PhonePlace) => (
++              <ComboboxItem
++                key={item.value}
++                hideIndicator
++                value={item}
++                className={cn("min-h-11", item.value === "none" && "mt-1")}
++              >
++                {item.area ? (
++                  <AreaMark area={item.area} />
++                ) : item.value === "none" ? (
++                  <MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />
++                ) : (
++                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
++                )}
++                <span className="flex min-w-0 flex-1 flex-col">
++                  <span className="truncate text-sm">{item.label}</span>
++                  {item.folder ? (
++                    <FolderPath
++                      folder={item.folder}
++                      className="text-[11px] leading-4 text-muted-foreground"
++                    />
++                  ) : null}
++                </span>
++                {current?.value === item.value ? (
++                  <CheckIcon className="size-3.5 shrink-0 text-foreground" />
++                ) : null}
++              </ComboboxItem>
++            )}
++          </ComboboxList>
++        </ComboboxPopup>
++      </Combobox>
++    </div>
++  );
++}
++
++function WindowPlaceBar(props: {
 +  draftId: DraftId | null;
 +  activeProjectRef: ScopedProjectRef | null;
 +}) {
@@ -2589,10 +3019,10 @@ index 0000000000..2a44694bfe
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindNetwork.tsx b/apps/web/src/components/sidebar/PacedMindNetwork.tsx
 new file mode 100644
-index 0000000000..b44c198afa
+index 0000000000..8faea99d31
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNetwork.tsx
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,125 @@
 +// PacedMind: your computers' network. Once two of your computers paired through your PacedMind account (with a
 +// two-factor code, or allowed on the other one), both are in the account's network, as is every computer that pairs
 +// with one of them later. This frame pairs by itself with each computer in it that it isn't paired with yet: it asks
@@ -2604,7 +3034,7 @@ index 0000000000..b44c198afa
 +import { useEffect, useRef } from "react";
 +
 +import { connectPairing } from "../../connection/onboarding";
-+import { isPacedMindSettings } from "../../pacedmind";
++import { isPacedMindSettings, pacedmindFrame } from "../../pacedmind";
 +import { useEnvironments } from "../../state/environments";
 +import { useAtomCommand } from "../../state/use-atom-command";
 +import { toastManager } from "../ui/toast";
@@ -2652,7 +3082,8 @@ index 0000000000..b44c198afa
 +  });
 +
 +  useEffect(() => {
-+    if (isPacedMindSettings) return;
++    // Only PacedMind's window pairs with your other computers.
++    if (isPacedMindSettings || !pacedmindFrame) return;
 +    let stopped = false;
 +    let busy = false;
 +    let reloadUnseen = false;
@@ -4133,10 +4564,10 @@ index 0000000000..01749c83e0
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..976783915b
+index 0000000000..aa375c45c0
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,784 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
@@ -4144,9 +4575,15 @@ index 0000000000..976783915b
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
 +// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project. A thread's sub-threads
 +// (delegate_task's, its agent's own subagents, tasks a thread on another computer delegated here) fold under it, and a
-+// thread on another computer shows that computer's icon.
++// thread on another computer shows that computer's icon. On a phone (the phone app's Execute tab) this list is the page
++// itself: no mode switch, task start or footer, only the areas with threads, rows a finger's size, and "+" starts a
++// thread in a folder of the area's that this computer's Execute already has (choosing one needs PacedMind's window).
 +
-+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  scopeProjectRef,
++  scopeThreadRef,
++  scopedThreadKey,
++} from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 +import {
@@ -4162,7 +4599,14 @@ index 0000000000..976783915b
 +  type ThreadId,
 +} from "@t3tools/contracts";
 +import { useRouter } from "@tanstack/react-router";
-+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, PinIcon } from "lucide-react";
++import {
++  ChevronDownIcon,
++  ChevronRightIcon,
++  EllipsisIcon,
++  FolderIcon,
++  PinIcon,
++  PlusIcon,
++} from "lucide-react";
 +import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 +
 +import { useHandleNewThread } from "../../hooks/useHandleNewThread";
@@ -4192,11 +4636,18 @@ index 0000000000..976783915b
 +import { SidebarThreadHeader } from "./SidebarThreadHeader";
 +import { usePendingPairing } from "./PacedMindAddComputer";
 +import { useNetworkPairing } from "./PacedMindNetwork";
-+import { EmptyArea, NewThreadInArea, useMachineLabel, type PlanArea } from "./PacedMindNewThread";
++import {
++  EmptyArea,
++  folderKey,
++  NewThreadInArea,
++  useMachineLabel,
++  type PlanArea,
++} from "./PacedMindNewThread";
 +import { AreaMark, makeAreaOf, publishThreadAreas, usePlan } from "./pacedmindPlan";
 +import { PacedMindModeSwitch } from "./PacedMindModeSwitch";
 +import { PacedMindTaskStart } from "./PacedMindTaskStart";
 +import { isElectron } from "../../env";
++import { isPacedMindPhone } from "../../pacedmind";
 +
 +const COLLAPSED_KEY = "pacedmind:execute:collapsed";
 +/**
@@ -4241,6 +4692,8 @@ index 0000000000..976783915b
 +  area: PlanArea | null;
 +  project: EnvironmentProject | null;
 +  threads: EnvironmentThreadShell[];
++  /** On a phone: the T3 project here a new thread of the area starts in (its workspace's first), if there's one. */
++  home?: EnvironmentProject | null;
 +}
 +
 +/** Whether a thread is working now. */
@@ -4368,6 +4821,7 @@ index 0000000000..976783915b
 +        className={cn(
 +          // The whole row lights up, also over its chevron and "…".
 +          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 group-hover/thread:bg-sidebar-row-hover",
++          isPacedMindPhone && "h-11 gap-2.5 text-[15px]",
 +          kids ? "pr-1" : "pr-7",
 +          active && "bg-sidebar-row-active text-sidebar-foreground",
 +        )}
@@ -4394,7 +4848,12 @@ index 0000000000..976783915b
 +        ) : null}
 +      </button>
 +      {kids ? (
-+        <div className="absolute top-[5px] right-1 flex items-center">
++        <div
++          className={cn(
++            "absolute top-[5px] right-1 flex items-center",
++            isPacedMindPhone && "top-3",
++          )}
++        >
 +          <button
 +            type="button"
 +            aria-expanded={kids.open}
@@ -4515,6 +4974,19 @@ index 0000000000..976783915b
 +        { key: `area:${area.id}`, label: area.name, area, project: null, threads: [] },
 +      ]),
 +    );
++    // A phone starts an area's thread only in a folder this computer's Execute has: the area's workspace first.
++    if (isPacedMindPhone) {
++      for (const project of projects) {
++        if (project.environmentId !== primaryEnvironmentId || isScratch(project)) continue;
++        const area = areaOf(project);
++        const group = area ? byArea.get(`area:${area.id}`) : undefined;
++        if (!area || !group) continue;
++        const atWorkspace =
++          !!area.workspace &&
++          folderKey(project.workspaceRoot ?? "") === folderKey(area.workspace);
++        if (!group.home || atWorkspace) group.home = project;
++      }
++    }
 +    const others = new Map<string, Group>();
 +    for (const thread of visible) {
 +      const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
@@ -4535,15 +5007,20 @@ index 0000000000..976783915b
 +          : `${project?.title ?? "Other"}${machine ? ` · ${machine}` : ""}`,
 +        area: null,
 +        project: project ?? null,
++        // On a phone, a folder of this computer's gets its "+" too.
++        home:
++          isPacedMindPhone && project && project.environmentId === primaryEnvironmentId
++            ? project
++            : null,
 +        threads: [],
 +      };
 +      group.threads.push(thread);
 +      others.set(key, group);
 +    }
 +    const areaGroups = [...byArea.values()];
-+    // While searching, only the groups with a match.
++    // While searching, only the groups with a match; on a phone, only areas with threads.
 +    return [
-+      ...(words.length ? areaGroups.filter((g) => g.threads.length) : areaGroups),
++      ...(words.length || isPacedMindPhone ? areaGroups.filter((g) => g.threads.length) : areaGroups),
 +      ...others.values(),
 +    ];
 +    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- isScratch and machineLabel follow projects and environments.
@@ -4652,20 +5129,24 @@ index 0000000000..976783915b
 +
 +  return (
 +    <>
-+      <PacedMindTaskStart
-+        areas={areas}
-+        links={links}
-+        projects={projects}
-+        computers={computers}
-+        here={here}
-+        onLinked={reload}
-+      />
-+      <SidebarChromeHeader isElectron={isElectron} />
++      {isPacedMindPhone ? null : (
++        <PacedMindTaskStart
++          areas={areas}
++          links={links}
++          projects={projects}
++          computers={computers}
++          here={here}
++          onLinked={reload}
++        />
++      )}
++      {isPacedMindPhone ? null : <SidebarChromeHeader isElectron={isElectron} />}
 +      <SidebarContent
-+        className="min-h-full"
++        className={cn("min-h-full", isPacedMindPhone && "pb-6")}
 +        fixedHeader={
-+          <SidebarGroup className="z-[1] gap-2 md:pt-2 md:pb-[18px]">
-+            <PacedMindModeSwitch />
++          <SidebarGroup
++            className={cn("z-[1] gap-2 md:pt-2 md:pb-[18px]", isPacedMindPhone && "px-3 pt-3 pb-2")}
++          >
++            {isPacedMindPhone ? null : <PacedMindModeSwitch />}
 +            <SidebarThreadHeader
 +              hasProjects={false}
 +              projectScope={null}
@@ -4691,7 +5172,10 @@ index 0000000000..976783915b
 +          </SidebarGroup>
 +        }
 +      >
-+        <SidebarGroup className="flex-1 gap-px pt-0" role="presentation">
++        <SidebarGroup
++          className={cn("flex-1 gap-px pt-0", isPacedMindPhone && "gap-1 px-3")}
++          role="presentation"
++        >
 +          {areas === null && threads.length === 0 ? null : groups.length === 0 ? (
 +            <p className="px-2 py-1 text-[12px] text-sidebar-muted-foreground">No threads yet.</p>
 +          ) : (
@@ -4701,7 +5185,12 @@ index 0000000000..976783915b
 +              const rows = expanded[group.key] || query ? all : all.slice(0, FIRST_ROWS);
 +              return (
 +                <div key={group.key} className="flex flex-col">
-+                  <div className="group/area flex h-[30px] items-center">
++                  <div
++                    className={cn(
++                      "group/area flex h-[30px] items-center",
++                      isPacedMindPhone && "h-10",
++                    )}
++                  >
 +                    <button
 +                      type="button"
 +                      aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
@@ -4718,7 +5207,10 @@ index 0000000000..976783915b
 +                    <button
 +                      type="button"
 +                      onClick={() => toggleCollapsed(group.key)}
-+                      className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-[12px] font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover"
++                      className={cn(
++                        "flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-[12px] font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover",
++                        isPacedMindPhone && "h-10 gap-2.5 text-[14px]",
++                      )}
 +                    >
 +                      {group.area ? (
 +                        <AreaMark area={group.area} />
@@ -4729,7 +5221,11 @@ index 0000000000..976783915b
 +                      )}
 +                      <span className="truncate">{group.label}</span>
 +                    </button>
-+                    {group.area ? (
++                    {isPacedMindPhone ? (
++                      group.home ? (
++                        <PhoneNewThread project={group.home} label={group.label} />
++                      ) : null
++                    ) : group.area ? (
 +                      <NewThreadInArea
 +                        area={group.area}
 +                        links={links}
@@ -4819,7 +5315,10 @@ index 0000000000..976783915b
 +                              [group.key]: !current[group.key],
 +                            }))
 +                          }
-+                          className="flex h-[26px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++                          className={cn(
++                            "flex h-[26px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++                            isPacedMindPhone && "h-10 text-[14px]",
++                          )}
 +                        >
 +                          {expanded[group.key]
 +                            ? "Show less"
@@ -4834,8 +5333,23 @@ index 0000000000..976783915b
 +          )}
 +        </SidebarGroup>
 +      </SidebarContent>
-+      <SidebarChromeFooter />
++      {isPacedMindPhone ? null : <SidebarChromeFooter />}
 +    </>
++  );
++}
++
++/** On a phone, an area's "+": a new thread in its folder here (Group.home). */
++function PhoneNewThread({ project, label }: { project: EnvironmentProject; label: string }) {
++  const { handleNewThread } = useHandleNewThread();
++  return (
++    <button
++      type="button"
++      aria-label={`New thread in ${label}`}
++      onClick={() => void handleNewThread(scopeProjectRef(project.environmentId, project.id))}
++      className="flex size-10 shrink-0 items-center justify-center rounded-md text-sidebar-muted-foreground active:bg-sidebar-row-hover"
++    >
++      <PlusIcon className="size-[18px]" />
++    </button>
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindTaskStart.tsx b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
@@ -5258,19 +5772,19 @@ index dd41ddd2a0..f9cf14559c 100644
        )}
        <SidebarThreadUndoNotice />
 diff --git a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
-index e400e03d27..bab831b812 100644
+index e400e03d27..7134bcc07c 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
 @@ -8,6 +8,8 @@ import {
  } from "react";
  
  import { cn } from "~/lib/utils";
-+import { isPacedMind } from "~/pacedmind";
++import { isPacedMind, isPacedMindPhone } from "~/pacedmind";
 +import { PacedMindIcon } from "./PacedMindIcon";
  import { Button } from "../ui/button";
  import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-@@ -57,9 +59,17 @@ export function SidebarThreadHeader({
+@@ -57,9 +59,18 @@ export function SidebarThreadHeader({
      : "New thread";
  
    return (
@@ -5281,8 +5795,9 @@ index e400e03d27..bab831b812 100644
 +      <div
 +        className={cn(
 +          "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70",
-+          // PacedMind's search row: 30px, 12px text, a 14px icon.
++          // PacedMind's search row: 30px, 12px text, a 14px icon; on a phone, a finger's size.
 +          isPacedMind && "h-[30px] text-[12px] font-normal",
++          isPacedMindPhone && "h-10 bg-(--sidebar-row-hover) px-3 text-[15px]",
 +        )}
 +      >
 +        <SearchIcon
@@ -5291,7 +5806,7 @@ index e400e03d27..bab831b812 100644
          <SidebarInput
            ref={searchInputRef}
            nativeInput
-@@ -78,7 +88,10 @@ export function SidebarThreadHeader({
+@@ -78,7 +89,11 @@ export function SidebarThreadHeader({
                ? `sidebar-thread-search-result-${activeSearchResultIndex}`
                : undefined
            }
@@ -5299,11 +5814,12 @@ index e400e03d27..bab831b812 100644
 +          className={cn(
 +            "min-w-0 flex-1",
 +            isPacedMind && "[&_[data-slot=input]]:font-normal [&_[data-slot=input]]:text-[12px]",
++            isPacedMindPhone && "[&_[data-slot=input]]:text-[15px]",
 +          )}
          />
          {isSearching ? (
            <Button
-@@ -105,26 +118,40 @@ export function SidebarThreadHeader({
+@@ -105,26 +120,43 @@ export function SidebarThreadHeader({
              </SidebarHeaderIconButton>
            </>
          ) : null}
@@ -5324,9 +5840,12 @@ index e400e03d27..bab831b812 100644
 +            title={newThreadLabel}
 +            disabled={newThreadDisabled}
 +            onClick={onNewThread}
-+            className="flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-md border border-(--pacedmind-line2) bg-(--pacedmind-raised) text-(--pacedmind-fg2) hover:bg-(--sidebar-row-hover) disabled:cursor-default disabled:opacity-50"
++            className={cn(
++              "flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-md border border-(--pacedmind-line2) bg-(--pacedmind-raised) text-(--pacedmind-fg2) hover:bg-(--sidebar-row-hover) disabled:cursor-default disabled:opacity-50",
++              isPacedMindPhone && "size-10 rounded-lg",
++            )}
 +          >
-+            <PacedMindIcon name="pen" size={15} />
++            <PacedMindIcon name="pen" size={isPacedMindPhone ? 18 : 15} />
 +          </button>
 +        ) : (
 +          <SidebarHeaderIconButton
@@ -5437,10 +5956,10 @@ index 0000000000..b27ff5d33d
 +}
 diff --git a/apps/web/src/components/sidebar/pacedmindPlan.tsx b/apps/web/src/components/sidebar/pacedmindPlan.tsx
 new file mode 100644
-index 0000000000..35ce6f96ef
+index 0000000000..185280ead7
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/pacedmindPlan.tsx
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,222 @@
 +// PacedMind: the plan's areas as Execute shows them, shared by the thread list (PacedMindSidebar.tsx) and the thread's
 +// header (ChatHeader.tsx): which area a T3 project belongs to, and the area's mark (its picture, its icon or its dot,
 +// as AreaMark draws it in PacedMind's own sidebar).
@@ -5450,6 +5969,7 @@ index 0000000000..35ce6f96ef
 +import { createElement, lazy, Suspense, useSyncExternalStore } from "react";
 +
 +import { cn } from "~/lib/utils";
++import { isPacedMindPhone, PHONE_PLAN_PATH } from "../../pacedmind";
 +import { usePrimaryEnvironmentId } from "../../state/environments";
 +import { folderKey, type PlanArea, type PlanComputer, type PlanLink } from "./PacedMindNewThread";
 +
@@ -5476,7 +5996,8 @@ index 0000000000..35ce6f96ef
 +  const none = () => {
 +    if (shared === null) publish({ areas: [], links: [], computers: [], here: null });
 +  };
-+  fetch("/api/execute/plan", { cache: "no-store" })
++  // On your other devices the share port gives the areas, to a device signed in to T3 there.
++  fetch(isPacedMindPhone ? PHONE_PLAN_PATH : "/api/execute/plan", { cache: "no-store" })
 +    .then((response) => (response.ok ? response.json() : null))
 +    .then((body: Partial<Plan> | null) => {
 +      if (!body?.areas) return none();
@@ -5523,7 +6044,8 @@ index 0000000000..35ce6f96ef
 +  primary: string | null,
 +  isScratch: (project: EnvironmentProject) => boolean,
 +): void {
-+  if (!primary) return;
++  // Only PacedMind's window says it, for its own computer.
++  if (!primary || isPacedMindPhone) return;
 +  const own = projects.filter((p) => p.environmentId === primary && !isScratch(p));
 +  // An engine still loading its projects has nothing to say yet.
 +  if (!own.length) return;
@@ -5660,20 +6182,61 @@ index 0000000000..35ce6f96ef
 +    />
 +  );
 +}
+diff --git a/apps/web/src/components/ui/standalone-page.tsx b/apps/web/src/components/ui/standalone-page.tsx
+index 0881b84c52..7154844a7c 100644
+--- a/apps/web/src/components/ui/standalone-page.tsx
++++ b/apps/web/src/components/ui/standalone-page.tsx
+@@ -1,5 +1,6 @@
+ import type { ReactNode } from "react";
+ 
++import { isPacedMind } from "~/pacedmind";
+ import { T3Wordmark } from "../T3Wordmark";
+ 
+ export function StandalonePage({ children }: { readonly children: ReactNode }) {
+@@ -22,14 +23,21 @@ export function StandalonePageHeader({
+ }) {
+   return (
+     <>
+-      <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
+-        <span className="flex items-baseline gap-1.5" role="img" aria-label="T3 Code">
+-          <T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
+-          <span className="text-lg font-medium tracking-tight">Code</span>
+-        </span>
+-        {context ? <span className="text-sm">{context}</span> : null}
+-      </div>
+-      <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>
++      {/* Inside PacedMind its pages carry no T3 mark. */}
++      {isPacedMind ? (
++        context ? (
++          <div className="mb-6 text-sm text-muted-foreground">{context}</div>
++        ) : null
++      ) : (
++        <div className="mb-6 flex items-baseline justify-between gap-3 text-muted-foreground">
++          <span className="flex items-baseline gap-1.5" role="img" aria-label="T3 Code">
++            <T3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
++            <span className="text-lg font-medium tracking-tight">Code</span>
++          </span>
++          {context ? <span className="text-sm">{context}</span> : null}
++        </div>
++      )}
++      <h1 className="text-xl leading-tight font-semibold">{title}</h1>
+       <p className="mt-2 text-sm text-muted-foreground">{description}</p>
+     </>
+   );
 diff --git a/apps/web/src/composerPlaceholder.ts b/apps/web/src/composerPlaceholder.ts
-index 9bce08d6a9..921684accf 100644
+index 9bce08d6a9..90cf4b1b7f 100644
 --- a/apps/web/src/composerPlaceholder.ts
 +++ b/apps/web/src/composerPlaceholder.ts
 @@ -1 +1,6 @@
 -export const DEFAULT_COMPOSER_PLACEHOLDER = "Ask anything. @ files, $ skills, / commands";
-+import { isPacedMind } from "./pacedmind";
++import { pacedmindFrame } from "./pacedmind";
 +
-+// PacedMind: `#` (and `@`) also find the plan's tasks.
-+export const DEFAULT_COMPOSER_PLACEHOLDER = isPacedMind
++// PacedMind: `#` (and `@`) also find the plan's tasks, in its own window (the phone has no plan to search).
++export const DEFAULT_COMPOSER_PLACEHOLDER = pacedmindFrame
 +  ? "Ask anything. # tasks, @ files, $ skills, / commands"
 +  : "Ask anything. @ files, $ skills, / commands";
 diff --git a/apps/web/src/connection/platform.ts b/apps/web/src/connection/platform.ts
-index 98335f5090..19f9e8b56a 100644
+index 98335f5090..6c6f95149f 100644
 --- a/apps/web/src/connection/platform.ts
 +++ b/apps/web/src/connection/platform.ts
 @@ -170,7 +170,7 @@ const layerWakeups = Wakeups.layer({
@@ -5685,22 +6248,23 @@ index 98335f5090..19f9e8b56a 100644
      appVersion: APP_VERSION,
      hosted: isHostedStaticApp(),
      identity: {
-@@ -180,6 +180,9 @@ export function currentClientMetadata() {
+@@ -180,6 +180,10 @@ export function currentClientMetadata() {
      },
      desktopBridge: window.desktopBridge,
    });
 +  // PacedMind: the computer it pairs with lists it by this computer's name, not "T3 Code Web".
-+  const computer = window.__PACEDMIND__?.computer?.trim();
++  const host = window.__PACEDMIND__;
++  const computer = host && host.phone !== true ? host.computer?.trim() : undefined;
 +  return computer ? { ...metadata, label: computer } : metadata;
  }
  
  function sshPreparationError(cause: unknown) {
 diff --git a/apps/web/src/environments/primary/desktopAuth.ts b/apps/web/src/environments/primary/desktopAuth.ts
-index 325773d910..7463919d5e 100644
+index 325773d910..82eb9c5274 100644
 --- a/apps/web/src/environments/primary/desktopAuth.ts
 +++ b/apps/web/src/environments/primary/desktopAuth.ts
 @@ -1,9 +1,12 @@
-+import { pacedmindHost } from "../../pacedmind";
++import { pacedmindFrame } from "../../pacedmind";
 +
  let desktopBearerTokenPromise: Promise<string> | null = null;
  
@@ -5708,34 +6272,35 @@ index 325773d910..7463919d5e 100644
    if (typeof window === "undefined") {
      return Promise.resolve(null);
    }
-+  if (pacedmindHost) return Promise.resolve(pacedmindHost.token);
++  if (pacedmindFrame) return Promise.resolve(pacedmindFrame.token);
    const bridge = window.desktopBridge;
    if (!bridge) {
      return Promise.resolve(null);
 diff --git a/apps/web/src/environments/primary/target.ts b/apps/web/src/environments/primary/target.ts
-index c596dcc46e..a7c4351466 100644
+index c596dcc46e..e574466a94 100644
 --- a/apps/web/src/environments/primary/target.ts
 +++ b/apps/web/src/environments/primary/target.ts
 @@ -2,6 +2,7 @@ import { PRIMARY_LOCAL_ENVIRONMENT_ID, type DesktopEnvironmentBootstrap } from "
  import * as Schema from "effect/Schema";
  
  import { isLocalEnvironmentDisabled } from "../../localEnvironment";
-+import { pacedmindHost } from "../../pacedmind";
++import { pacedmindFrame } from "../../pacedmind";
  
  const PrimaryEnvironmentTargetSource = Schema.Literals([
    "configured",
-@@ -268,6 +269,18 @@ function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
+@@ -268,6 +269,19 @@ function resolveDesktopPrimaryTarget(): PrimaryEnvironmentTarget | null {
    };
  }
  
-+// PacedMind's page names its T3 server, like the desktop app's bootstrap does.
++// PacedMind's page names its T3 server, like the desktop app's bootstrap does. On your other devices T3 is where the
++// page came from, as for T3's own web app.
 +function resolvePacedMindPrimaryTarget(): PrimaryEnvironmentTarget | null {
-+  if (!pacedmindHost) return null;
++  if (!pacedmindFrame) return null;
 +  return {
 +    source: "desktop-managed",
 +    target: {
-+      httpBaseUrl: normalizeBaseUrl(pacedmindHost.httpBaseUrl, "desktop-managed", "http-base-url"),
-+      wsBaseUrl: normalizeBaseUrl(pacedmindHost.wsBaseUrl, "desktop-managed", "websocket-base-url"),
++      httpBaseUrl: normalizeBaseUrl(pacedmindFrame.httpBaseUrl, "desktop-managed", "http-base-url"),
++      wsBaseUrl: normalizeBaseUrl(pacedmindFrame.wsBaseUrl, "desktop-managed", "websocket-base-url"),
 +    },
 +  };
 +}
@@ -5743,7 +6308,7 @@ index c596dcc46e..a7c4351466 100644
  export function resolvePrimaryEnvironmentHttpUrl(
    pathname: string,
    searchParams?: Record<string, string>,
-@@ -295,6 +308,7 @@ export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null
+@@ -295,6 +309,7 @@ export function readPrimaryEnvironmentTarget(): PrimaryEnvironmentTarget | null
      return null;
    }
    return (
@@ -5867,7 +6432,7 @@ index f96baf908b..d7c9018fc5 100644
        if (clicked._tag === "Failure" || clicked.value === null) return;
        const action: ThreadActionMenuId = clicked.value;
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..0065084c1e 100644
+index 771c714b1f..847f8bc605 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -5882,7 +6447,7 @@ index 771c714b1f..0065084c1e 100644
  }
  
  @theme inline {
-@@ -1277,6 +1277,170 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1277,183 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -6027,6 +6592,19 @@ index 771c714b1f..0065084c1e 100644
 +  }
 +}
 +
++/* PacedMind's phone app (over a computer's share port): one column at the phone's size on PacedMind's page
++   background, the thread list as the home page (routes/_chat.index.tsx) and a thread under one header row with the
++   way back (components/PacedMindPhone.tsx). */
++html[data-pacedmind-phone],
++html[data-pacedmind-phone] body {
++  background-color: var(--sidebar) !important;
++}
++
++html[data-pacedmind-phone] [data-sidebar="sidebar"] {
++  --sidebar-content-inset: 0.75rem;
++  --sidebar-row-content-inset: 0.5rem;
++}
++
 +/* PacedMind: menus (T3's DOM menu, contextMenuFallback.ts, which writes its sizes inline) in the type of PacedMind's
 +   own (src/components/popover.tsx there): 12.5px rows 32px high, 14px icons, 11.5px details and headers. */
 +html[data-pacedmind] [data-context-menu] [role^="menuitem"] {
@@ -6055,12 +6633,14 @@ index 771c714b1f..0065084c1e 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..c43a9d16f8
+index 0000000000..a367fbe76c
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,364 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
-+// session, and whose light or dark setting and fonts it follows.
++// session, and whose light or dark setting and fonts it follows. Your other devices (the phone app's Execute tab) open
++// it from a computer's share port (PacedMind's src/server/execute/share.ts): there it has no frame and no PacedMind
++// server behind it, only T3's, signed in with T3's own cookie, and a layout for a phone.
 +
 +import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 +
@@ -6071,9 +6651,24 @@ index 0000000000..c43a9d16f8
 +/** True inside PacedMind: no T3 branding, and PacedMind's look. */
 +export const isPacedMind = pacedmindHost !== null;
 +
++/**
++ * PacedMind's desktop window, which hands this its T3 server and session and draws the frame around it (its Settings,
++ * Devices, task notes and /api/execute); null on your other devices.
++ */
++export const pacedmindFrame = pacedmindHost && pacedmindHost.phone !== true ? pacedmindHost : null;
++
++/**
++ * True on a device of yours that opened a computer's Execute through its share port (the phone app's Execute tab):
++ * T3's own sign-in, the plan's areas from the share port, and nothing of PacedMind's window.
++ */
++export const isPacedMindPhone = pacedmindHost?.phone === true;
++
++/** Where the share port gives the phone the plan's areas (PLAN_PATH in PacedMind's share.ts). */
++export const PHONE_PLAN_PATH = "/pacedmind/plan";
++
 +/** PacedMind's page element, when this runs in its frame. */
 +function hostRoot(): HTMLElement | null {
-+  if (!isPacedMind) return null;
++  if (!pacedmindFrame) return null;
 +  try {
 +    return window.parent !== window ? window.parent.document.documentElement : null;
 +  } catch {
@@ -6121,7 +6716,7 @@ index 0000000000..c43a9d16f8
 + * this computer; null in a browser.
 + */
 +export function pacedmindFolderDialog(): ((near?: string | null) => Promise<string | null>) | null {
-+  if (!isPacedMind) return null;
++  if (!pacedmindFrame) return null;
 +  try {
 +    const desktop = (
 +      window.parent as unknown as {
@@ -6156,7 +6751,7 @@ index 0000000000..c43a9d16f8
 +
 +/** PacedMind's sidebar width, which the thread list takes; null outside PacedMind. */
 +export function pacedmindSidebarWidth(): number | null {
-+  if (!isPacedMind) return null;
++  if (!pacedmindFrame) return null;
 +  try {
 +    return readPacedMindSidebarWidth(window.localStorage.getItem(PACEDMIND_SIDEBAR_KEY));
 +  } catch {
@@ -6200,7 +6795,7 @@ index 0000000000..c43a9d16f8
 + * it (a storage event: the same origin, another window).
 + */
 +export function onPacedMindSidebarWidth(onChange: (width: number) => void): () => void {
-+  if (!isPacedMind) return () => {};
++  if (!pacedmindFrame) return () => {};
 +  const onStorage = (event: StorageEvent) => {
 +    if (event.key === PACEDMIND_SIDEBAR_KEY) onChange(readPacedMindSidebarWidth(event.newValue));
 +  };
@@ -6210,7 +6805,7 @@ index 0000000000..c43a9d16f8
 +
 +/** A width the thread list is dragged to becomes PacedMind's sidebar width too. */
 +export function sharePacedMindSidebarWidth(width: number): void {
-+  if (!isPacedMind) return;
++  if (!pacedmindFrame) return;
 +  try {
 +    const stored: unknown = JSON.parse(
 +      window.localStorage.getItem(PACEDMIND_SIDEBAR_KEY) ?? "null",
@@ -6269,12 +6864,12 @@ index 0000000000..c43a9d16f8
 + * server on its own (the Execute page's frame does that).
 + */
 +export const isPacedMindSettings =
-+  isPacedMind &&
++  !!pacedmindFrame &&
 +  typeof window !== "undefined" &&
 +  new URLSearchParams(window.location.search).get("embed") === "settings";
 +
 +function tellPacedMind(message: Record<string, unknown>): void {
-+  if (!isPacedMind || window.parent === window) return;
++  if (!pacedmindFrame || window.parent === window) return;
 +  window.parent.postMessage({ ...message }, window.location.origin);
 +}
 +
@@ -6303,7 +6898,7 @@ index 0000000000..c43a9d16f8
 + * or hiding them); null in a browser and in apps built before them.
 + */
 +export function pacedmindTaskNotes(): PacedMindNotesBridge | null {
-+  if (!isPacedMind) return null;
++  if (!pacedmindFrame) return null;
 +  try {
 +    const desktop = (window.parent as unknown as { pacedMindDesktop?: PacedMindNotesBridge })
 +      .pacedMindDesktop;
@@ -6372,7 +6967,7 @@ index 0000000000..c43a9d16f8
 +  subscribe: (onChange: () => void) => () => void;
 +  location: { pathname: string; search: string; hash: string };
 +}): void {
-+  if (!isPacedMind) return;
++  if (!pacedmindFrame) return;
 +  const href = () => {
 +    const { pathname, search, hash } = history.location;
 +    return `${pathname}${search}${hash ? (hash.startsWith("#") ? hash : `#${hash}`) : ""}`;
@@ -6407,14 +7002,14 @@ index 0000000000..c43a9d16f8
 +  });
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index 19c69c8c07..8e9dc2ded4 100644
+index 19c69c8c07..61b4de6c32 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
 @@ -15,6 +15,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
  
  import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
  import { AppSidebarLayout } from "../components/AppSidebarLayout";
-+import { isPacedMindSettings } from "../pacedmind";
++import { isPacedMindPhone, isPacedMindSettings } from "../pacedmind";
  import { CommandPalette } from "../components/CommandPalette";
  import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
  import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
@@ -6423,7 +7018,7 @@ index 19c69c8c07..8e9dc2ded4 100644
      <CommandPalette>
        {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
 -      <AppSidebarLayout showSidebar={!isWelcome}>
-+      <AppSidebarLayout showSidebar={!isWelcome && !isPacedMindSettings}>
++      <AppSidebarLayout showSidebar={!isWelcome && !isPacedMindSettings && !isPacedMindPhone}>
          <Outlet />
        </AppSidebarLayout>
      </CommandPalette>
@@ -6449,20 +7044,56 @@ index 19c69c8c07..8e9dc2ded4 100644
    return (
      <>
        <ChatGptWelcomeCoordinator />
+@@ -218,7 +236,8 @@ function RootRouteBranch() {
+         </>
+       ) : (
+         <FirstRunGate
+-          enabled={primaryEnvironmentAuthenticated}
++          // PacedMind: a computer is set up on itself, never from a phone that opened its Execute.
++          enabled={primaryEnvironmentAuthenticated && !isPacedMindPhone}
+           hostedStatic={authGateState.status === "hosted-static"}
+         >
+           {appHosts}
 diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
-index b511be0fa9..ef5e37a65c 100644
+index b511be0fa9..e342009532 100644
 --- a/apps/web/src/routes/_chat.index.tsx
 +++ b/apps/web/src/routes/_chat.index.tsx
-@@ -13,6 +13,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
+@@ -13,6 +13,9 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
  import { SidebarInset } from "../components/ui/sidebar";
  import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
  import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 +import { useScratchProject } from "../hooks/useScratchProject";
-+import { isPacedMind } from "../pacedmind";
++import { isPacedMind, isPacedMindPhone } from "../pacedmind";
++import { PacedMindSidebar } from "../components/sidebar/PacedMindSidebar";
  import {
    readProject,
    useAllEnvironmentShellsBootstrapped,
-@@ -38,6 +40,7 @@ function IndexDraftLanding() {
+@@ -30,14 +33,32 @@ function ChatIndexRouteView() {
+     if (environments.length === 0) return <HostedEmptyState />;
+   }
+ 
++  // On a phone the home is the thread list itself (no sidebar to slide in): a thread opens over it, with a way back.
++  if (isPacedMindPhone) return <PhoneThreadList />;
+   return <IndexDraftLanding />;
+ }
+ 
++function PhoneThreadList() {
++  return (
++    <SidebarInset
++      {...workspaceAreaProps("sidebar", 0, "Threads")}
++      role="navigation"
++      aria-label="Threads"
++      className="h-dvh min-h-0 overflow-hidden overscroll-y-none bg-sidebar text-sidebar-foreground"
++    >
++      <div className="flex h-full min-h-0 flex-col" data-sidebar="sidebar">
++        <PacedMindSidebar />
++      </div>
++    </SidebarInset>
++  );
++}
++
+ function IndexDraftLanding() {
+   const projects = useProjects();
    const threads = useVisibleThreadShells();
    const bootstrapped = useAllEnvironmentShellsBootstrapped();
    const handleNewThread = useNewThreadHandler();
@@ -6470,7 +7101,7 @@ index b511be0fa9..ef5e37a65c 100644
    const router = useRouter();
    // Read at effect time; this page can stay mounted while the router is already navigating away.
    const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
-@@ -51,11 +54,38 @@ function IndexDraftLanding() {
+@@ -51,11 +72,38 @@ function IndexDraftLanding() {
        "updated_at",
      )[0] ?? null;
    const attempt = startState.retryRequest;
@@ -6510,7 +7141,7 @@ index b511be0fa9..ef5e37a65c 100644
        return;
      }
      const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
-@@ -63,18 +93,10 @@ function IndexDraftLanding() {
+@@ -63,18 +111,10 @@ function IndexDraftLanding() {
        return;
      }
      startedAttemptRef.current = attempt;
@@ -6601,24 +7232,52 @@ index ad04d04d29..f759e27ff5 100644
      if (
        context.authGateState.status !== "authenticated" &&
        context.authGateState.status !== "hosted-static"
+diff --git a/apps/web/src/routes/welcome.tsx b/apps/web/src/routes/welcome.tsx
+index 5fbb52359a..cbd6cea98d 100644
+--- a/apps/web/src/routes/welcome.tsx
++++ b/apps/web/src/routes/welcome.tsx
+@@ -8,6 +8,7 @@ import { NoProjectsHero } from "../components/NoProjectsHero";
+ import { WelcomePage } from "../components/onboarding/WelcomePage";
+ import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+ import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
++import { isPacedMindPhone } from "../pacedmind";
+ 
+ const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
+ 
+@@ -17,6 +18,8 @@ export const Route = createFileRoute("/welcome")({
+     if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
+       throw redirect({ to: "/pair", replace: true });
+     }
++    // PacedMind: a computer is set up on itself, never from a phone that opened its Execute.
++    if (isPacedMindPhone) throw redirect({ to: "/", replace: true });
+   },
+   component: WelcomeRouteView,
+ });
 diff --git a/apps/web/src/vite-env.d.ts b/apps/web/src/vite-env.d.ts
-index 63f7cca9cb..4de6d5a1de 100644
+index 63f7cca9cb..24c8d87f62 100644
 --- a/apps/web/src/vite-env.d.ts
 +++ b/apps/web/src/vite-env.d.ts
-@@ -26,6 +26,16 @@ interface ImportMeta {
+@@ -26,6 +26,23 @@ interface ImportMeta {
  declare global {
    interface Window {
      desktopBridge?: DesktopBridge;
-+    /** Set by PacedMind's page before this app runs: where its T3 server is and the session to use. */
-+    __PACEDMIND__?: {
-+      readonly httpBaseUrl: string;
-+      readonly wsBaseUrl: string;
-+      readonly token: string;
-+      /** This computer's name in PacedMind, which pairing gives the computers it pairs with. */
-+      readonly computer?: string;
-+      /** The other computers' addresses this page may reach (its Content Security Policy's), as it loaded. */
-+      readonly remotes?: readonly string[];
-+    };
++    /**
++     * Set by PacedMind's page before this app runs. In its desktop window: where its T3 server is and the session to
++     * use. On your other devices (the share port, the phone app's Execute tab): only that it runs there, signed in to
++     * T3 with T3's own cookie.
++     */
++    __PACEDMIND__?:
++      | {
++          readonly phone?: undefined;
++          readonly httpBaseUrl: string;
++          readonly wsBaseUrl: string;
++          readonly token: string;
++          /** This computer's name in PacedMind, which pairing gives the computers it pairs with. */
++          readonly computer?: string;
++          /** The other computers' addresses this page may reach (its Content Security Policy's), as it loaded. */
++          readonly remotes?: readonly string[];
++        }
++      | { readonly phone: true };
      /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */
      t3dev?: {
        readonly replayScenarios: () => ReadonlyArray<string>;
