@@ -54,7 +54,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## LobeHub Icons
 
-The Codex mark in `src/components/icons.tsx` comes from [LobeHub Icons](https://github.com/lobehub/lobe-icons).
+The Codex mark in `src/components/icons.tsx` (and its copy in Execute's UI, `execute-ui/pacedmind.patch`) comes from [LobeHub Icons](https://github.com/lobehub/lobe-icons).
 
 ```
 MIT License
@@ -82,7 +82,7 @@ SOFTWARE.
 
 ## Simple Icons
 
-The Claude mark in `src/components/icons.tsx`, and the GitHub mark in `site/components/github-mark.tsx`, come from [Simple Icons](https://simpleicons.org), which dedicates its icons to the public domain (CC0 1.0).
+The Claude mark in `src/components/icons.tsx` (and its copy in Execute's UI, `execute-ui/pacedmind.patch`), and the GitHub mark in `site/components/github-mark.tsx`, come from [Simple Icons](https://simpleicons.org), which dedicates its icons to the public domain (CC0 1.0).
 
 The brand marks Settings → Computers shows next to MCP servers and connectors, in `src/components/tool-icon-paths.ts` (made by `scripts/tool-icons.mjs`), come from Simple Icons too.
 
