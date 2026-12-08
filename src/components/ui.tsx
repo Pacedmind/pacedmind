@@ -189,6 +189,13 @@ export function Toaster() {
   );
 }
 
+/**
+ * Whether a Server Action failed with an error whose message the server took out: in the installed app (a
+ * production build) the window gets only React's "Minified React error #441", which reads as gibberish. The
+ * server log has the real message.
+ */
+const hiddenServerError = (e: Error) => /^Minified React error #441\b/.test(e.message);
+
 /** Runs a server action in a transition and shows its message or error as a toast. */
 export function useAction() {
   const tx = useTranslation();
@@ -201,7 +208,7 @@ export function useAction() {
         else if (r && r.message) toast(r.message);
         else if (success) toast(success);
       } catch (e) {
-        toast(failedMessage(e instanceof Error ? e.message : tx("Something went wrong")), "error");
+        toast(failedMessage(e instanceof Error && !hiddenServerError(e) ? e.message : tx("Something went wrong")), "error");
       }
     });
   }, [tx]);

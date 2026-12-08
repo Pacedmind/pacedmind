@@ -164,6 +164,18 @@ const verified = globalThis as unknown as {
   __pacedmindRefused?: { token: string; at: number };
 };
 
+/**
+ * Why Auth didn't answer, for the server log: the error's kind, status and message, never a token. Every action
+ * then fails with NotSignedIn, whose message the window doesn't get (a production build hides it), so this line
+ * is what says whether it was the network, a refused session or Auth itself.
+ */
+function noteAuthFailure(what: string, e: unknown) {
+  const err = (e ?? {}) as { name?: unknown; status?: unknown; code?: unknown; message?: unknown };
+  const parts = [err.name, err.status, err.code].filter((v) => typeof v === "string" || typeof v === "number");
+  const message = typeof err.message === "string" ? err.message.slice(0, 300) : String(e).slice(0, 300);
+  console.error(`[organizer] ${what}: ${[...parts, message].join(" · ")}`);
+}
+
 /** Auth's user for the desktop session's token; `fresh` always asks. Null when Auth refused or couldn't answer. */
 async function verifiedUser(client: SupabaseClient, token: string, fresh: boolean): Promise<User | null> {
   const known = verified.__pacedmindVerified;
@@ -174,7 +186,13 @@ async function verifiedUser(client: SupabaseClient, token: string, fresh: boolea
   if (!fresh && asking?.token === token) return asking.user;
   const entry: Asking = {
     token,
-    user: client.auth.getUser(token).then(({ data, error }) => (error ? null : data.user ?? null), () => null),
+    user: client.auth.getUser(token).then(({ data, error }) => {
+      if (error) noteAuthFailure("Auth didn't confirm the sign-in", error);
+      return error ? null : data.user ?? null;
+    }, (e) => {
+      noteAuthFailure("Auth couldn't be asked about the sign-in", e);
+      return null;
+    }),
   };
   verified.__pacedmindVerifying = entry;
   const user = await entry.user;
@@ -216,7 +234,10 @@ async function loadAuthState(fresh: boolean): Promise<AuthState | null> {
     const { data, error } = await client.auth.getSession();
     // null means the local, no-account store throughout the server. A failed refresh or a
     // temporarily unreachable Auth server must never switch a Cloud account into that mode.
-    if (error) throw new NotSignedIn("Couldn't verify your PacedMind sign-in. Try again in a moment, or sign out.");
+    if (error) {
+      noteAuthFailure("The sign-in couldn't be refreshed", error);
+      throw new NotSignedIn("Couldn't verify your PacedMind sign-in. Try again in a moment, or sign out.");
+    }
     if (!data.session) return null;
     claims = decodeClaims(data.session.access_token);
     if (!claims || typeof claims.sub !== "string" || typeof claims.session_id !== "string" || !claims.session_id) {
