@@ -93,12 +93,54 @@ function executeOrigin(value) {
   }
 }
 
+/*
+ * The pairing code a computer shows (Devices → Show pairing code, or Settings → General → Execute → Pair a computer):
+ * its private address and Execute's port, then T3's one-time code, as src/lib/pair-code.ts writes it. Kept in step
+ * with that file: the same alphabet, ranges and widths.
+ */
+const PAIR_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const PAIR_SECRET = 12;
+const PAIR_RANGES = [
+  { net: [100, 64, 0, 0], bits: 22 },
+  { net: [192, 168, 0, 0], bits: 16 },
+  { net: [10, 0, 0, 0], bits: 24 },
+  { net: [172, 16, 0, 0], bits: 20 },
+].map((r) => ({ net: r.net.reduce((n, p) => n * 256 + p, 0), bits: r.bits }));
+
+/** What a pairing code says (spaces, dashes and case don't matter): address, port and T3's code; null otherwise. */
+function readPairCode(text) {
+  const code = String(text).toUpperCase().replace(/[\s-]/g, "");
+  if (!new RegExp(`^[${PAIR_ALPHABET}]+$`).test(code) || code.length <= PAIR_SECRET) return null;
+  const head = code.slice(0, -PAIR_SECRET);
+  let value = 0;
+  for (const c of head) value = value * 32 + PAIR_ALPHABET.indexOf(c);
+  const range = PAIR_RANGES[value % 4];
+  if (head.length !== Math.ceil((range.bits + 18) / 5)) return null;
+  const rest = Math.floor(value / 4);
+  const port = rest % 65536;
+  const host = Math.floor(rest / 65536);
+  if (port < 1 || host >= 2 ** range.bits) return null;
+  let ip = range.net + host;
+  const parts = [];
+  for (let i = 0; i < 4; i++) {
+    parts.unshift(ip % 256);
+    ip = Math.floor(ip / 256);
+  }
+  return { address: parts.join("."), port, secret: code.slice(-PAIR_SECRET) };
+}
+
 /**
- * The pairing link a computer shows (http://192.168.1.5:3999/pair#token=CODE): its Execute origin and the page that
- * pairs this phone with it once (T3 trades the one-time code for a session cookie in the Execute view). Null for
- * anything else, so a pasted link can't send the view anywhere but a computer's pairing page.
+ * What pairs this phone with a computer's Execute: the code that computer shows, or its older pairing link
+ * (http://192.168.1.5:3999/pair#token=CODE). Gives its Execute origin and the page that pairs this phone with it once
+ * (T3 trades the one-time code for a session cookie in the Execute view). Null for anything else, so what's pasted
+ * can't send the view anywhere but a computer's pairing page.
  */
 function executePairing(value) {
+  const code = readPairCode(value);
+  if (code) {
+    const origin = executeOrigin(`http://${code.address}:${code.port}`);
+    return origin ? { origin, url: `${origin}/pair#token=${encodeURIComponent(code.secret)}` } : null;
+  }
   try {
     const url = new URL(String(value).trim());
     const origin = executeOrigin(url.href);
@@ -126,4 +168,4 @@ function executeNavigation(value, paired) {
   }
 }
 
-module.exports = { validateOrigin, devOrigin, navigationDecision, shareableUrl, nativeCallbackUrl, isPrivateIPv4, executeOrigin, executePairing, executeNavigation };
+module.exports = { validateOrigin, devOrigin, navigationDecision, shareableUrl, nativeCallbackUrl, isPrivateIPv4, executeOrigin, readPairCode, executePairing, executeNavigation };

@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { nativeCallbackUrl, validateOrigin, devOrigin, navigationDecision, shareableUrl, executeOrigin, executePairing, executeNavigation } = require("../navigation.cjs");
+const { nativeCallbackUrl, validateOrigin, devOrigin, navigationDecision, shareableUrl, executeOrigin, readPairCode, executePairing, executeNavigation } = require("../navigation.cjs");
 const origin = "https://app.pacedmind.com";
 
 test("builds accept only a credential-free HTTPS origin", () => {
@@ -73,6 +73,21 @@ test("Execute pairs only with a computer's private address and its pairing page"
     "http://192.168.1.5:3999/pair#token=AB", "http://192.168.1.5:3999/pair#token=ABCDEF123456&next=x",
     "http://192.168.1.5:3999/pair#token=<script>", "http://172.32.0.1:3999/pair#token=ABCDEF123456", "not a link",
   ]) assert.equal(executePairing(value), null, value);
+});
+
+test("Execute pairs with the code a computer shows, as src/lib/pair-code.ts writes it", () => {
+  // Made by the desktop's pairCode(): (100.101.2.3, 4321), (192.168.1.5, 3999), (10.0.12.34, 51234), (172.20.1.2, 1024).
+  assert.deepEqual(readPairCode("LJ62SJW6ABCDEFGHJKLM"), { address: "100.101.2.3", port: 4321, secret: "ABCDEFGHJKLM" });
+  assert.deepEqual(readPairCode("243AHMX23456789ABCD"), { address: "192.168.1.5", port: 3999, secret: "23456789ABCD" });
+  assert.deepEqual(readPairCode("222SAQA6CZZZZZZZZZZZZ"), { address: "10.0.12.34", port: 51234, secret: "ZZZZZZZZZZZZ" });
+  assert.deepEqual(readPairCode("4242J625QRSTUVWXYZ23"), { address: "172.20.1.2", port: 1024, secret: "QRSTUVWXYZ23" });
+  // As shown (groups of four), pasted with spaces, dashes or in lower case.
+  assert.deepEqual(executePairing(" lj62 sjw6-abcd efgh jklm "),
+    { origin: "http://100.101.2.3:4321", url: "http://100.101.2.3:4321/pair#token=ABCDEFGHJKLM" });
+  assert.equal(executePairing("243A HMX2 3456 789A BCD").origin, "http://192.168.1.5:3999");
+  for (const value of ["", "ABCDEFGHJKLM", "LJ62SJW6ABCDEFGHJKL0", "LJ62SJWABCDEFGHJKLM", "LJ62SJW6ABCDEFGHJKLM!", "OOOOOOOOOOOOOOOOOOOO"]) {
+    assert.equal(executePairing(value), null, value);
+  }
 });
 
 test("the Execute view stays on its paired computer", () => {

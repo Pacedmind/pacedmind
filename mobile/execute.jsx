@@ -57,7 +57,7 @@ export function ExecuteView({ controls }) {
   function connect() {
     const pairing = executePairing(link);
     if (!pairing) {
-      setProblem("That isn't a pairing link from PacedMind. Copy it from Settings → General → Execute → Other computers on your computer.");
+      setProblem("That isn't a pairing code from PacedMind. On your computer, open Devices at the foot of the sidebar and choose Show pairing code.");
       return;
     }
     SecureStore.setItemAsync(EXECUTE_KEY, pairing.origin).catch(() => {});
@@ -93,20 +93,22 @@ export function ExecuteView({ controls }) {
       <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.pairing}>
         <Text accessibilityRole="header" style={styles.title}>Your agents</Text>
         <Text style={styles.message}>
-          See and start your agents&apos; threads from this phone. On your computer, open PacedMind → Settings → General → Execute,
-          turn on Other computers, make a pairing code and paste its link here. Your phone needs the same Wi-Fi, or Tailscale on both.
+          See and start your agents&apos; threads from this phone. On your computer, open Devices at the foot of PacedMind&apos;s
+          sidebar, choose Show pairing code and type it here (or Settings → General → Execute → Pair a computer). Your phone needs
+          the same Wi-Fi, or Tailscale on both.
         </Text>
         <TextInput
           value={link}
           onChangeText={(value) => { setLink(value); setProblem(null); }}
-          placeholder="http://192.168.1.5:3999/pair#token=…"
+          placeholder="Pairing code"
           placeholderTextColor={COLOR.dim}
-          autoCapitalize="none"
+          autoCapitalize="characters"
           autoCorrect={false}
-          keyboardType="url"
+          autoComplete="off"
+          spellCheck={false}
           returnKeyType="go"
           onSubmitEditing={connect}
-          accessibilityLabel="Pairing link"
+          accessibilityLabel="Pairing code"
           style={styles.input}
         />
         {problem && <Text style={styles.problem} accessibilityLiveRegion="polite">{problem}</Text>}

@@ -37,10 +37,10 @@ This requires deploying the matching hosted callback and allowing the native-mar
 
 The **Execute** tab shows the agent threads on one of your computers and starts new ones there: T3 Code's web app, served by T3's server that PacedMind runs on that computer. Sessions are those threads, so the app has no Sessions tab.
 
-1. On the computer, open PacedMind → Settings → General → Execute, turn on **Other computers**, and make a pairing code.
-2. On the phone, open **Execute** and paste the link it shows (`http://192.168.1.5:3999/pair#token=…`). The phone needs the same Wi-Fi, or Tailscale on both.
+1. On the computer, open PacedMind → **Devices** (the foot of the sidebar) → **Show pairing code**, or Settings → General → Execute → **Pair a computer**. It shows one code (`src/lib/pair-code.ts`): the computer's private address, its tailnet's when it has one, Execute's port and T3's one-time code.
+2. On the phone, open **Agents** and type that code (an older pairing link, `http://192.168.1.5:3999/pair#token=…`, works too). The phone needs the same Wi-Fi, or Tailscale on both.
 
-The app accepts only such a link to a private address (`executePairing` in `navigation.cjs`), keeps only the computer's address (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. The computer's address in the header forgets it, to pair with another. Android allows cleartext and iOS local networking for this; see SECURITY.md.
+The app accepts only such a code or link for a private address (`executePairing` and `readPairCode` in `navigation.cjs`, which reads codes as `pair-code.ts` writes them), keeps only the computer's address (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. The computer's address in the header forgets it, to pair with another. Android allows cleartext and iOS local networking for this; see SECURITY.md.
 
 `expo-secure-store` was added for this. Install it once with `npx expo install expo-secure-store` (updates `package-lock.json`) before `npm ci` works again.
 
