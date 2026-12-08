@@ -47,11 +47,18 @@ function app(): string | null {
   return process.platform === "darwin" && fs.existsSync("/Applications/Tailscale.app") ? "/Applications/Tailscale.app" : null;
 }
 
+/**
+ * The command-line tool's environment. The Mac app's binary acts as the command-line tool only in a terminal or with
+ * TAILSCALE_BE_CLI set; started from PacedMind (opened from the Dock or Finder, so no terminal) it tries to start a
+ * second copy of the app instead, which fails, and Tailscale looked off while it was connected.
+ */
+const cliEnv = (): NodeJS.ProcessEnv => ({ ...agentEnv(), TAILSCALE_BE_CLI: "1" });
+
 function run(args: string[], timeout = 8_000): Promise<{ code: number; stdout: string; stderr: string }> {
   const file = cli();
   if (!file) return Promise.resolve({ code: -1, stdout: "", stderr: "Tailscale isn't installed on this computer." });
   return new Promise((resolve) => {
-    execFile(/* turbopackIgnore: true */ file, args, { timeout, windowsHide: true, env: agentEnv(), encoding: "utf8", maxBuffer: 4 << 20 },
+    execFile(/* turbopackIgnore: true */ file, args, { timeout, windowsHide: true, env: cliEnv(), encoding: "utf8", maxBuffer: 4 << 20 },
       (err, stdout, stderr) => resolve({
         code: err ? (typeof err.code === "number" ? err.code : -1) : 0, stdout: String(stdout), stderr: String(stderr || (err?.message ?? "")),
       }));
@@ -162,7 +169,7 @@ export async function tailscaleUp(): Promise<{ ok: true; signIn: string | null }
     };
     let child;
     try {
-      child = spawn(/* turbopackIgnore: true */ file, ["up"], { windowsHide: true, env: agentEnv(), stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(/* turbopackIgnore: true */ file, ["up"], { windowsHide: true, env: cliEnv(), stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       settle({ ok: false, error: e instanceof Error ? e.message : String(e) });
       return;
