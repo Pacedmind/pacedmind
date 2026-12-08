@@ -8,7 +8,7 @@ import { WebView } from "react-native-webview";
 import { devOrigin, nativeCallbackUrl, navigationDecision, validateOrigin } from "./navigation.cjs";
 import { SignedOut, cacheHome, cachedHome, createApi, forgetAll } from "./api";
 import { BlurTargetView, BlurView } from "expo-blur";
-import { COLOR, ICON, Icon, SPRING, TAB_H, useReducedMotion } from "./theme";
+import { COLOR, ICON, Icon, SPRING, TAB_H, haptic, useReducedMotion } from "./theme";
 import { Home } from "./home";
 import { MAX_PINS, More, PAGES } from "./more";
 import { HARDENED, WebPage } from "./web";
@@ -20,6 +20,7 @@ import { Opening } from "./opening";
 import { TaskScreen } from "./task";
 import { CalendarScreen } from "./calendar";
 import { TimelineScreen } from "./timeline";
+import { LockProvider, useLockOffer } from "./lock";
 
 // A development build (Metro) may use the hosted app running on the developer's computer, over USB (adb reverse).
 const origin = (__DEV__ && devOrigin(process.env.EXPO_PUBLIC_PACEDMIND_DEV_ORIGIN)) || validateOrigin(Constants.expoConfig.extra.origin);
@@ -68,6 +69,8 @@ function Companion() {
   const [opening, setOpening] = useState(true);
   const endOpening = useCallback(() => setOpening(false), []);
   const intro = opening && <Opening ready={home !== null || error !== null || signedOut} onDone={endOpening} />;
+  // Signed in and Home there: the fingerprint lock is offered once (lock.jsx).
+  useLockOffer(!opening && !signedOut && home !== null, ask);
 
   const signOut = useCallback(() => {
     forgetAll();
@@ -188,6 +191,7 @@ function Companion() {
   }
 
   function hold(p) {
+    haptic.hold();
     const pinned = pins.includes(p.id);
     const save = (next) => {
       setPins(next);
@@ -206,6 +210,7 @@ function Companion() {
   function agentsMenu() {
     const { reload, switchComputer, forget, host } = execute.current;
     if (!reload) return;
+    haptic.hold();
     ask({
       title: "Execute",
       message: `Using ${host}`,
@@ -285,7 +290,10 @@ function Companion() {
               const selected = tab === id;
               const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
               return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
-                onPress={() => select(id)} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
+                onPress={() => {
+                  if (!selected) haptic.select();
+                  select(id);
+                }} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
                 android_ripple={{ color: COLOR.ctl, borderless: true, radius: 32 }} style={styles.tab}>
                 <View>
                   <Icon d={icon} size={23} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2.1 : 1.8} />
@@ -320,7 +328,14 @@ function Companion() {
 }
 
 export default function App() {
-  return <SafeAreaProvider><SheetProvider><ExecuteProvider api={api}><Companion /></ExecuteProvider></SheetProvider></SafeAreaProvider>;
+  return (
+    <SafeAreaProvider>
+      {/* Outermost after the insets: its lock screen covers the whole app, and the sheets step aside while locked. */}
+      <LockProvider>
+        <SheetProvider><ExecuteProvider api={api}><Companion /></ExecuteProvider></SheetProvider>
+      </LockProvider>
+    </SafeAreaProvider>
+  );
 }
 
 const styles = StyleSheet.create({

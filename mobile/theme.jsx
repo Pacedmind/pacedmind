@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Vibration, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Platform, View } from "react-native";
+import * as Haptics from "expo-haptics";
 import Svg, { Path } from "react-native-svg";
 
 /**
@@ -80,8 +81,35 @@ export function animateLayout() {
   });
 }
 
-/** A short tick under the finger for a change you made (checking a task off, sending). */
-export const tick = () => Vibration.vibrate(12);
+const A = Haptics.AndroidHaptics;
+const { ImpactFeedbackStyle: IMPACT, NotificationFeedbackType: NOTICE } = Haptics;
+
+/**
+ * One feel: on Android the system's own touch feedback (`type`, which follows the phone's setting; `older` on a phone
+ * too old for it), on iOS the Taptic Engine's (`play`). A phone that can't does nothing.
+ */
+const feel = (type, older, play) => () => {
+  const played = Platform.OS === "android"
+    ? Haptics.performAndroidHapticsAsync(type).catch(() => older && Haptics.performAndroidHapticsAsync(older))
+    : play();
+  played.catch(() => {});
+};
+
+/** What you feel under the finger, named by what happened. */
+export const haptic = {
+  /** A choice changed: a tab, a chip, a day, cards or list. */
+  select: feel(A.Segment_Tick, A.Clock_Tick, () => Haptics.selectionAsync()),
+  /** A card dragged far enough that letting go acts. */
+  edge: feel(A.Clock_Tick, null, () => Haptics.impactAsync(IMPACT.Light)),
+  /** A card flung away: to tomorrow, or to its agent. */
+  firm: feel(A.Context_Click, null, () => Haptics.impactAsync(IMPACT.Medium)),
+  /** A long press that opens something. */
+  hold: feel(A.Long_Press, null, () => Haptics.impactAsync(IMPACT.Medium)),
+  /** Something you did took: done, added, sent, started, paired, unlocked. */
+  success: feel(A.Confirm, A.Virtual_Key, () => Haptics.notificationAsync(NOTICE.Success)),
+  /** Something you did failed and was put back. */
+  warning: feel(A.Reject, A.Long_Press, () => Haptics.notificationAsync(NOTICE.Warning)),
+};
 
 /** Springs back from small: something you tapped took. `pop()` plays it. */
 export function usePop() {
@@ -128,6 +156,7 @@ export const ICON = {
   cards: "M6 3.5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2z M7 21h10",
   later: "M4 12h13 M13 7l5 5-5 5 M21 5v14",
   pin: "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z",
+  lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
 };
 
 export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8 }) {

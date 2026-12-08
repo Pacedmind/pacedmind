@@ -47,6 +47,17 @@ export function Opening({ ready, onDone }) {
   );
 }
 
+/** PacedMind's mark drawn whole, still: the lock screen's (lock.jsx). */
+export function Emblem({ size = 120, color = COLOR.ink }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 256 256">
+      <Circle cx={128} cy={128} r={48} fill="none" stroke={color} strokeWidth={16.8} />
+      <Path d="M80 128V248" stroke={color} strokeWidth={16.8} />
+      <Path d="M176 128V8" stroke={color} strokeWidth={16.8} />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
   cover: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg, alignItems: "center", justifyContent: "center", zIndex: 10, elevation: 10 },
 });

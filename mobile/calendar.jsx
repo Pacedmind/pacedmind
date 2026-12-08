@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, FadeIn, ICON, Icon, SNAP, SkeletonRows, TAB_H, TYPE, useReducedMotion } from "./theme";
+import { COLOR, FadeIn, ICON, Icon, SNAP, SkeletonRows, TAB_H, TYPE, haptic, useReducedMotion } from "./theme";
 import { TaskRow, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { styles as web } from "./web";
@@ -39,6 +39,7 @@ function useSwipe(onNext, onPrevious) {
         return;
       }
       const sign = g.dx < 0 ? -1 : 1;
+      haptic.select();
       Animated.timing(x, { toValue: sign * width * 0.35, duration: 90, useNativeDriver: true }).start(() => {
         (sign < 0 ? handlers.current.onNext : handlers.current.onPrevious)();
         x.setValue(-sign * width * 0.25);
@@ -90,6 +91,11 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
 
   const [stripX, stripHandlers] = useSwipe(() => setDay((d) => addDays(d, 7)), () => setDay((d) => addDays(d, -7)));
   const [dayX, dayHandlers] = useSwipe(() => setDay((d) => addDays(d, 1)), () => setDay((d) => addDays(d, -1)));
+  /** Shows another day, with a tick as it changes (a swipe ticks in useSwipe). */
+  const pick = (d) => {
+    if (d !== day) haptic.select();
+    setDay(d);
+  };
 
   const data = weeks[week];
   const shown = data?.days.find((d) => d.date === day);
@@ -118,7 +124,10 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
     } catch (e) {
       flip(task.done);
       if (e instanceof SignedOut) onSignedOut?.();
-      else note(e.message);
+      else {
+        haptic.warning();
+        note(e.message);
+      }
     }
   }
 
@@ -130,7 +139,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
           <Icon d={ICON.back} color={COLOR.fg} size={24} />
         </Pressable> : <View style={web.headerButton} />}
         <Text accessibilityRole="header" numberOfLines={1} style={web.headerTitle}>{month}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setDay(today)} hitSlop={8} style={styles.todayButton}>
+        <Pressable accessibilityRole="button" onPress={() => pick(today)} hitSlop={8} style={styles.todayButton}>
           <Text style={[styles.todayText, day === today && styles.todayOff]}>Today</Text>
         </Pressable>
       </View>
@@ -142,7 +151,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
           return (
             <Pressable key={d} accessibilityRole="button" accessibilityState={{ selected }}
               accessibilityLabel={parse(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
-              onPress={() => setDay(d)} style={styles.cell}>
+              onPress={() => pick(d)} style={styles.cell}>
               <Text style={[styles.letter, selected && styles.letterOn]}>{letter}</Text>
               <View style={[styles.num, selected && styles.numOn, !selected && d === today && styles.numToday]}>
                 <Text style={[styles.numText, selected && styles.numTextOn, !selected && d === today && styles.numTextToday]}>{parse(d).getDate()}</Text>

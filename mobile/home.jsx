@@ -3,7 +3,7 @@ import { ActivityIndicator, Animated, Platform, Pressable, RefreshControl, Scrol
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode } from "./api";
 import { CODE_INPUT, useExecute } from "./handoff";
-import { AGENT, COLOR, ICON, Icon, SkeletonRows, TAB_H, TYPE, animateLayout, tick, usePop } from "./theme";
+import { AGENT, COLOR, ICON, Icon, SkeletonRows, TAB_H, TYPE, animateLayout, haptic, usePop } from "./theme";
 import { EventRow, Section, TaskRow, markDone } from "./tasks";
 import { useSheet } from "./sheet";
 import { Deck } from "./deck";
@@ -49,6 +49,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
   }, []);
 
   function switchView(next) {
+    haptic.select();
     animateLayout();
     setView(next);
     SecureStore.setItemAsync(VIEW_KEY, next).catch(() => {});
@@ -67,14 +68,16 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
       // A repeating task came back on its next date.
       if (again) onRefresh();
     } catch (e) {
+      haptic.warning();
       animateLayout();
       onChange((h) => markDone(h, task.id, task.done));
       note(`Couldn't change the task. ${e.message}`);
     }
   }
 
+  /** Done from the hold sheet. A card swiped right is done through `toggle`: the deck already gave the haptic. */
   function done(task) {
-    tick();
+    haptic.success();
     toggle(task);
   }
 
@@ -85,6 +88,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
       await api.tomorrow(task.id);
       note("Moved to tomorrow.");
     } catch (e) {
+      haptic.warning();
       note(`Couldn't move it. ${e.message}`);
       onRefresh();
     }
@@ -105,6 +109,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
 
   /** Everything a card does, in a sheet (holding it). */
   function hold(task) {
+    haptic.hold();
     ask({
       title: task.title,
       message: task.project ?? undefined,
@@ -131,7 +136,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
     setSending(true);
     try {
       await api.add(value);
-      tick();
+      haptic.success();
       animateLayout();
       await onRefresh();
     } catch (e) {
@@ -149,7 +154,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
       for (;;) {
         try {
           const { message } = await api.answer(question.id, value, code);
-          tick();
+          haptic.success();
           animateLayout();
           onChange((h) => h && { ...h, asks: h.asks.filter((a) => a.id !== question.id) });
           note(message ?? "Sent.");
@@ -276,7 +281,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
 
         {view === "cards" && home && (cards.length > 0
           ? <View style={styles.deck}>
-            <Deck tasks={cards} onDone={done} onTomorrow={tomorrow} onChoose={execute.choose} onRun={run} onHold={hold} onDrag={setLocked}
+            <Deck tasks={cards} onDone={toggle} onTomorrow={tomorrow} onChoose={execute.choose} onRun={run} onHold={hold} onDrag={setLocked}
               onOpen={(t) => onOpen(t.href, t.key, t)} />
           </View>
           : home.sections.length > 0 && <View style={styles.empty}>

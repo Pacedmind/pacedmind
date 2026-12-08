@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TAB_H, TYPE } from "./theme";
+import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TAB_H, TYPE, haptic } from "./theme";
 import { TaskRow, shortDate } from "./tasks";
 import { useSheet } from "./sheet";
 import { styles as web } from "./web";
@@ -62,7 +62,10 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, acti
     } catch (e) {
       flip(task.done);
       if (e instanceof SignedOut) onSignedOut?.();
-      else note(e.message);
+      else {
+        haptic.warning();
+        note(e.message);
+      }
     }
   }
 

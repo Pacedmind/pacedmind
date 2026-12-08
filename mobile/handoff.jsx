@@ -3,8 +3,9 @@ import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWind
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode, SignedOut } from "./api";
-import { AGENT, COLOR, SPRING, Skeleton, animateLayout, tick, useReducedMotion } from "./theme";
+import { AGENT, COLOR, SPRING, Skeleton, animateLayout, haptic, useReducedMotion } from "./theme";
 import { useSheet } from "./sheet";
+import { useLock } from "./lock";
 
 export const CODE_INPUT = { placeholder: "6-digit code", keyboardType: "number-pad", maxLength: 6 };
 
@@ -57,6 +58,7 @@ function fit(options, pick) {
 
 export function ExecuteProvider({ api, children }) {
   const { askText, note } = useSheet();
+  const { locked } = useLock();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -120,9 +122,9 @@ export function ExecuteProvider({ api, children }) {
     resolve?.(choice);
   }
 
+  // No haptic here: Home's card gives a firm one as it flies, and `start` a success once the session went.
   function go() {
     if (!pick?.deviceId) return;
-    tick();
     const saved = last.current ?? {};
     last.current = { deviceId: pick.deviceId, agent: pick.agent, models: { ...saved.models, [pick.agent]: { model: pick.model, effort: pick.effort } } };
     SecureStore.setItemAsync(LAST_KEY, JSON.stringify(last.current)).catch(() => {});
@@ -135,7 +137,7 @@ export function ExecuteProvider({ api, children }) {
       for (;;) {
         try {
           const { message } = await api.start(t.id, { ...choice, code });
-          tick();
+          haptic.success();
           note(message ?? "Sent.");
           return true;
         } catch (e) {
@@ -151,7 +153,11 @@ export function ExecuteProvider({ api, children }) {
       }
     } catch (e) {
       if (e instanceof SignedOut) onSignedOut?.();
-      else note(e.message);
+      else {
+        // The callers put the task back as it was.
+        haptic.warning();
+        note(e.message);
+      }
       return false;
     }
   }, [api, askText, note]);
@@ -165,6 +171,7 @@ export function ExecuteProvider({ api, children }) {
   const shownModels = allModels || listed.length <= FIRST_MODELS + 1 ? listed
     : listed.filter((m, i) => i < FIRST_MODELS || m.id === pick?.model);
   const change = (next) => {
+    if (Object.keys(next).some((k) => next[k] !== pick?.[k])) haptic.select();
     animateLayout();
     setPick((p) => fit(options, { ...p, ...next }));
   };
@@ -176,6 +183,7 @@ export function ExecuteProvider({ api, children }) {
   };
   const pickAgent = (agent) => {
     const saved = last.current?.models?.[agent];
+    if (agent !== pick?.agent) haptic.select();
     animateLayout();
     setAllModels(false);
     setPick((p) => fit(options, { ...p, agent, model: saved?.model ?? null, effort: saved?.effort ?? null }));
@@ -184,7 +192,8 @@ export function ExecuteProvider({ api, children }) {
   return (
     <Context.Provider value={value}>
       {children}
-      <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => close(null)}>
+      {/* A window of its own over the app: it steps aside while the app is locked (lock.jsx), and comes back as it was. */}
+      <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => close(null)}>
         <View style={styles.modal}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => close(null)} />
           <Animated.View accessibilityViewIsModal style={[styles.panel, { paddingBottom: insets.bottom + 12, maxHeight: height * 0.88,

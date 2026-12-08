@@ -4,7 +4,7 @@ import { getRandomBytes } from "expo-crypto";
 import { NeedsCode, SignedOut, cache, cached } from "./api";
 import { pairKey, unseal } from "./pairing-crypto.cjs";
 import { pairUrl, sealedPairing } from "./navigation.cjs";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TYPE, animateLayout, tick } from "./theme";
+import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TYPE, animateLayout, haptic } from "./theme";
 import { useSheet } from "./sheet";
 
 const POLL_MS = 1500;
@@ -151,7 +151,7 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
       show({ computer, state: "opening" });
       const ok = await Promise.all(found.origins.map(reaches));
       const at = found.origins[ok.indexOf(true)] ?? found.origins[0];
-      tick();
+      haptic.success();
       cancelled.current = null;
       show(null);
       onPaired(at, pairUrl(at, found.code), computer.name, computer.id);

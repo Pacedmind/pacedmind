@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Animated, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { AGENT, COLOR, ICON, Icon, SNAP, SPRING, TYPE, useReducedMotion } from "./theme";
+import { AGENT, COLOR, ICON, Icon, SNAP, SPRING, TYPE, haptic, useReducedMotion } from "./theme";
 import { shortDate, timeOf } from "./tasks";
 
 /** How far a card goes before letting go of it acts, and how fast a flick may be instead. */
@@ -16,6 +16,13 @@ const SMALLER = [1, 0.94, 0.88, 0.83];
 /** Cards behind stay opaque (nothing shows through the one in front) and darken instead; the fourth fades out. */
 const SHOWN = [1, 1, 1, 0];
 const DARKER = [0, 0.4, 0.65, 0.8];
+
+/** Where a drag would send the card if let go now, by distance alone (`right`, `left`, `up`), or null. */
+function zoneOf(g) {
+  const up = -g.dy > Math.abs(g.dx);
+  if (up) return -g.dy > FAR ? "up" : null;
+  return g.dx > FAR ? "right" : g.dx < -FAR ? "left" : null;
+}
 
 /** The line above a card's title: why it's on today's list. */
 function why(task) {
@@ -43,6 +50,8 @@ export function Deck({ tasks, onDone, onTomorrow, onChoose, onRun, onOpen, onHol
   const top = cards[0];
   const now = useRef({});
   now.current = { top, busy: leaving !== null };
+  // Where the drag is now (zoneOf), so crossing into a zone ticks once.
+  const zone = useRef(null);
 
   // After a card left: the one now in front takes its place from where it sat behind, and the drag starts over. Before
   // the frame is drawn, so the card that left never shows back in the middle.
@@ -57,7 +66,8 @@ export function Deck({ tasks, onDone, onTomorrow, onChoose, onRun, onOpen, onHol
    * Sends the top card away (`right` done, `left` tomorrow, `up` executed), then acts: Home takes it off its copy at
    * once, in the same update, and the next one comes up. One that comes back (the server refused) shows again. Up
    * first holds the card raised while the Execute sheet asks where and how it runs: it flies once you start, and
-   * settles back when you cancel.
+   * settles back when you cancel. The phone answers as the card goes (so `onDone` doesn't need to): done with success,
+   * tomorrow and execute with a firm knock.
    */
   async function fling(direction, velocity = 0) {
     const { top: card, busy } = now.current;
@@ -73,6 +83,8 @@ export function Deck({ tasks, onDone, onTomorrow, onChoose, onRun, onOpen, onHol
         return;
       }
     }
+    if (direction === "right") haptic.success();
+    else haptic.firm();
     const to = direction === "up" ? { x: 0, y: -height } : { x: (direction === "right" ? 1 : -1) * width * 1.3, y: 0 };
     const finish = () => {
       setLeaving(null);
@@ -87,14 +99,26 @@ export function Deck({ tasks, onDone, onTomorrow, onChoose, onRun, onOpen, onHol
     }).start(finish);
   }
 
+  const [follow] = useState(() => Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }));
   const [responder] = useState(() => PanResponder.create({
     // Sideways or upwards is the card's; downwards stays the page's (pull to refresh).
     onMoveShouldSetPanResponderCapture: (_, g) => !now.current.busy && !!now.current.top
       && ((Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy)) || (g.dy < -8 && -g.dy > Math.abs(g.dx))),
-    onPanResponderGrant: () => onDrag?.(true),
-    onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }),
+    onPanResponderGrant: () => {
+      zone.current = null;
+      onDrag?.(true);
+    },
+    // The card follows the finger, and the phone ticks each time the drag crosses into a zone where letting go acts.
+    onPanResponderMove: (e, g) => {
+      follow(e, g);
+      const next = zoneOf(g);
+      if (next === zone.current) return;
+      zone.current = next;
+      if (next) haptic.edge();
+    },
     onPanResponderTerminationRequest: () => false,
     onPanResponderRelease: (_, g) => {
+      zone.current = null;
       onDrag?.(false);
       const up = -g.dy > Math.abs(g.dx);
       if (up && (-g.dy > FAR || -g.vy > FLICK)) return fling("up", g.vy);
@@ -103,6 +127,7 @@ export function Deck({ tasks, onDone, onTomorrow, onChoose, onRun, onOpen, onHol
       Animated.spring(pan, { toValue: { x: 0, y: 0 }, ...SNAP, useNativeDriver: false }).start();
     },
     onPanResponderTerminate: () => {
+      zone.current = null;
       onDrag?.(false);
       Animated.spring(pan, { toValue: { x: 0, y: 0 }, ...SNAP, useNativeDriver: false }).start();
     },

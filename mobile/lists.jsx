@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TAB_H, TYPE } from "./theme";
+import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TAB_H, TYPE, haptic } from "./theme";
 import { EventRow, Section, TaskRow, dayTitle, markDone } from "./tasks";
 import { useSheet } from "./sheet";
 import { styles as web } from "./web";
@@ -60,6 +60,7 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
     try {
       await api.done(task.id, !task.done);
     } catch (e) {
+      haptic.warning();
       change(task.done);
       note(`Couldn't change the task. ${e.message}`);
     }

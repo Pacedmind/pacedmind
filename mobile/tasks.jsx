@@ -1,5 +1,5 @@
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
-import { COLOR, ICON, Icon, TYPE, animateLayout, tick, usePop } from "./theme";
+import { COLOR, ICON, Icon, TYPE, animateLayout, haptic, usePop } from "./theme";
 
 /** "HH:mm" from a local "YYYY-MM-DDTHH:mm", or null for a whole day. */
 export const timeOf = (value) => (value && value.length > 10 ? value.slice(11, 16) : null);
@@ -35,7 +35,7 @@ export function Section({ title, count, danger, children, first }) {
 }
 
 /**
- * A task with a circle to check it off: the circle springs and the phone ticks under your finger. The row opens the
+ * A task with a circle to check it off: the circle springs and the phone confirms under your finger. The row opens the
  * task's details. `overdue` shows its due date in muted red.
  */
 export function TaskRow({ task, overdue, onToggle, onOpen, last }) {
@@ -44,7 +44,7 @@ export function TaskRow({ task, overdue, onToggle, onOpen, last }) {
   const when = due ?? task.plannedTime;
   function toggle() {
     pop();
-    if (!task.done) tick();
+    if (!task.done) haptic.success();
     animateLayout();
     onToggle();
   }

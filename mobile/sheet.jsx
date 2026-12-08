@@ -2,16 +2,18 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { Animated, KeyboardAvoidingView, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLOR } from "./theme";
+import { useLock } from "./lock";
 
 const Context = createContext({ ask: () => {}, note: () => {}, askText: async () => null });
 
 /**
  * The app's own dialogs, in place of the system's popups. `ask({ title, message, actions })` slides a sheet up from
- * the bottom with the choices (each `{ text, onPress, primary?, destructive? }`) and always a Cancel; tapping outside
- * or Android's back cancels too (`onCancel`). With `input` (`{ placeholder, keyboardType, maxLength, multiline }`) it
- * has a box to type in, whose text each action's onPress gets. `askText(...)` is that as a promise: the text, or null
- * when cancelled (a two-factor code, an answer to an agent). `note(text)` shows a short line over the bottom of the
- * screen that goes by itself, for what went wrong or what happened.
+ * the bottom with the choices (each `{ text, onPress, primary?, destructive? }`) and always a Cancel (`cancel` names
+ * it otherwise, such as "Not now"); tapping outside or Android's back cancels too (`onCancel`). With `input`
+ * (`{ placeholder, keyboardType, maxLength, multiline }`) it has a box to type in, whose text each action's onPress
+ * gets. `askText(...)` is that as a promise: the text, or null when cancelled (a two-factor code, an answer to an
+ * agent). `note(text)` shows a short line over the bottom of the screen that goes by itself, for what went wrong or
+ * what happened.
  */
 export const useSheet = () => useContext(Context);
 
@@ -29,6 +31,7 @@ const NOTE_MS = 3500;
 
 export function SheetProvider({ children }) {
   const insets = useSafeAreaInsets();
+  const { locked } = useLock();
   // The sheet keeps its content while it fades out.
   const [sheet, setSheet] = useState(null);
   const [open, setOpen] = useState(false);
@@ -85,7 +88,8 @@ export function SheetProvider({ children }) {
           <View style={styles.toast}><Text style={styles.toastText}>{toast.text}</Text></View>
         </Animated.View>}
       </View>
-      <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => choose(null)}>
+      {/* A window of its own over the app: it steps aside while the app is locked (lock.jsx), and comes back as it was. */}
+      <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => choose(null)}>
         <KeyboardAvoidingView behavior="padding" style={styles.modal}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => choose(null)} />
           {sheet && <Animated.View accessibilityViewIsModal
@@ -120,7 +124,7 @@ export function SheetProvider({ children }) {
                 </Pressable>
               ))}
               <Pressable accessibilityRole="button" onPress={() => choose(null)} android_ripple={{ color: COLOR.ctl }} style={styles.cancel}>
-                <Text style={styles.cancelText}>Cancel</Text>
+                <Text style={styles.cancelText}>{sheet.cancel ?? "Cancel"}</Text>
               </Pressable>
             </View>
           </Animated.View>}

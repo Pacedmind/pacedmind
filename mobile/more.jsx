@@ -1,5 +1,7 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { COLOR, ICON, Icon, TAB_H } from "./theme";
+import { useLock } from "./lock";
 
 /** The planner's pages, as tiles. Up to two can be pinned to the tab bar. */
 export const PAGES = [
@@ -38,7 +40,41 @@ export function More({ inbox, pins, onOpen, onHold }) {
         })}
       </View>
       <Text style={styles.hint}>Hold a tile to pin it to the tab bar.</Text>
+      <LockRow />
     </ScrollView>
+  );
+}
+
+/**
+ * The app lock's switch (lock.jsx), on a phone with a fingerprint (or face) set up, or while it's on. Either way the
+ * phone asks for it first; the switch moves once it said yes.
+ */
+function LockRow() {
+  const { available, on, way, turnOn, turnOff } = useLock();
+  const [busy, setBusy] = useState(false);
+  if (!available && !on) return null;
+
+  async function flip() {
+    if (busy) return;
+    setBusy(true);
+    await (on ? turnOff() : turnOn());
+    setBusy(false);
+  }
+
+  return (
+    <Pressable accessibilityRole="switch" accessibilityLabel={way.label} accessibilityState={{ checked: on, busy }}
+      onPress={flip} android_ripple={{ color: COLOR.ctl }} style={styles.lock}>
+      <Icon d={ICON.lock} color={COLOR.fg2} />
+      <View style={styles.lockText}>
+        <Text numberOfLines={1} style={styles.label}>{way.label}</Text>
+        <Text style={styles.lockMeta}>PacedMind asks for it when you open the app.</Text>
+      </View>
+      {/* Shows the state only: the row takes the tap. */}
+      <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        <Switch value={on} trackColor={{ false: COLOR.lineStrong, true: COLOR.mut2 }} thumbColor={on ? COLOR.ink : COLOR.mut}
+          ios_backgroundColor={COLOR.lineStrong} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -52,4 +88,7 @@ const styles = StyleSheet.create({
   label: { color: COLOR.fg, fontSize: 16, fontWeight: "500", flexShrink: 1 },
   count: { color: COLOR.mut2, fontSize: 14, fontVariant: ["tabular-nums"] },
   hint: { color: COLOR.dim, fontSize: 13, textAlign: "center", marginTop: 24 },
+  lock: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 28, minHeight: 68, paddingVertical: 12, paddingLeft: 16, paddingRight: 12, borderRadius: 18, backgroundColor: COLOR.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.line2, overflow: "hidden" },
+  lockText: { flex: 1, gap: 3 },
+  lockMeta: { color: COLOR.mut2, fontSize: 13 },
 });

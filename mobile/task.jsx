@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Animated, BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { AGENT, COLOR, FadeIn, ICON, Icon, Skeleton, TYPE, animateLayout, tick, usePop } from "./theme";
+import { AGENT, COLOR, FadeIn, ICON, Icon, Skeleton, TYPE, animateLayout, haptic, usePop } from "./theme";
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { useExecute } from "./handoff";
@@ -68,7 +68,7 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
   async function toggle() {
     const done = !shown.done;
     pop();
-    if (done) tick();
+    if (done) haptic.success();
     setTask((t) => ({ ...(t ?? row), done }));
     try {
       const { again } = await api.done(row.id, done);
@@ -77,13 +77,16 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
     } catch (e) {
       setTask((t) => ({ ...(t ?? row), done: !done }));
       if (e instanceof SignedOut) onSignedOut?.();
-      else note(e.message);
+      else {
+        haptic.warning();
+        note(e.message);
+      }
     }
   }
 
   async function toggleSub(sub) {
     const flip = (done) => setTask((t) => t && { ...t, subtasks: t.subtasks.map((s) => (s.id === sub.id ? { ...s, done } : s)) });
-    if (!sub.done) tick();
+    if (!sub.done) haptic.success();
     animateLayout();
     flip(!sub.done);
     try {
@@ -91,7 +94,10 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
     } catch (e) {
       flip(sub.done);
       if (e instanceof SignedOut) onSignedOut?.();
-      else note(e.message);
+      else {
+        haptic.warning();
+        note(e.message);
+      }
     }
   }
 
