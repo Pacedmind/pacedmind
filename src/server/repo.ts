@@ -209,6 +209,7 @@ export const removePushSubscription = via("removePushSubscription");
 /* ---------- agents signed in to PacedMind Cloud's MCP server ---------- */
 export const listConnectedAgents = via("listConnectedAgents");
 export const disconnectAgent = via("disconnectAgent");
+export const setAgentAccess = via("setAgentAccess");
 
 /* ---------- team workspaces (PacedMind Cloud's; this computer's store has none) ---------- */
 export const currentUserId = via("currentUserId");

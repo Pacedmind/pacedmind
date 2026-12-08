@@ -26,7 +26,7 @@ import {
   ME, repeatOf, taskHref,
   type InviteInfo, type JoinableWorkspace, type MemberWebhook, type NewInvite, type WebhookEvent, type Workspace, type WorkspaceDetails,
   type WorkspaceMember, type WorkspaceRole, type ProfileAvatar,
-  type AgentId, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
+  type AgentId, type AgentScopeChoice, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
   type FolderRequest, type LaunchRequest, type Preference, type Priority, type Project, type Report, type ReportOutcome, type Session,
   type PushSubscriptionInput, type SessionAsk, type SessionEvent, type SessionStatus, type Settings, type Status, type Subtask, type Surface,
   type Task, type UpdateRequest,
@@ -1018,6 +1018,11 @@ export async function listConnectedAgents(): Promise<ConnectedAgent[]> {
 
 export async function disconnectAgent(id: string): Promise<void> {
   void id;
+  throw new Error("Agents sign in to PacedMind Cloud's MCP server with an account.");
+}
+
+export async function setAgentAccess(id: string, scope: AgentScopeChoice): Promise<void> {
+  void id; void scope;
   throw new Error("Agents sign in to PacedMind Cloud's MCP server with an account.");
 }
 

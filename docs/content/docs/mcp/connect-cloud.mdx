@@ -112,6 +112,18 @@ The sign-in opens `https://app.pacedmind.com/oauth/consent`. If the browser isn'
 
 The page asks *Allow Claude Code to use PacedMind?*, with the agent's name as the agent gives it. It shows the server the agent connects to, `app.pacedmind.com` (PacedMind Cloud), and where the sign-in is handed back to the agent: for Claude Code and Codex, an address such as `127.0.0.1:61154` or `localhost:53963` on this computer, where the agent waits only while it signs in. That address isn't the MCP server. An agent you allowed before asks *Allow this agent to use PacedMind again?*
 
+Below that, choose what the agent may do. You can change it later in [Connected agents](#connected-agents).
+
+| Choice | What the agent may do |
+|---|---|
+| **Read only** | Reads your areas, projects, tasks, calendar and sessions. It changes nothing. |
+| **Your plan** | Reads and changes your plan, and reports on its work. It never asks your computers for anything. |
+| **Your plan and computers** | Also asks your computers to start, continue or stop sessions, use folders and show task notes, and answers questions where a computer lets agents. Each computer's own settings still decide. Under **Which computers**, keep **All your computers, also those you add later**, or select **Only these** and pick them. |
+
+**Your plan and computers** is available only when you allow the agent from a sign-in with two-factor authentication that you set up before that sign-in. Otherwise it says *Needs two-factor sign-in: set it up, sign in again with your code, then connect the agent again.* The page starts with the most the agent may have: **Your plan and computers** with all of them, or **Your plan**.
+
+**Disconnect it when unused for** sets how long the agent may go without using PacedMind before it's disconnected: **30 days**, **90 days** (the default), **A year** or **Never**. While the agent is used, it stays connected: its sign-in renews itself.
+
 * **Allow** finishes a local agent's sign-in in a temporary window. Once the connection is confirmed, that window closes and PacedMind shows *Connected to PacedMind*. Return to your agent to continue; you can close the PacedMind tab or select **Open PacedMind**. Hosted clients, and browsers that block the temporary window, return to the agent's own page instead.
 * **Deny** tells the agent no. For an agent you allowed before, the page says *Not connected. You can close this tab.*
 
@@ -136,9 +148,9 @@ Other clients: add `https://app.pacedmind.com/api/mcp` as a streamable HTTP MCP 
 
 ## What agents can do on PacedMind Cloud
 
-An agent you allowed acts as you: it reads and changes areas, projects, tasks, the calendar and your [preferences](/concepts/preferences), sees your computers (`list_computers`), and reports on agent sessions with `start_task`, `report_progress` and `finish_task`.
+An agent you allowed acts as you, as far as its access goes (see [Allow the agent](#allow-the-agent)). With **Your plan**, it reads and changes areas, projects, tasks, the calendar and your [preferences](/concepts/preferences), sees your computers (`list_computers`), and reports on agent sessions with `start_task`, `report_progress` and `finish_task`. With **Read only**, it gets only the tools that read, and PacedMind refuses any change it tries with *This agent can only read your plan. You can let it make changes in PacedMind: Settings → MCP server → Connected agents.*
 
-Once you set up two-factor sign-in and reconnect the agent with it, two things it can only ask one of your computers for:
+With **Your plan and computers**, it can also ask the computers you gave it, among them for these two things:
 
 * **A new session**, with `start_session`: it goes to the computer the agent names, else the task's, else the default one. An agent never counts as having a two-factor code, so only a computer whose **Two-factor code** is off takes the request, and then that computer's **From elsewhere** setting decides: **Refuse**, **Ask me** (it waits for you there) or **Start** (at once). Where the code is on, the agent gives you a link to the task instead, where you start it with **Start** and your two-factor code, or you start it in the desktop app. See [start_session](/mcp/tools/sessions#start_session).
 * **A folder** for a project, an area or a task, with `set_folder`: the request waits up to a day for you to allow it in PacedMind on that computer, which checks the folder first. See [set_folder](/mcp/tools/computers#set_folder).
@@ -150,11 +162,16 @@ It can't:
 * attach images from files on its computer: there is no `attach_image`, and `finish_task` takes no `images`;
 * change your computers or their settings, answer for you, delete your account, or see the account's notification keys.
 
-Everything else is the same as on the desktop app's server, with 61 of its 63 [tools](/mcp/tools), the [team workspace tools](/mcp/tools/team-workspaces) included.
+Everything else is the same as on the desktop app's server, with 61 of its 63 [tools](/mcp/tools), the [team workspace tools](/mcp/tools/team-workspaces) included. An agent gets only the tools its access allows: without computers, none of `start_session`, `request_changes`, `continue_session`, `stop_session`, `move_session`, `set_folder`, `show_task_note` and `answer_question`.
 
 ## Connected agents
 
-**Settings → Connected agents** lists the agents you allowed: each with its name and *Signed in* with the date, or *Allowed, waiting for it to sign in* until its sign-in is confirmed. **Disconnect** ends every sign-in of that agent at once, after the confirmation *Disconnect Claude Code? It loses access to PacedMind at once.*; to use PacedMind again, it signs in and you allow it again.
+**Settings → MCP server → Connected agents** lists the agents you allowed: each with its name, what it may do (such as *Reads and changes your plan* or *Your plan and all your computers*), *Last used* with the date (or *Allowed, waiting for it to sign in* until its sign-in is confirmed), and how long it may go unused (such as *Disconnects after 90 days unused*).
+
+* **Change access** shows the same choices as the page where you allowed it. Select **Save**; the agent's list of tools follows within a minute, and PacedMind applies the change to its requests at once. Taking access away works from any sign-in. Giving an agent computers, or more of them, needs a sign-in with two-factor authentication you set up before that sign-in; an agent you allowed without it can't be given computers: disconnect it and allow it again.
+* **Disconnect** ends every sign-in of that agent at once, after the confirmation *Disconnect Claude Code? It loses access to PacedMind at once.*; to use PacedMind again, it signs in and you allow it again.
+
+An agent unused for longer than its limit is disconnected the same way: PacedMind stops answering it once the limit passes, and it signs in again and you allow it again. Agents connected before this choice existed keep what they could do, with 90 days.
 
 Signing out everywhere (**Settings → Account → Sign out all**) also ends every agent's sign-in.
 
@@ -162,7 +179,7 @@ Signing out everywhere (**Settings → Account → Sign out all**) also ends eve
 
 * An agent's sign-in counts only once you allowed it on PacedMind's page. Without an authenticator, that approval permits planning; it cannot control computers. When two-factor sign-in is enabled, finish it before allowing an agent. Each approval works for the one sign-in that comes of the request you allowed.
 * If another sign-in of the same agent starts in the same few minutes, as when someone who has your password tries to slip in, neither counts: both are signed out, and connecting the agent again asks you again. If that happens without a reason you know of, change your password.
-* The database itself checks every request against that approval, so a sign-in you didn't allow reads nothing, and one you disconnected stops working at once, not when its token expires.
+* The database itself checks every request against that approval and its access, so a sign-in you didn't allow reads nothing, one you disconnected stops working at once, not when its token expires, and a read-only agent or one without computers can't do more by calling PacedMind's database directly.
 * An agent's sign-in never counts as a two-factor session, even if it verified a code itself, so it can't do what needs a fresh code: resuming sessions, answering for you, or starting a session on a computer that asks for a code.
 * **Switching a computer's two-factor code off lets your agents ask it too.** An agent you connected to PacedMind Cloud, or one on another of your computers, can then ask that computer for sessions, and with **Start** they start at once, in a folder of that computer's, on a task whose text the agent may have written. Keep the code on for any computer where you wouldn't let an agent start another agent without you. See [General](/settings#general).
 * A folder an agent asks for is only a suggestion: the computer checks that it's there, shows it to you, and sets it only when you allow it. Read the path before you allow it: sessions for that project, area or task start there.

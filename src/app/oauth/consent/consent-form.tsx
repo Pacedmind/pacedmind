@@ -6,15 +6,23 @@ import { useEffect, useRef, useState, useTransition, type ReactNode } from "reac
 import { Icon } from "@/components/icons";
 import { Button, cx } from "@/components/ui";
 import { agentConnectionAction, approveAgentAction, denyAgentAction } from "./actions";
+import { AgentAccessFields, scopeReady } from "@/components/agent-access";
+import { defaultAgentScope, type AgentComputer } from "@/lib/agent-access";
+import type { AgentScopeChoice } from "@/lib/types";
 
 type Note = { text: string; error: boolean } | null;
 type Connection = { login: string; state: "waiting" | "connected" | "unconfirmed" | "ended" };
 
 /** Local agents return in a temporary window; this page stays open until their connection is confirmed. */
-export function ConsentForm({ id, held, name, local, children }: {
-  id: string; held: string | null; name: string | null; local: boolean; children: ReactNode;
+export function ConsentForm({ id, held, name, local, computerAccess, computers, children }: {
+  id: string; held: string | null; name: string | null; local: boolean;
+  /** Whether this sign-in may let the agent use computers (established two-factor sign-in). */
+  computerAccess: boolean;
+  computers: AgentComputer[];
+  children: ReactNode;
 }) {
   const tx = useTranslation();
+  const [scope, setScope] = useState<AgentScopeChoice>(() => defaultAgentScope(computerAccess));
   const [note, setNote] = useState<Note>(null);
   const [done, setDone] = useState(false);
   const [connection, setConnection] = useState<Connection | null>(null);
@@ -71,7 +79,7 @@ export function ConsentForm({ id, held, name, local, children }: {
     setNote(null);
     start(async () => {
       try {
-        const result = await approveAgentAction(id, held);
+        const result = await approveAgentAction(id, held, scope);
         if (!result.ok) {
           target?.close();
           popup.current = null;
@@ -145,6 +153,7 @@ export function ConsentForm({ id, held, name, local, children }: {
   return (
     <div className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-6">
       {children}
+      {!done && <AgentAccessFields value={scope} onChange={setScope} computers={computers} canUseComputers={computerAccess} disabled={pending} />}
       {note && (
         <p role={note.error ? "alert" : "status"}
           className={cx("rounded-md border px-3 py-2 text-[12.5px] leading-relaxed", note.error ? "border-line-strong text-fg" : "border-line2 text-fg3")}>
@@ -155,7 +164,7 @@ export function ConsentForm({ id, held, name, local, children }: {
         <div className="flex gap-2">
           <Button type="button" disabled={pending} onClick={() => run(() => denyAgentAction(id, held !== null))} className="h-9 flex-1 justify-center text-[13px]">
             {tx("Deny")}</Button>
-          <Button type="button" variant="primary" disabled={pending} onClick={allow} className="h-9 flex-1 justify-center text-[13px]">
+          <Button type="button" variant="primary" disabled={pending || !scopeReady(scope)} onClick={allow} className="h-9 flex-1 justify-center text-[13px]">
             {tx("Allow")}</Button>
         </div>
       )}

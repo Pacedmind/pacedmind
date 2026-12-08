@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { guardAction } from "@/server/guard";
 import { MODE, supabase } from "@/server/supabase";
 import { isLoopbackCallback } from "@/lib/oauth-callback";
+import { agentScopeChoice } from "@/lib/agent-access";
+import type { AgentScopeChoice } from "@/lib/types";
 
 /*
  * Approving or refusing an agent's sign-in to PacedMind Cloud's MCP server (the hosted app). An approval is the
@@ -34,14 +36,19 @@ const explain = (message: string) =>
     : message;
 
 /**
- * Allows the agent's sign-in `id`. `held`: the address Supabase gave when it approved by itself (the agent was
- * allowed before), which the page kept until you chose.
+ * Allows the agent's sign-in `id`, to do what `scope` says. `held`: the address Supabase gave when it approved by
+ * itself (the agent was allowed before), which the page kept until you chose.
  */
-export async function approveAgentAction(id: string, held: string | null): Promise<Approval> {
+export async function approveAgentAction(id: string, held: string | null, scope: AgentScopeChoice): Promise<Approval> {
   if (MODE !== "web" || !REQUEST.test(id)) return { ok: false, error: "That sign-in request isn't valid." };
   await guardAction();
+  // What the agent may do: the database checks it again, and refuses computers to a sign-in that can't give them.
+  const choice = agentScopeChoice(scope);
+  if (!choice) return { ok: false, error: "Choose what the agent may do." };
   const db = await supabase();
-  const { data, error } = await db.rpc("approve_agent_login", { request_id: id });
+  const { data, error } = await db.rpc("approve_agent_login", {
+    request_id: id, access: choice.access, computers: choice.access === "computers" ? choice.computers : null, idle_days: choice.idleDays,
+  });
   if (error) return { ok: false, error: explain(error.message) };
   const approval = data as { redirect_uri?: unknown; login?: unknown } | null;
   const redirectUri = approval?.redirect_uri;

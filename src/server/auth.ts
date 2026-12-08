@@ -4,6 +4,7 @@ import { deviceFor, principalFor, revokeSessionTokens, type Principal } from "./
 import { MODE, authState, readAuthState, runAsAgent, supabase } from "./supabase";
 import { cloudOrigin } from "./supabase-config";
 import { canUsePlanner } from "@/lib/auth-access";
+import { AGENT_ACCESS, type AgentAccess, type AgentScope } from "@/lib/types";
 
 /*
  * Who may use MCP.
@@ -15,8 +16,8 @@ import { canUsePlanner } from "@/lib/auth-access";
  *
  * In the hosted app (PacedMind Cloud's MCP server), agents signed in to the account with OAuth: Supabase Auth issues
  * their tokens, and the database answers one only once you approved that very sign-in on the consent page from a
- * two-factor session (supabase/migrations/*_agent_logins.sql). They act as you, like the owner token, without the
- * computers: they can't start sessions or answer for you.
+ * two-factor session (supabase/migrations/*_agent_logins.sql). They act as you, as far as their connection goes:
+ * read only, the plan, or also asking your computers, all or some (*_agent_scopes.sql, chosen when you allow them).
  */
 
 const bearer = (req: Request) => {
@@ -24,8 +25,11 @@ const bearer = (req: Request) => {
   return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
 };
 
-/** Who an MCP request acts for: a principal, and in the hosted app the agent's own token its queries run with. */
-export type McpCaller = { who: Principal; agentToken?: string };
+/**
+ * Who an MCP request acts for: a principal, and in the hosted app the agent's own token its queries run with and what
+ * its connection may do.
+ */
+export type McpCaller = { who: Principal; agentToken?: string; scope?: AgentScope };
 
 /** The hosted MCP server's metadata (RFC 9728), which tells an agent where to sign in. */
 export const resourceMetadataUrl = () => `${cloudOrigin()}/.well-known/oauth-protected-resource/api/mcp`;
@@ -41,9 +45,18 @@ function signInFirst(error?: string, description?: string): Response {
   });
 }
 
-// Agent sign-ins this server saw approved, so it claims each once (the database checks every query anyway).
-const g = globalThis as unknown as { __pacedmindAgentLogins?: Map<string, number> };
-const claimed = (g.__pacedmindAgentLogins ??= new Map());
+// Agent sign-ins this server saw approved, with what each may do: asked again after a minute, so a change in Settings
+// soon reaches the tools it lists (the database checks every query at once, whatever this says).
+const g = globalThis as unknown as { __pacedmindAgentScopes?: Map<string, { until: number; scope: AgentScope }> };
+const claimed = (g.__pacedmindAgentScopes ??= new Map());
+
+/** What claim_agent_scope answered, if it's an approved sign-in's. */
+function scopeOf(data: unknown): AgentScope | null {
+  const v = data && typeof data === "object" ? data as Record<string, unknown> : null;
+  if (!v || !AGENT_ACCESS.includes(v.access as AgentAccess)) return null;
+  const computers = v.computers === "all" || v.computers === "some" ? v.computers : "none";
+  return { access: v.access as AgentAccess, computers };
+}
 
 /** An agent's OAuth token for the hosted MCP server: valid, an agent's (not a browser's), and approved. */
 async function authorizeAgent(token: string): Promise<McpCaller | Response> {
@@ -54,19 +67,23 @@ async function authorizeAgent(token: string): Promise<McpCaller | Response> {
     if (!state.clientId || !state.sessionId) {
       return signInFirst("invalid_token", "Agents sign in to PacedMind with their own sign-in, not a browser's.");
     }
-    const seen = claimed.get(state.sessionId);
-    if (!seen || seen < Date.now()) {
+    let seen = claimed.get(state.sessionId);
+    if (!seen || seen.until < Date.now()) {
       const db = await supabase();
-      const { data, error } = await db.rpc("claim_agent_login");
-      if (error || data !== true) {
+      const { data, error } = await db.rpc("claim_agent_scope");
+      const scope = error ? null : scopeOf(data);
+      if (!scope) {
+        claimed.delete(state.sessionId);
         return signInFirst("invalid_token",
-          "PacedMind didn't approve this sign-in. Connect the agent again and allow it on the page that opens. " +
+          "PacedMind doesn't allow this sign-in: it wasn't approved, was disconnected, or went unused longer than its limit. " +
+          "Connect the agent again and allow it on the page that opens. " +
           "(If another sign-in of this agent started at the same moment, neither counts.)");
       }
       if (claimed.size > 10_000) claimed.clear();
-      claimed.set(state.sessionId, Date.now() + 10 * 60_000);
+      seen = { until: Date.now() + 60_000, scope };
+      claimed.set(state.sessionId, seen);
     }
-    return { who: { kind: "owner" }, agentToken: token };
+    return { who: { kind: "owner" }, agentToken: token, scope: seen.scope };
   });
 }
 

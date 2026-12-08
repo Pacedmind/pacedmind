@@ -9,7 +9,7 @@ import { computerAccessProblem } from "../computer-access";
 import { MODE } from "../supabase";
 import { SESSION_TOOLS } from "./agent-tools";
 import { recoveryWords } from "@/lib/recovery";
-import { caller } from "./principal";
+import { caller, callerScope } from "./principal";
 import { rememberHostedTool, toolMetadata, type ToolKind } from "./metadata";
 import { findAreaIcons, isAreaIcon, type AreaIcon } from "@/lib/area-icons";
 import { CloudReadOnly } from "@/lib/billing";
@@ -39,9 +39,26 @@ export function fail(message: string): never {
  */
 const NOT_HOSTED: ReadonlySet<string> = new Set(["attach_image", "ask_user"]);
 
+/** Tools that ask one of your computers for something, besides those that start or steer sessions (kind "launch"). */
+const COMPUTER_TOOLS: ReadonlySet<string> = new Set(["set_folder", "show_task_note", "answer_question"]);
+
+const usesComputers = (name: string, kind: ToolKind) => kind === "launch" || COMPUTER_TOOLS.has(name);
+
+/**
+ * Whether an agent signed in to PacedMind Cloud keeps a tool, by what its connection may do: read-only, only the tools
+ * that read; without computers, none that ask them. The database refuses the rest anyway; this keeps them out of its list.
+ */
+function inScope(name: string, kind: ToolKind): boolean {
+  const scope = callerScope();
+  if (!scope) return true;
+  if (scope.access === "read") return kind === "read";
+  return !usesComputers(name, kind) || scope.computers !== "none";
+}
+
 /**
  * Registers a tool whose handler returns text; thrown errors become MCP tool errors. A session PacedMind
- * started only gets the tools in SESSION_TOOLS: the others aren't listed for it and refuse its calls.
+ * started only gets the tools in SESSION_TOOLS: the others aren't listed for it and refuse its calls. An agent signed
+ * in to PacedMind Cloud gets the tools its connection may use (inScope).
  */
 export function tool<S extends z.ZodObject>(
   server: McpServer,
@@ -52,6 +69,7 @@ export function tool<S extends z.ZodObject>(
   const ownerOnly = !SESSION_TOOLS.has(name);
   if (ownerOnly && caller().kind === "session") return;
   if (MODE === "web" && NOT_HOSTED.has(name)) return;
+  if (!inScope(name, spec.kind)) return;
   const metadata = toolMetadata(spec.title, spec.kind, MODE === "web", spec.openWorld);
   if (MODE === "web") rememberHostedTool(server, { name, title: spec.title, description: spec.description, ...metadata });
   server.registerTool(
@@ -68,7 +86,7 @@ export function tool<S extends z.ZodObject>(
         if (ownerOnly && who.kind === "session") {
           fail(`Sessions that PacedMind started can't use ${name}. Ask the user to do it in PacedMind.`);
         }
-        if (spec.kind === "launch" || name === "set_folder" || name === "show_task_note" || name === "answer_question") {
+        if (usesComputers(name, spec.kind)) {
           const problem = await computerAccessProblem();
           if (problem) fail(problem);
         }

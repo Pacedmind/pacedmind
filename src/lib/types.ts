@@ -920,7 +920,26 @@ export function initialsOf(name: string | null | undefined, email?: string | nul
   return (one.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2) || "?").toUpperCase();
 }
 
-export interface ConnectedAgent {
+/**
+ * What an agent connected to PacedMind Cloud may do (agent_logins.access, which the database enforces): read the plan,
+ * also change it, or also ask your computers (sessions, folders, notes, answers), which only an approval made with
+ * established two-factor sign-in can.
+ */
+export type AgentAccess = "read" | "plan" | "computers";
+export const AGENT_ACCESS: readonly AgentAccess[] = ["read", "plan", "computers"];
+/** How long a connection may go unused before it ends: these, or null for never. */
+export const AGENT_IDLE_DAYS = [30, 90, 365] as const;
+
+/** What a connection may do, as you choose it (consent page, Settings). */
+export interface AgentScopeChoice {
+  access: AgentAccess;
+  /** The computers it may ask (one entry of each, by id; the database matches a computer's other sign-ins by name and system); null for all of them. Only with "computers". */
+  computers: string[] | null;
+  /** Days unused before it ends; null for never. */
+  idleDays: number | null;
+}
+
+export interface ConnectedAgent extends AgentScopeChoice {
   id: string;
   /** The name the agent registered itself with (Claude Code, Codex…): plain text, never trusted. */
   name: string;
@@ -928,6 +947,16 @@ export interface ConnectedAgent {
   approvedAt: string;
   /** When it signed in with that (ISO); null until it does, within ten minutes. */
   claimedAt: string | null;
+  /** When it last reached PacedMind's MCP server (ISO, to five minutes); null until it did. */
+  lastUsedAt: string | null;
+  /** Whether you allowed it from an established two-factor sign-in: only then can it use computers. */
+  mfa: boolean;
+}
+
+/** What a connected agent's own sign-in may do, as the hosted MCP server learns it (claim_agent_scope). */
+export interface AgentScope {
+  access: AgentAccess;
+  computers: "none" | "all" | "some";
 }
 
 export interface PushSubscriptionInput {

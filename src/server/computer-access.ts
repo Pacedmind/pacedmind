@@ -15,7 +15,7 @@ export const computerAccessProblem = cache(async (): Promise<string | null> => {
   if (error) return CANT_VERIFY;
   if (data === true) return null;
   return state.clientId
-    ? "This connection has planner access only. Set up two-factor sign-in, sign in again, then reconnect it to control computers."
+    ? "This connection can't use your computers. Let it in PacedMind: Settings → MCP server → Connected agents (a connection allowed without two-factor sign-in has to be connected again from a sign-in with your code)."
     : "To control computers after setting up two-factor sign-in, sign out and sign in again with your code.";
 });
 
