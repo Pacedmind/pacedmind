@@ -101,3 +101,15 @@ test("the Execute view stays on its paired computer", () => {
   assert.equal(executeOrigin("http://192.168.1.5:3999/path"), "http://192.168.1.5:3999");
   assert.equal(executeOrigin("http://10.0.0.1"), null);
 });
+
+test("a pairing sealed through the account gives the computer's origins, its tailnet's first", () => {
+  const { sealedPairing, pairUrl } = require("../navigation.cjs");
+  assert.deepEqual(sealedPairing({ code: "Abc_123-xyz", port: 4321, addresses: ["192.168.1.5", "100.101.2.3", "192.168.1.5"] }),
+    { code: "Abc_123-xyz", origins: ["http://100.101.2.3:4321", "http://192.168.1.5:4321"] });
+  assert.equal(pairUrl("http://100.101.2.3:4321", "a b"), "http://100.101.2.3:4321/pair#token=a%20b");
+  for (const bad of [null, "x", { code: "short", port: 4321, addresses: ["10.0.0.2"] }, { code: "Abc_123-xyz", port: 80, addresses: ["10.0.0.2"] },
+    { code: "Abc_123-xyz", port: 4321, addresses: ["8.8.8.8"] }, { code: "Abc_123-xyz", port: 4321, addresses: "10.0.0.2" },
+    { code: "Abc 123 xyz", port: 4321, addresses: ["10.0.0.2"] }, { code: "Abc_123-xyz", port: "4321", addresses: ["10.0.0.2"] }]) {
+    assert.equal(sealedPairing(bad), null, JSON.stringify(bad));
+  }
+});

@@ -168,4 +168,26 @@ function executeNavigation(value, paired) {
   }
 }
 
-module.exports = { validateOrigin, devOrigin, navigationDecision, shareableUrl, nativeCallbackUrl, isPrivateIPv4, executeOrigin, readPairCode, executePairing, executeNavigation };
+/**
+ * The pairing a computer sealed for this phone through the account ({ code, port, addresses }, opened by
+ * pairing-crypto.cjs): T3's one-time code and the computer's Execute origins, its tailnet's first (they stay the same
+ * when the phone changes networks). Null for anything else.
+ */
+function sealedPairing(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  const { code, port, addresses } = payload;
+  if (typeof code !== "string" || !/^[A-Za-z0-9_-]{6,128}$/.test(code)) return null;
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || !Array.isArray(addresses)) return null;
+  const origins = [...new Set(addresses.slice(0, 8).map((a) => executeOrigin(`http://${a}:${port}`)).filter(Boolean))];
+  if (!origins.length) return null;
+  const tailnet = (o) => new URL(o).hostname.startsWith("100.");
+  return { code, origins: [...origins.filter(tailnet), ...origins.filter((o) => !tailnet(o))] };
+}
+
+/** The page of a computer's Execute that trades T3's one-time code for the view's session. */
+const pairUrl = (origin, code) => `${origin}/pair#token=${encodeURIComponent(code)}`;
+
+module.exports = {
+  validateOrigin, devOrigin, navigationDecision, shareableUrl, nativeCallbackUrl, isPrivateIPv4, executeOrigin, readPairCode, executePairing,
+  executeNavigation, sealedPairing, pairUrl,
+};
