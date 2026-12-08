@@ -41,7 +41,7 @@ export function Section({ title, count, danger, children, first }) {
 export function TaskRow({ task, overdue, onToggle, onOpen, last }) {
   const [scale, pop] = usePop();
   const due = task.due && (overdue ? `Due ${shortDate(task.due)}` : timeOf(task.due) ?? null);
-  const meta = [task.project, due ?? task.plannedTime].filter(Boolean);
+  const when = due ?? task.plannedTime;
   function toggle() {
     pop();
     if (!task.done) tick();
@@ -54,14 +54,17 @@ export function TaskRow({ task, overdue, onToggle, onOpen, last }) {
       <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: task.done }} accessibilityLabel={`Done: ${task.title}`}
         onPress={toggle} hitSlop={14}>
         <Animated.View style={[styles.circle, task.priority === 1 && !task.done && styles.urgent, task.done && styles.circleDone, { transform: [{ scale }] }]}>
-          {task.done && <Icon d={ICON.check} size={15} width={3} color={COLOR.bg} />}
+          {task.done && <Icon d={ICON.check} size={13} width={3} color={COLOR.bg} />}
         </Animated.View>
       </Pressable>
       <View style={styles.rowText}>
-        <Text numberOfLines={3} style={[styles.rowTitle, task.done && styles.doneText]}>{task.title}</Text>
-        {meta.length > 0 && <View style={styles.meta}>
+        <Text numberOfLines={2} style={[styles.rowTitle, task.done && styles.doneText]}>{task.title}</Text>
+        {(task.project || when) && <View style={styles.meta}>
           {task.color && <View style={[styles.dot, { backgroundColor: task.color }]} />}
-          <Text numberOfLines={1} style={[styles.metaText, overdue && !task.done && styles.danger]}>{meta.join(" · ")}</Text>
+          <Text numberOfLines={1} style={styles.metaText}>
+            {task.project}{task.project && when ? " · " : ""}
+            {when && <Text style={overdue && !task.done ? styles.danger : null}>{when}</Text>}
+          </Text>
         </View>}
       </View>
     </Pressable>
@@ -86,25 +89,25 @@ export const markDone = (list, id, done) => list && {
 };
 
 export const styles = StyleSheet.create({
-  section: { marginTop: 30 },
-  first: { marginTop: 18 },
-  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 6, paddingHorizontal: 2 },
-  sectionTitle: { color: COLOR.fg2, fontSize: TYPE.section, fontWeight: "600", letterSpacing: 0.1 },
-  count: { color: COLOR.mut2, fontSize: TYPE.small, fontVariant: ["tabular-nums"] },
-  group: { borderRadius: 18, backgroundColor: COLOR.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.line2, paddingLeft: 16, overflow: "hidden" },
+  section: { marginTop: 26 },
+  first: { marginTop: 14 },
+  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 2, paddingHorizontal: 4 },
+  sectionTitle: { color: COLOR.mut2, fontSize: TYPE.section, fontWeight: "600", letterSpacing: 0.2 },
+  count: { color: COLOR.dim, fontSize: TYPE.small, fontVariant: ["tabular-nums"] },
+  group: { paddingLeft: 4 },
   danger: { color: COLOR.danger },
-  row: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 14, paddingRight: 14, gap: 14 },
+  row: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 11, paddingRight: 4, gap: 13 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
-  circle: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.8, borderColor: COLOR.faint, marginTop: 0, alignItems: "center", justifyContent: "center" },
+  circle: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: COLOR.faint, marginTop: 0, alignItems: "center", justifyContent: "center" },
   urgent: { borderColor: COLOR.mut },
-  circleDone: { backgroundColor: COLOR.mut, borderColor: COLOR.mut },
+  circleDone: { backgroundColor: COLOR.mut2, borderColor: COLOR.mut2 },
   rowText: { flex: 1 },
-  rowTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 23 },
+  rowTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22 },
   doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
-  meta: { flexDirection: "row", alignItems: "center", gap: 7, marginTop: 4 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  metaText: { color: COLOR.mut, fontSize: TYPE.meta, flexShrink: 1 },
-  event: { flexDirection: "row", alignItems: "baseline", paddingVertical: 13, paddingRight: 14, gap: 14 },
-  eventTime: { color: COLOR.mut, fontSize: TYPE.meta, width: 96, fontVariant: ["tabular-nums"] },
-  eventTitle: { color: COLOR.fg, fontSize: TYPE.row - 1, lineHeight: 22, flex: 1 },
+  meta: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  metaText: { color: COLOR.mut2, fontSize: TYPE.meta, flexShrink: 1 },
+  event: { flexDirection: "row", alignItems: "baseline", paddingVertical: 11, paddingRight: 4, gap: 13 },
+  eventTime: { color: COLOR.mut2, fontSize: TYPE.meta + 1, width: 92, fontVariant: ["tabular-nums"] },
+  eventTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22, flex: 1 },
 });

@@ -1,20 +1,19 @@
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Vibration } from "react-native";
+import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Vibration, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 /**
- * The planner's dark palette (src/app/globals.css), a step lighter where a phone needs it: cards and lines you can see
- * in daylight, and secondary text that stays readable at arm's length. As there: color means identity (areas and
- * projects), state is grayscale, the accent is only for now and selection, and muted red only for overdue.
+ * The planner's dark palette (src/app/globals.css). As there: color means identity (areas and projects), state is
+ * grayscale, the accent is only for now and selection, and muted red only for overdue.
  */
 export const COLOR = {
-  bg: "#050506", raised: "#111114", sel: "#18181c", line: "#1c1c20", line2: "#24242a", ctl: "#222227",
-  strong: "#f4f4f5", fg: "#ececee", fg2: "#dcdce0", mut: "#b4b4bb", mut2: "#9d9da5", dim: "#8a8a92", faint: "#5d5d65",
-  accent: "#9fb5e3", accentStrong: "#2e4b91", accentFg: "#c3d1ee", danger: "#e08378", lineStrong: "#3d3d44", ink: "#ffffff",
+  bg: "#010101", raised: "#08080a", sel: "#101012", line: "#121214", line2: "#1a1a1d", ctl: "#1b1b1e",
+  strong: "#ededef", fg: "#e4e4e7", fg2: "#d4d4d8", mut: "#a1a1a8", mut2: "#8a8a91", dim: "#78787e", faint: "#4a4a4f",
+  accent: "#95abd9", accentStrong: "#2e4b91", accentFg: "#bbcbeb", danger: "#d9776e", lineStrong: "#3a3a3f", ink: "#ffffff",
 };
 
-/** Type sizes: a phone is read at arm's length, often on the move. */
-export const TYPE = { title: 30, heading: 19, body: 17, row: 17, meta: 14.5, section: 15, small: 13.5 };
+/** Type sizes, the planner's on a phone: one clear size for rows, smaller grey for what's around them. */
+export const TYPE = { title: 26, heading: 17, body: 16, row: 16, meta: 13, section: 13, small: 12.5 };
 
 /** Whether the system asks for less motion: then things appear without moving. */
 export function useReducedMotion() {
@@ -28,13 +27,13 @@ export function useReducedMotion() {
   return reduced;
 }
 
-/** Fades and lifts its children in once, `delay` ms after it first shows. */
-export function FadeIn({ delay = 0, distance = 10, style, children }) {
+/** Fades its children in once, `delay` ms after it first shows. */
+export function FadeIn({ delay = 0, distance = 0, style, children }) {
   const reduced = useReducedMotion();
   const [shown] = useState(() => new Animated.Value(0));
   useEffect(() => {
     Animated.timing(shown, {
-      toValue: 1, duration: reduced ? 1 : 260, delay: reduced ? 0 : delay, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      toValue: 1, duration: reduced ? 1 : 160, delay: reduced ? 0 : delay, easing: Easing.out(Easing.quad), useNativeDriver: true,
     }).start();
   }, [shown, delay, reduced]);
   return <Animated.View style={[style, {
@@ -43,34 +42,21 @@ export function FadeIn({ delay = 0, distance = 10, style, children }) {
   }]}>{children}</Animated.View>;
 }
 
-/** A placeholder bar that breathes while what goes there loads. */
+/** A quiet placeholder bar where something is loading. */
 export function Skeleton({ width = "100%", height = 14, radius = 7, style }) {
-  const reduced = useReducedMotion();
-  const [pulse] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (reduced) return;
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-      Animated.timing(pulse, { toValue: 0, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [pulse, reduced]);
-  return <Animated.View style={[{
-    width, height, borderRadius: radius, backgroundColor: COLOR.ctl, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
-  }, style]} />;
+  return <View style={[{ width, height, borderRadius: radius, backgroundColor: COLOR.sel }, style]} />;
 }
 
 /** Rows of placeholders, for a list that's on its way. */
 export function SkeletonRows({ rows = 5 }) {
   return Array.from({ length: rows }, (_, i) => (
-    <Animated.View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 14 }}>
-      <Skeleton width={24} height={24} radius={12} />
-      <Animated.View style={{ flex: 1, gap: 8 }}>
-        <Skeleton width={`${78 - ((i * 17) % 35)}%`} height={15} />
-        <Skeleton width={`${34 + ((i * 11) % 20)}%`} height={11} />
-      </Animated.View>
-    </Animated.View>
+    <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12 }}>
+      <Skeleton width={22} height={22} radius={11} />
+      <View style={{ flex: 1, gap: 7 }}>
+        <Skeleton width={`${78 - ((i * 17) % 35)}%`} height={14} />
+        <Skeleton width={`${34 + ((i * 11) % 20)}%`} height={10} />
+      </View>
+    </View>
   ));
 }
 

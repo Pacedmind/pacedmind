@@ -40,15 +40,17 @@ function status(c) {
  * another computer does, src/server/execute/phone.ts). The phone makes a key for the request and keeps it; the
  * computer decides by its setting for requests from elsewhere (it may ask you there) and answers with its one-time
  * pairing code sealed to that key, which only the phone opens. Then the Execute view pairs at the computer's own
- * address: its tailnet's when the phone reaches it, else its Wi-Fi's. `onPaired(origin, url, name)` takes it from there.
+ * address: its tailnet's when the phone reaches it, else its Wi-Fi's. `onPaired(origin, url, name, id)` takes it from there.
+ * `autoPair` (a computer's id) asks that computer once the list is in, for when it forgot this phone.
  */
-export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut }) {
+export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, autoPair }) {
   const [computers, setComputers] = useState(() => cached(origin, "computers")?.data ?? null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   // { computer, state: "asking" | "waiting" | "opening" | "failed", asks?, note?, id? }
   const [pairing, setPairing] = useState(null);
   const cancelled = useRef(null);
+  const autoAsked = useRef(false);
   const { note, askText } = useSheet();
 
   const refresh = useCallback(() => api.computers().then(({ computers: next }) => {
@@ -61,6 +63,13 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut }
   }), [api, origin, onSignedOut]);
 
   useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!autoPair || autoAsked.current || !computers) return;
+    const computer = computers.find((c) => c.id === autoPair);
+    if (!computer) return;
+    autoAsked.current = true;
+    pair(computer);
+  });
   // Leaving the screen takes back a request still waiting.
   useEffect(() => () => cancelled.current?.(), []);
 
@@ -145,7 +154,7 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut }
       tick();
       cancelled.current = null;
       show(null);
-      onPaired(at, pairUrl(at, found.code), computer.name);
+      onPaired(at, pairUrl(at, found.code), computer.name, computer.id);
     } catch (e) {
       if (!stop) show({ computer, state: "failed", note: e.message });
     }

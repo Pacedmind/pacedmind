@@ -14,6 +14,7 @@ import { HARDENED, WebPage } from "./web";
 import { ListScreen } from "./lists";
 import { ExecuteView } from "./execute";
 import { SheetProvider, useSheet } from "./sheet";
+import { Opening } from "./opening";
 
 // A development build (Metro) may use the hosted app running on the developer's computer, over USB (adb reverse).
 const origin = (__DEV__ && devOrigin(process.env.EXPO_PUBLIC_PACEDMIND_DEV_ORIGIN)) || validateOrigin(Constants.expoConfig.extra.origin);
@@ -55,6 +56,9 @@ function Companion() {
   const reduced = useReducedMotion();
   const [slide] = useState(() => new Animated.Value(0));
   const [fade] = useState(() => new Animated.Value(1));
+  const [opening, setOpening] = useState(true);
+  const endOpening = useCallback(() => setOpening(false), []);
+  const intro = opening && <Opening ready={home !== null || error !== null || signedOut} onDone={endOpening} />;
 
   const signOut = useCallback(() => {
     forgetAll();
@@ -142,11 +146,11 @@ function Companion() {
   function open(path, title) {
     setPage({ url: `${origin}${path}`, list: NATIVE[path] ?? null, title, key: Date.now() });
     slide.setValue(0);
-    Animated.timing(slide, { toValue: 1, duration: reduced ? 1 : 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    Animated.timing(slide, { toValue: 1, duration: reduced ? 1 : 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }
 
   function closePage() {
-    Animated.timing(slide, { toValue: 0, duration: reduced ? 1 : 200, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(() => {
+    Animated.timing(slide, { toValue: 0, duration: reduced ? 1 : 170, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(() => {
       setPage(null);
       // What you did there may have changed today.
       refresh();
@@ -165,7 +169,7 @@ function Companion() {
     setOpened((set) => (set.has(id) ? set : new Set(set).add(id)));
     setTab(id);
     fade.setValue(reduced ? 1 : 0);
-    Animated.timing(fade, { toValue: 1, duration: 200, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+    Animated.timing(fade, { toValue: 1, duration: 130, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
   }
 
   function hold(p) {
@@ -206,6 +210,7 @@ function Companion() {
           // Signed in once the planner shows a page of its own (it sends a signed-in visitor on from /login).
           if (!/^\/(login|auth|oauth)(\/|$)/.test(new URL(url).pathname)) refresh();
         }} />
+        {intro}
       </SafeAreaView>
     );
   }
@@ -227,7 +232,7 @@ function Companion() {
           <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} scroll={scroll} />
         </Animated.View>
         {opened.has("agents") && <Animated.View style={shown("agents")}>
-          <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} />
+          <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} active={tab === "agents" && !page} />
         </Animated.View>}
         {pinned.filter((p) => opened.has(p.id)).map((p) => (
           <Animated.View key={p.id} style={shown(p.id)}>
@@ -255,19 +260,21 @@ function Companion() {
             </Pressable>;
           })}
         </View>
+        {/* Inside the safe area's padding: an absolute child of the SafeAreaView itself would start under the camera. */}
+        {page && <Animated.View style={[StyleSheet.absoluteFill, styles.page, {
+          transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [width, 0] }) }],
+        }]}>
+          {page.list
+            ? <ListScreen which={page.list} title={page.title} origin={origin} api={api} onOpen={open} onClose={closePage} onSignedOut={signOut} />
+            : <WebPage key={page.key} origin={origin} url={page.url} title={page.title} onClose={closePage} />}
+        </Animated.View>}
       </View>
-      {page && <Animated.View style={[StyleSheet.absoluteFill, styles.page, {
-        transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [width, 0] }) }],
-      }]}>
-        {page.list
-          ? <ListScreen which={page.list} title={page.title} origin={origin} api={api} onOpen={open} onClose={closePage} onSignedOut={signOut} />
-          : <WebPage key={page.key} origin={origin} url={page.url} title={page.title} onClose={closePage} />}
-      </Animated.View>}
       {warm && <View pointerEvents="none" style={styles.warm} importantForAccessibility="no-hide-descendants">
         <WebView {...HARDENED} source={{ uri: `${origin}/today` }} style={styles.warmView}
           onShouldStartLoadWithRequest={(request) => navigationDecision(request.url, origin) === "internal"}
           onLoadEnd={() => setTimeout(() => setWarm(false), 1000)} onError={() => setWarm(false)} />
       </View>}
+      {intro}
     </SafeAreaView>
   );
 }

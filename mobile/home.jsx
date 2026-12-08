@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react";
-import { ActivityIndicator, Animated, KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useState } from "react";
+import { ActivityIndicator, Animated, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { NeedsCode } from "./api";
-import { AGENT, COLOR, FadeIn, ICON, Icon, Skeleton, SkeletonRows, TYPE, animateLayout, tick, usePop } from "./theme";
+import { AGENT, COLOR, ICON, Icon, SkeletonRows, TYPE, animateLayout, tick, usePop } from "./theme";
 import { EventRow, Section, TaskRow, markDone } from "./tasks";
 import { useSheet } from "./sheet";
-
-const OUTCOME = { done: "Finished", partial: "Partly done", blocked: "Blocked" };
 
 function greeting(now) {
   const hour = now.getHours();
@@ -13,28 +11,19 @@ function greeting(now) {
 }
 
 const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Home: today at a glance, like a chat app's first screen. First what the agents wait for you about (a permission or
- * a question to answer here, a session waiting in its terminal, a finished one with its report), then today's calendar
- * and what's overdue, due and planned for today with a circle to check each off, and one box at the bottom to add a
- * task (the planner's quick add: "call Anna fri 10:00 #work !high"). Opens on the last copy the phone saw.
+ * Home: your day. What an agent is stuck on until you answer (a permission or a question) comes first, since it waits
+ * on you; then today's calendar and what's overdue, due and planned for today, with a circle to check each off; then
+ * one line for the agents' sessions that wait for your review, which opens Sessions. The + at the top adds a task. Opens on the last copy the phone saw.
  */
 export function Home({ home, error, at, api, onRefresh, onChange, onOpen, scroll }) {
   const [refreshing, setRefreshing] = useState(false);
-  const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  // Why the last add failed, over the box, until you type again.
-  const [problem, setProblem] = useState(null);
   const [answering, setAnswering] = useState(null);
   const { note, askText } = useSheet();
-  const [sendScale, popSend] = usePop();
-  // At start the sections come in one after another; later ones at once.
-  const [stagger, setStagger] = useState(true);
-  useEffect(() => {
-    const timer = setTimeout(() => setStagger(false), 1500);
-    return () => clearTimeout(timer);
-  }, []);
+  const [plusScale, popPlus] = usePop();
   const now = new Date();
 
   async function pull() {
@@ -56,20 +45,25 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, scroll
     }
   }
 
+  /** A new task through the planner's quick add ("call Anna fri 10:00 #work !high"), planned for today. */
   async function add() {
-    const value = text.trim();
-    if (!value || sending) return;
-    popSend();
+    if (sending) return;
+    popPlus();
+    const value = (await askText({
+      title: "New task",
+      message: "Planned for today, unless you add a day. A time, #project or !priority work too.",
+      input: { placeholder: "Call Anna fri 10:00", maxLength: 500 },
+      confirm: "Add",
+    }))?.trim();
+    if (!value) return;
     setSending(true);
-    setProblem(null);
     try {
       await api.add(value);
       tick();
-      setText("");
       animateLayout();
       await onRefresh();
     } catch (e) {
-      setProblem(`Couldn't add it. ${e.message}`);
+      note(`Couldn't add it. ${e.message}`);
     } finally {
       setSending(false);
     }
@@ -110,7 +104,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, scroll
 
   async function reply(ask) {
     const value = await askText({
-      title: `${AGENT[ask.agent] ?? "The agent"} asks`,
+      title: ask.title ?? `${AGENT[ask.agent] ?? "The agent"} asks`,
       message: ask.text,
       input: { placeholder: "Your answer", multiline: true, maxLength: 20000 },
       confirm: "Send",
@@ -118,30 +112,34 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, scroll
     if (value) answer(ask, value);
   }
 
-  const open = home?.sections.flatMap((s) => s.tasks).filter((t) => !t.done).length ?? 0;
+  const left = home?.sections.flatMap((s) => s.tasks).filter((t) => !t.done).length ?? 0;
   const overdue = home?.sections.find((s) => s.id === "overdue")?.tasks.filter((t) => !t.done).length ?? 0;
-  const forYou = (home?.asks?.length ?? 0) + (home?.attention?.length ?? 0) + (home?.waiting.length ?? 0);
-  const summary = !home ? null : [
-    open ? `${open} ${open === 1 ? "task" : "tasks"} today` : "Nothing left for today",
-    overdue ? `${overdue} overdue` : null,
-    forYou ? `${forYou} from your agents` : null,
-  ].filter(Boolean).join(" · ");
-  // Each section fades in once, as it first shows (at start, or when an agent's question comes in).
-  const appear = (i, child) => <FadeIn key={child.key} delay={stagger ? Math.min(i, 8) * 50 : 0}>{child}</FadeIn>;
-  let order = 0;
+  const summary = !home ? null : [left ? `${left} left today` : "Nothing left for today", overdue ? `${overdue} overdue` : null]
+    .filter(Boolean).join(" · ");
+  const waitingNow = home?.attention?.length ?? 0;
+  const toReview = home?.waiting.length ?? 0;
+  const sessions = [
+    waitingNow ? `${plural(waitingNow, "session", "sessions")} waiting for you` : null,
+    toReview ? `${plural(toReview, "session", "sessions")} to review` : null,
+  ].filter(Boolean);
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <View style={styles.screen}>
       <ScrollView ref={scroll} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        <FadeIn distance={6}>
+        <View style={styles.head}>
+          <Pressable accessibilityRole="button" accessibilityLabel="New task" onPress={add} hitSlop={10} style={styles.plusSpot}>
+            <Animated.View style={[styles.plus, { transform: [{ scale: plusScale }] }]}>
+              {sending ? <ActivityIndicator size="small" color={COLOR.fg} /> : <Icon d={ICON.plus} size={20} width={2.2} color={COLOR.fg} />}
+            </Animated.View>
+          </Pressable>
           <Text style={styles.date}>{now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</Text>
           <Text accessibilityRole="header" style={styles.greeting}>{greeting(now)}</Text>
-          {summary ? <Text style={styles.summary}>{summary}</Text> : !error && <Skeleton width="55%" height={15} style={styles.summarySkeleton} />}
-        </FadeIn>
-        {error && home && <Text style={styles.stale} accessibilityLiveRegion="polite">
-          {error}{at ? ` Showing ${clock(at)}.` : ""}
-        </Text>}
+          {summary && <Text style={styles.summary}>{summary}</Text>}
+          {error && home && <Text style={styles.stale} accessibilityLiveRegion="polite">
+            {error}{at ? ` Showing ${clock(at)}.` : ""}
+          </Text>}
+        </View>
 
         {!home && (error
           ? <View style={styles.empty}>
@@ -150,18 +148,13 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, scroll
           </View>
           : <View style={styles.loading}><SkeletonRows rows={5} /></View>)}
 
-        {home?.asks?.length > 0 && appear(order++, <Section key="asks" title="Your agents ask" count={home.asks.length}>
+        {home?.asks?.length > 0 && <Section title="Needs your answer" count={home.asks.length}>
           {home.asks.map((a, i) => (
             <View key={a.id} style={[styles.ask, i < home.asks.length - 1 && styles.divider]}>
-              <View style={styles.cardTop}>
-                <Icon d={a.kind === "permission" ? ICON.shield : ICON.question} size={18} color={COLOR.accentFg} />
-                <Text style={styles.askWho}>
-                  {AGENT[a.agent] ?? "Agent"} {a.kind === "permission" ? `asks to use ${a.tool ?? "a tool"}` : "has a question"}
-                </Text>
-              </View>
-              {a.title && <Text numberOfLines={1} style={styles.askTask}>{a.key ? `${a.key} · ` : ""}{a.title}</Text>}
-              <Text numberOfLines={8} style={[styles.askText, a.kind === "permission" && styles.mono]}>{a.text}</Text>
-              {!a.remoteOk ? <Text style={styles.askNote}>Its computer takes answers only there. Answer it there, or turn on Answer from elsewhere in that computer&apos;s Settings.</Text>
+              <Text numberOfLines={2} style={styles.askTitle}>{a.title ?? "An agent's session"}</Text>
+              <Text style={styles.askWhat}>{a.kind === "permission" ? `Wants to use ${a.tool ?? "a tool"}` : "Asks you"}</Text>
+              <Text numberOfLines={5} style={[styles.askText, a.kind === "permission" && styles.mono]}>{a.text}</Text>
+              {!a.remoteOk ? <Text style={styles.askNote}>Answer it on its computer.</Text>
                 : <View style={styles.askButtons}>
                   {answering === a.id ? <ActivityIndicator color={COLOR.mut} style={styles.askSpinner} />
                     : a.kind === "permission" ? <>
@@ -177,108 +170,66 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, scroll
                 </View>}
             </View>
           ))}
-        </Section>)}
+        </Section>}
 
-        {(home?.attention?.length > 0 || home?.waiting.length > 0) && appear(order++, <Section key="agents" title="Waiting for you"
-          count={(home.attention?.length ?? 0) + home.waiting.length}>
-          {[...(home.attention ?? []).map((s) => ({ ...s, status: s.words, live: true })),
-            ...home.waiting.map((w) => ({ ...w, status: `${OUTCOME[w.outcome] ?? "Finished"}${w.questions ? ` · ${w.questions} ${w.questions === 1 ? "question" : "questions"}` : ""}` }))]
-            .map((w, i, all) => (
-              <Pressable key={w.id} accessibilityRole="button" onPress={() => w.href && onOpen(w.href, w.key ?? "Session")}
-                android_ripple={{ color: COLOR.sel }} style={[styles.card, i < all.length - 1 && styles.divider]}>
-                <View style={styles.cardTop}>
-                  <View style={[styles.pulse, !w.live && styles.pulseDone]} />
-                  <Text style={styles.cardAgent}>{AGENT[w.agent] ?? "Agent"}</Text>
-                  <Text numberOfLines={1} style={styles.cardStatus}>{w.status}</Text>
-                </View>
-                <Text numberOfLines={2} style={styles.cardTitle}>{w.title ?? "A session"}</Text>
-              </Pressable>
-            ))}
-        </Section>)}
-
-        {home?.events.length > 0 && appear(order++, <Section key="calendar" title="Calendar">
+        {home?.events.length > 0 && <Section title="Calendar">
           {home.events.map((e, i) => <EventRow key={e.id} event={e} last={i === home.events.length - 1} />)}
-        </Section>)}
+        </Section>}
 
-        {home?.sections.map((s) => appear(order++, (
+        {home?.sections.map((s) => (
           <Section key={s.id} title={s.title} danger={s.id === "overdue"} count={s.tasks.filter((t) => !t.done).length}>
             {s.tasks.map((t, i) => <TaskRow key={t.id} task={t} overdue={s.id === "overdue"} last={i === s.tasks.length - 1}
               onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key)} />)}
           </Section>
-        )))}
+        ))}
 
-        {home && !home.sections.length && <FadeIn style={styles.empty}>
+        {home && !home.sections.length && <View style={styles.empty}>
           <Text style={styles.emptyTitle}>Nothing planned for today</Text>
           <Text style={styles.emptyText}>Add a task below, or plan the week in Upcoming.</Text>
-        </FadeIn>}
+        </View>}
+
+        {sessions.length > 0 && <Pressable accessibilityRole="button" onPress={() => onOpen("/sessions", "Sessions")}
+          android_ripple={{ color: COLOR.sel }} style={styles.sessions}>
+          <Icon d={ICON.terminal} size={18} color={COLOR.mut2} />
+          <Text numberOfLines={1} style={styles.sessionsText}>{sessions.join(" · ")}</Text>
+          <Icon d={ICON.chevron} size={16} color={COLOR.dim} />
+        </Pressable>}
       </ScrollView>
 
-      <View style={styles.composerWrap}>
-        {problem && <Text style={styles.problem} accessibilityLiveRegion="polite">{problem}</Text>}
-        <View style={styles.composer}>
-          <TextInput
-            value={text}
-            onChangeText={(value) => { setText(value); setProblem(null); }}
-            placeholder="Add a task"
-            placeholderTextColor={COLOR.dim}
-            returnKeyType="send"
-            onSubmitEditing={add}
-            submitBehavior="submit"
-            maxLength={500}
-            accessibilityLabel="Add a task"
-            accessibilityHint="Plans it for today. You can add a day, time, #project or !priority."
-            style={styles.input}
-          />
-          <Pressable accessibilityRole="button" accessibilityLabel="Add" disabled={!text.trim() || sending} onPress={add}>
-            <Animated.View style={[styles.send, text.trim() && styles.sendReady, { transform: [{ scale: sendScale }] }]}>
-              {sending ? <ActivityIndicator size="small" color={COLOR.bg} />
-                : <Icon d={ICON.up} size={20} width={2.4} color={text.trim() ? COLOR.bg : COLOR.dim} />}
-            </Animated.View>
-          </Pressable>
-        </View>
-      </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
-  scroll: { paddingHorizontal: 16, paddingTop: 26, paddingBottom: 24 },
-  date: { color: COLOR.mut, fontSize: 15, marginLeft: 4 },
-  greeting: { color: COLOR.strong, fontSize: TYPE.title, fontWeight: "700", marginTop: 4, letterSpacing: -0.4, marginLeft: 4 },
-  summary: { color: COLOR.fg2, fontSize: 16, marginTop: 6, marginLeft: 4, lineHeight: 22 },
-  summarySkeleton: { marginTop: 10, marginLeft: 4 },
-  stale: { color: COLOR.mut2, fontSize: TYPE.small, marginTop: 10, marginLeft: 4 },
-  loading: { marginTop: 24, paddingHorizontal: 6 },
+  scroll: { paddingHorizontal: 16, paddingTop: 22, paddingBottom: 24 },
+  head: { paddingHorizontal: 4, paddingRight: 52 },
+  plusSpot: { position: "absolute", right: 0, top: 4 },
+  plus: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center" },
+  date: { color: COLOR.mut2, fontSize: 13.5 },
+  greeting: { color: COLOR.strong, fontSize: TYPE.title, fontWeight: "600", marginTop: 2, letterSpacing: -0.3 },
+  summary: { color: COLOR.mut, fontSize: 14.5, marginTop: 4 },
+  stale: { color: COLOR.dim, fontSize: TYPE.small, marginTop: 8 },
+  loading: { marginTop: 20, paddingHorizontal: 4 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
-  ask: { paddingVertical: 14, paddingRight: 16, gap: 6 },
-  askWho: { color: COLOR.accentFg, fontSize: 15, fontWeight: "600", flex: 1 },
-  askTask: { color: COLOR.mut, fontSize: TYPE.meta },
-  askText: { color: COLOR.fg, fontSize: 16, lineHeight: 22 },
-  mono: { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 14, lineHeight: 20, color: COLOR.fg2 },
-  askNote: { color: COLOR.mut, fontSize: TYPE.small, lineHeight: 19, marginTop: 2 },
-  askButtons: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 6 },
-  askSpinner: { height: 44 },
-  askButton: { minHeight: 44, minWidth: 96, paddingHorizontal: 18, borderRadius: 22, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center", overflow: "hidden" },
-  askButtonText: { color: COLOR.fg, fontSize: 15.5, fontWeight: "600" },
+  ask: { paddingVertical: 12, paddingRight: 4, gap: 3 },
+  askTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22 },
+  askWhat: { color: COLOR.accentFg, fontSize: TYPE.meta },
+  askText: { color: COLOR.mut, fontSize: 14, lineHeight: 19, marginTop: 4 },
+  mono: { fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace", fontSize: 12.5, lineHeight: 17 },
+  askNote: { color: COLOR.dim, fontSize: TYPE.small, marginTop: 4 },
+  askButtons: { flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 8 },
+  askSpinner: { height: 38 },
+  askButton: { minHeight: 38, minWidth: 84, paddingHorizontal: 16, borderRadius: 19, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  askButtonText: { color: COLOR.fg, fontSize: 14.5, fontWeight: "600" },
   askPrimary: { backgroundColor: COLOR.strong },
   askPrimaryText: { color: COLOR.bg },
-  card: { paddingVertical: 14, paddingRight: 16 },
-  cardTop: { flexDirection: "row", alignItems: "center", marginBottom: 5, gap: 8 },
-  pulse: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLOR.fg2 },
-  pulseDone: { backgroundColor: COLOR.accent },
-  cardAgent: { color: COLOR.fg2, fontSize: TYPE.meta, fontWeight: "600" },
-  cardStatus: { color: COLOR.accentFg, fontSize: TYPE.meta, flex: 1, textAlign: "right" },
-  cardTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 23 },
-  empty: { alignItems: "center", paddingVertical: 56, gap: 10 },
-  emptyTitle: { color: COLOR.fg2, fontSize: 18, fontWeight: "600", textAlign: "center" },
-  emptyText: { color: COLOR.mut, fontSize: 15.5, textAlign: "center", lineHeight: 22 },
-  retry: { minHeight: 46, paddingHorizontal: 22, borderRadius: 23, backgroundColor: COLOR.ctl, justifyContent: "center", marginTop: 6 },
-  retryText: { color: COLOR.fg, fontSize: 16 },
-  problem: { color: COLOR.danger, fontSize: TYPE.small, lineHeight: 19, paddingHorizontal: 18, paddingBottom: 8 },
-  composerWrap: { paddingHorizontal: 12, paddingTop: 6, paddingBottom: 10, backgroundColor: COLOR.bg },
-  composer: { flexDirection: "row", alignItems: "center", minHeight: 54, borderRadius: 27, backgroundColor: COLOR.raised, borderWidth: 1, borderColor: COLOR.lineStrong, paddingLeft: 18, paddingRight: 7 },
-  input: { flex: 1, color: COLOR.strong, fontSize: TYPE.body, paddingVertical: 12 },
-  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center" },
-  sendReady: { backgroundColor: COLOR.strong },
+  sessions: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 26, paddingVertical: 13, paddingHorizontal: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLOR.line2 },
+  sessionsText: { color: COLOR.mut, fontSize: 14.5, flex: 1 },
+  empty: { alignItems: "center", paddingVertical: 48, gap: 8 },
+  emptyTitle: { color: COLOR.fg2, fontSize: 16.5, fontWeight: "500", textAlign: "center" },
+  emptyText: { color: COLOR.mut2, fontSize: 14.5, textAlign: "center", lineHeight: 20 },
+  retry: { minHeight: 42, paddingHorizontal: 20, borderRadius: 21, backgroundColor: COLOR.ctl, justifyContent: "center", marginTop: 6 },
+  retryText: { color: COLOR.fg, fontSize: 15 },
+  input: { flex: 1, color: COLOR.fg, fontSize: TYPE.body, paddingVertical: 11 },
 });
