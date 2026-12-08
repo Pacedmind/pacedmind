@@ -3,8 +3,10 @@ import * as repo from "./repo";
 import { deviceConfig } from "./device";
 import { thisDeviceId } from "./devices";
 import { usesCloud } from "./scope";
-import { MODE } from "./supabase";
-import { AGENT_LABEL, type AskKind, type Session, type SessionAsk } from "@/lib/types";
+import { MODE, readAuthState, supabase } from "./supabase";
+import { computerAccessProblem } from "./computer-access";
+import { STEP_UP_REFUSED, codeFreshUntil, refusedStepUp, verifyCode } from "./step-up";
+import { AGENT_LABEL, isLiveSession, type AskKind, type Session, type SessionAsk } from "@/lib/types";
 
 /*
  * What a running session's agent waits for you to answer, held by this computer (the desktop app): a tool Claude Code
@@ -166,6 +168,54 @@ export async function answerByAgent(ask: SessionAsk, answer: string): Promise<Se
   const a = await repo.answerAsk(ask.id, answer, "agent");
   waiters().get(ask.id)?.();
   return a;
+}
+
+export type AskAnswerResult = { ok: boolean; error?: string; message?: string; needCode?: boolean };
+
+/**
+ * Your answer to what a running session's agent asks (AskCard, and the phone app's Home): in this window on the
+ * session's own computer, else through the account, which takes it only where that computer allows answers from
+ * elsewhere and with a two-factor code from the last few minutes (`code`, if one isn't fresh already).
+ */
+export async function answerAsk(askId: string, answer: string, code = ""): Promise<AskAnswerResult> {
+  const access = await computerAccessProblem();
+  if (access) return { ok: false, error: access };
+  const ask = typeof askId === "string" ? await repo.getAsk(askId) : null;
+  if (!ask || ask.status !== "pending" || Date.parse(ask.expiresAt) <= Date.now()) {
+    return { ok: false, error: "The agent isn't waiting for this answer any more." };
+  }
+  const value = ask.kind === "permission"
+    ? (answer === "allow" || answer === "deny" ? answer : null)
+    : (typeof answer === "string" ? answer.trim().slice(0, 20000) : "") || null;
+  if (!value) return { ok: false, error: ask.kind === "permission" ? "Allow it or refuse it." : "Write your answer." };
+  const session = await repo.getSession(ask.sessionId);
+  if (!session || !isLiveSession(session)) return { ok: false, error: "That session isn't running any more." };
+  const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  if (await askedHere(ask)) {
+    try {
+      await answerHere(ask.id, value);
+    } catch (e) {
+      return { ok: false, error: errorOf(e) };
+    }
+    return { ok: true };
+  }
+  if (!ask.remoteOk) {
+    return { ok: false, error: "Its computer takes answers only there. Answer it there, or turn on Answer from elsewhere in that computer's Settings." };
+  }
+  if (code?.trim()) {
+    const wrong = await verifyCode(await supabase(), code);
+    if (wrong) return { ok: false, error: wrong, needCode: true };
+  } else if ((codeFreshUntil(await readAuthState()) ?? 0) <= Date.now()) {
+    return { ok: false, error: "Enter a current two-factor code.", needCode: true };
+  }
+  try {
+    await repo.answerAsk(ask.id, value);
+  } catch (e) {
+    const message = errorOf(e);
+    if (!refusedStepUp(message)) return { ok: false, error: message };
+    return { ok: false, needCode: true, error: code.trim() ? STEP_UP_REFUSED : "Enter a current two-factor code." };
+  }
+  return { ok: true, message: "Sent. The agent gets it within a few seconds." };
 }
 
 /** "Answer in the terminal": PacedMind stops asking, and the agent's own prompt, open all along, is the one left. */

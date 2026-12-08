@@ -33,16 +33,19 @@ Google sign-in and email confirmation/recovery open the system browser. The retu
 
 This requires deploying the matching hosted callback and allowing the native-marked callback URL in Supabase's redirect allowlist. Test OAuth success/cancellation, verification/recovery emails, expired/replayed codes and killed-app returns on real devices. The custom scheme needs a native development or preview build; Expo Go does not register PacedMind's scheme. Verified universal/app links remain future hardening and need owner-controlled domain association files and signing identities.
 
+## Home, lists and your agents
+
+Home, Inbox and Upcoming are the app's own screens, from the hosted app's mobile API (`src/server/mobile.ts`, `src/app/api/mobile/`): `home` (today, the calendar, and what the agents wait for you about: questions and permissions to answer here, sessions waiting in their terminal, finished ones with a report; `Server-Timing` says where its time went), `list?which=inbox|upcoming`, `tasks` (quick add) and `tasks/<id>` (check off), and `answer` (an agent's question or permission, with a current two-factor code where the account asks for one). The phone keeps the last copy of each (`api.js`), so they open at once and offline. Other pages of the planner slide in over them in a WebView, which shows the page's shape until it's there; one hidden view loads a page after start so the first one you open finds the web engine warm.
+
 ## Execute on your computer
 
-The **Execute** tab shows the agent threads on one of your computers and starts new ones there: T3 Code's web app, served by T3's server that PacedMind runs on that computer. Sessions are those threads, so the app has no Sessions tab.
+The **Agents** tab shows the agent threads on one of your computers and starts new ones there: T3 Code's web app, served by T3's server that PacedMind runs on that computer. Sessions are those threads, so the app has no Sessions tab.
 
-1. On the computer, open PacedMind → Settings → General → Execute, turn on **Other computers**, and make a pairing code.
-2. On the phone, open **Execute** and paste the link it shows (`http://192.168.1.5:3999/pair#token=…`). The phone needs the same Wi-Fi, or Tailscale on both.
+Not paired yet, it lists your computers (`computers.jsx`, `/api/mobile/computers`): pick one and the phone asks it through your account, the way another computer does (`src/server/execute/phone.ts`). The phone makes an X25519 key for the request and keeps it in memory; the computer decides by its setting for requests from elsewhere (it may ask you there, and a two-factor code is asked for here when it wants one) and answers with T3's one-time code sealed to that key, which only the phone opens (`pairing-crypto.cjs`, tested against the server's sealing in `tests/pairing.test.cjs`). The view then pairs at the address the phone reaches, its tailnet's first. The computer needs Execute on your other computers on (Settings → General), and the phone the same Wi-Fi or Tailscale on both.
 
-The app accepts only such a link to a private address (`executePairing` in `navigation.cjs`), keeps only the computer's address (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. The computer's address in the header forgets it, to pair with another. Android allows cleartext and iOS local networking for this; see SECURITY.md.
+Or with a code: on the computer, open PacedMind → **Devices** (the foot of the sidebar) → **Show pairing code**, or Settings → General → Execute → **Pair a computer** (`src/lib/pair-code.ts`), and on the phone choose **Use a pairing code instead** (an older pairing link, `http://192.168.1.5:3999/pair#token=…`, works too).
 
-`expo-secure-store` was added for this. Install it once with `npx expo install expo-secure-store` (updates `package-lock.json`) before `npm ci` works again.
+The app accepts only such a pairing for a private address (`executePairing`, `readPairCode` and `sealedPairing` in `navigation.cjs`), keeps only the computer's address and name (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. Holding the Agents tab reloads it, picks another computer or forgets this one. Android allows cleartext and iOS local networking for this; see SECURITY.md.
 
 ## Native builds
 

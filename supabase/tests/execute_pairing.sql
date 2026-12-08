@@ -5,11 +5,12 @@ declare
   account uuid := gen_random_uuid(); outsider uuid := gen_random_uuid();
   factor uuid := gen_random_uuid();
   mac_s uuid := gen_random_uuid(); pc_s uuid := gen_random_uuid(); third_s uuid := gen_random_uuid(); web_s uuid := gen_random_uuid();
+  web2_s uuid := gen_random_uuid();
   mac uuid := gen_random_uuid(); pc uuid := gen_random_uuid(); third uuid := gen_random_uuid();
   agent uuid := gen_random_uuid(); client uuid := gen_random_uuid();
   now_s bigint := extract(epoch from now())::bigint;
-  request uuid; second uuid; third_req uuid; n integer; i integer; r record; bad jsonb; yes boolean;
-  mac_claims text; pc_claims text; pc_fresh text; third_claims text; web_fresh text; agent_claims text;
+  request uuid; second uuid; third_req uuid; phone_req uuid; n integer; i integer; r record; bad jsonb; yes boolean;
+  mac_claims text; pc_claims text; pc_fresh text; third_claims text; web_fresh text; web2_fresh text; web2_claims text; agent_claims text;
   share jsonb := '{"port": 4790, "addresses": ["100.101.102.103", "192.168.1.20"]}';
   pairing text := repeat('A', 120);
   key text := repeat('k', 43);
@@ -21,7 +22,8 @@ begin
     values(factor, account, 'Pair fixture', 'totp', 'verified', now() - interval '1 day', now(), 'x');
   insert into auth.sessions(id, user_id, created_at, updated_at, aal, factor_id)
     values (mac_s, account, now() - interval '1 hour', now(), 'aal2', factor), (pc_s, account, now() - interval '1 hour', now(), 'aal2', factor),
-           (third_s, account, now() - interval '1 hour', now(), 'aal2', factor), (web_s, account, now() - interval '1 hour', now(), 'aal2', factor);
+           (third_s, account, now() - interval '1 hour', now(), 'aal2', factor), (web_s, account, now() - interval '1 hour', now(), 'aal2', factor),
+           (web2_s, account, now() - interval '1 hour', now(), 'aal2', factor);
   insert into public.devices(id, user_id, name, platform, auth_session_id)
     values (mac, account, 'Mac', 'macos', mac_s), (pc, account, 'PC', 'windows', pc_s), (third, account, 'Laptop', 'windows', third_s);
   insert into auth.oauth_clients(id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
@@ -35,6 +37,8 @@ begin
   third_claims := jsonb_build_object('sub', account, 'session_id', third_s, 'role', 'authenticated', 'aal', 'aal2')::text;
   web_fresh := jsonb_build_object('sub', account, 'session_id', web_s, 'role', 'authenticated', 'aal', 'aal2',
     'amr', jsonb_build_array(jsonb_build_object('method', 'totp', 'timestamp', now_s - 10)))::text;
+  web2_claims := jsonb_build_object('sub', account, 'session_id', web2_s, 'role', 'authenticated', 'aal', 'aal2')::text;
+  web2_fresh := (web2_claims::jsonb || jsonb_build_object('amr', jsonb_build_array(jsonb_build_object('method', 'totp', 'timestamp', now_s - 10))))::text;
   agent_claims := jsonb_build_object('sub', account, 'session_id', agent, 'client_id', client, 'role', 'authenticated', 'aal', 'aal1')::text;
 
   set local role anon;
@@ -106,15 +110,11 @@ begin
   exception when insufficient_privilege then null; end;
   reset role;
 
-  -- Neither a web session (no computer), an agent, nor a third computer asks or reads.
+  -- Neither a sign-in that isn't one of the two computers, an agent, nor a third computer reads it; agents don't ask.
   perform set_config('request.jwt.claims', web_fresh, true);
   set local role authenticated;
-  begin
-    insert into public.execute_pair_requests(device_id, public_key) values (mac, key);
-    raise exception 'The web app asked';
-  exception when insufficient_privilege then null; end;
   select count(*) into n from public.execute_pair_requests;
-  if n <> 0 then raise exception 'The web app read a request'; end if;
+  if n <> 0 then raise exception 'The web app read a computer''s request'; end if;
   reset role;
   perform set_config('request.jwt.claims', agent_claims, true);
   set local role authenticated;
@@ -191,6 +191,74 @@ begin
   set local role authenticated;
   insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into second;
   if (select fresh_code from public.execute_pair_requests where id = second) then raise exception 'fresh_code was not the database''s'; end if;
+  reset role;
+
+  -- The phone app (a person's two-factor session that isn't a computer's) asks too: with a fresh code while the computer
+  -- asked wants one, seeing only its own requests, and only withdrawing them. Its pairing brings no one into the network.
+  delete from public.execute_pair_requests where user_id = account and status = 'pending';
+  update public.devices set remote_code = true where id = mac;
+  perform set_config('request.jwt.claims', web2_claims, true);
+  set local role authenticated;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key, from_name) values (mac, key, 'Pixel 8');
+    raise exception 'The phone asked without a code';
+  exception when insufficient_privilege then null; end;
+  reset role;
+  perform set_config('request.jwt.claims', web_fresh, true);
+  set local role authenticated;
+  insert into public.execute_pair_requests(device_id, public_key, from_name) values (mac, key, 'Pixel 8') returning id into phone_req;
+  select * into r from public.execute_pair_requests where id = phone_req;
+  if r.from_device_id is not null or r.from_session <> web_s or r.from_name <> 'Pixel 8' or not r.fresh_code or r.network
+     or r.status <> 'pending' then
+    raise exception 'The phone''s request defaults were not the database''s';
+  end if;
+  select count(*) into n from public.execute_pair_requests;
+  if n <> 1 then raise exception 'The phone read requests not its own (%)', n; end if;
+  begin
+    insert into public.execute_pair_requests(device_id, public_key, from_name) values (mac, key, E'Pixel\n8');
+    raise exception 'A name with a control character was taken';
+  exception when check_violation then null; end;
+  insert into public.execute_pair_requests(device_id, public_key) values (mac, key) returning id into second;
+  if (select from_name from public.execute_pair_requests where id = second) <> 'Phone' then
+    raise exception 'A phone without a name wasn''t called Phone';
+  end if;
+  begin
+    update public.execute_pair_requests set status = 'sent', sealed = pairing where id = phone_req;
+    raise exception 'The phone sent its own pairing';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.execute_pair_requests set status = 'withdrawn', approved = true where id = second;
+    raise exception 'The phone said it was allowed';
+  exception when insufficient_privilege then null; end;
+  update public.execute_pair_requests set status = 'withdrawn' where id = second;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'The phone couldn''t withdraw its request'; end if;
+  reset role;
+  -- Another sign-in of the same person doesn't see or withdraw it.
+  perform set_config('request.jwt.claims', web2_fresh, true);
+  set local role authenticated;
+  select count(*) into n from public.execute_pair_requests where id = phone_req;
+  if n <> 0 then raise exception 'Another sign-in read the phone''s request'; end if;
+  update public.execute_pair_requests set status = 'withdrawn' where id = phone_req;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'Another sign-in withdrew the phone''s request'; end if;
+  reset role;
+  -- The computer asked sees it and answers it; the phone reads the answer.
+  perform set_config('request.jwt.claims', mac_claims, true);
+  set local role authenticated;
+  select from_name into r from public.execute_pair_requests where id = phone_req;
+  if r.from_name is distinct from 'Pixel 8' then raise exception 'The computer asked can''t see the phone''s request'; end if;
+  update public.execute_pair_requests set status = 'sent', sealed = pairing, approved = true where id = phone_req;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'The computer asked couldn''t answer the phone'; end if;
+  reset role;
+  perform set_config('request.jwt.claims', web_fresh, true);
+  set local role authenticated;
+  if (select sealed from public.execute_pair_requests where id = phone_req) is distinct from pairing then
+    raise exception 'The phone can''t read the answer';
+  end if;
+  select count(*) into n from public.execute_network;
+  if n <> 2 then raise exception 'The phone''s pairing changed the network (%)', n; end if;
   reset role;
 
   -- The network: the pairing sent above came with a fresh code, so both computers are in it.

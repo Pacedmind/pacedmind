@@ -61,8 +61,9 @@ export interface FolderApproval {
 /** Another of your computers asking to use this computer's Execute (execute/pairing.ts): its request in the account. */
 export interface PairApproval {
   id: string;
-  fromDeviceId: string;
-  /** The asking computer's name, as the account lists it. */
+  /** The computer asking, or null for your phone. */
+  fromDeviceId: string | null;
+  /** The asking computer's name, as the account lists it, or "Your phone, <its model>". */
   name: string;
   requestedAt: number;
   expiresAt: number;

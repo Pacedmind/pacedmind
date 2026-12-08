@@ -1,15 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { Animated, Linking, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Linking, Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLOR } from "./theme";
 
-const Context = createContext({ ask: () => {}, note: () => {} });
+const Context = createContext({ ask: () => {}, note: () => {}, askText: async () => null });
 
 /**
  * The app's own dialogs, in place of the system's popups. `ask({ title, message, actions })` slides a sheet up from
  * the bottom with the choices (each `{ text, onPress, primary?, destructive? }`) and always a Cancel; tapping outside
- * or Android's back cancels too. `note(text)` shows a short line over the bottom of the screen that goes by itself,
- * for what went wrong or what happened.
+ * or Android's back cancels too (`onCancel`). With `input` (`{ placeholder, keyboardType, maxLength, multiline }`) it
+ * has a box to type in, whose text each action's onPress gets. `askText(...)` is that as a promise: the text, or null
+ * when cancelled (a two-factor code, an answer to an agent). `note(text)` shows a short line over the bottom of the
+ * screen that goes by itself, for what went wrong or what happened.
  */
 export const useSheet = () => useContext(Context);
 
@@ -31,15 +33,24 @@ export function SheetProvider({ children }) {
   const [sheet, setSheet] = useState(null);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const [typed, setTyped] = useState("");
   const [rise] = useState(() => new Animated.Value(0));
   const [fade] = useState(() => new Animated.Value(0));
 
   const ask = useCallback((next) => {
     setSheet(next);
+    setTyped(next.input?.value ?? "");
     setOpen(true);
   }, []);
   const note = useCallback((text) => setToast({ text, at: Date.now() }), []);
-  const value = useMemo(() => ({ ask, note }), [ask, note]);
+  const askText = useCallback(({ title, message, input, confirm = "Continue" }) => new Promise((resolve) => {
+    ask({
+      title, message, input,
+      actions: [{ text: confirm, primary: true, onPress: (text) => resolve(text.trim() || null) }],
+      onCancel: () => resolve(null),
+    });
+  }), [ask]);
+  const value = useMemo(() => ({ ask, note, askText }), [ask, note, askText]);
 
   useEffect(() => {
     if (!open) return;
@@ -61,7 +72,8 @@ export function SheetProvider({ children }) {
 
   function choose(action) {
     setOpen(false);
-    action?.onPress?.();
+    if (action) action.onPress?.(typed);
+    else sheet?.onCancel?.();
   }
 
   return (
@@ -74,13 +86,29 @@ export function SheetProvider({ children }) {
         </Animated.View>}
       </View>
       <Modal visible={open} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => choose(null)}>
-        <View style={styles.modal}>
+        <KeyboardAvoidingView behavior="padding" style={styles.modal}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => choose(null)} />
           {sheet && <Animated.View accessibilityViewIsModal
             style={[styles.panel, { paddingBottom: insets.bottom + 14, transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }] }]}>
             <View style={styles.handle} />
             {sheet.title && <Text accessibilityRole="header" style={styles.title}>{sheet.title}</Text>}
             {sheet.message && <Text style={styles.message}>{sheet.message}</Text>}
+            {sheet.input && <TextInput
+              value={typed}
+              onChangeText={setTyped}
+              autoFocus
+              placeholder={sheet.input.placeholder}
+              placeholderTextColor={COLOR.dim}
+              keyboardType={sheet.input.keyboardType ?? "default"}
+              maxLength={sheet.input.maxLength ?? 2000}
+              multiline={!!sheet.input.multiline}
+              autoComplete={sheet.input.keyboardType === "number-pad" ? "one-time-code" : "off"}
+              textContentType={sheet.input.keyboardType === "number-pad" ? "oneTimeCode" : "none"}
+              returnKeyType={sheet.input.multiline ? "default" : "done"}
+              onSubmitEditing={() => { if (!sheet.input.multiline) choose(sheet.actions.find((a) => a.primary)); }}
+              accessibilityLabel={sheet.input.placeholder}
+              style={[styles.input, sheet.input.keyboardType === "number-pad" && styles.code, sheet.input.multiline && styles.multiline]}
+            />}
             <View style={styles.actions}>
               {sheet.actions.map((action) => (
                 <Pressable key={action.text} accessibilityRole="button" onPress={() => choose(action)}
@@ -96,7 +124,7 @@ export function SheetProvider({ children }) {
               </Pressable>
             </View>
           </Animated.View>}
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </Context.Provider>
   );
@@ -105,11 +133,14 @@ export function SheetProvider({ children }) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   modal: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.62)" },
-  panel: { backgroundColor: "#0e0e10", borderTopLeftRadius: 26, borderTopRightRadius: 26, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: COLOR.lineStrong, paddingHorizontal: 18, paddingTop: 10 },
+  panel: { backgroundColor: "#141417", borderTopLeftRadius: 26, borderTopRightRadius: 26, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: COLOR.lineStrong, paddingHorizontal: 18, paddingTop: 10 },
   handle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: COLOR.faint, marginBottom: 18 },
   title: { color: COLOR.strong, fontSize: 19, fontWeight: "600", paddingHorizontal: 4 },
   message: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 6, paddingHorizontal: 4 },
   actions: { marginTop: 20, gap: 8 },
+  input: { marginTop: 16, minHeight: 52, borderRadius: 16, borderWidth: 1, borderColor: COLOR.lineStrong, backgroundColor: COLOR.raised, color: COLOR.strong, fontSize: 17, paddingHorizontal: 16 },
+  code: { fontSize: 26, letterSpacing: 8, textAlign: "center", fontVariant: ["tabular-nums"] },
+  multiline: { minHeight: 96, maxHeight: 200, paddingTop: 14, textAlignVertical: "top" },
   action: { minHeight: 52, borderRadius: 26, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, overflow: "hidden" },
   actionText: { color: COLOR.fg, fontSize: 16, fontWeight: "500" },
   primary: { backgroundColor: COLOR.strong },

@@ -28,7 +28,8 @@ module.exports = {
     android: {
       package: process.env.PACEDMIND_ANDROID_PACKAGE || "com.pacedmind.mobile",
       versionCode: 1,
-      permissions: [],
+      // A short tick when you check a task off or send something; nothing else.
+      permissions: ["android.permission.VIBRATE"],
       blockedPermissions: [
         "android.permission.RECORD_AUDIO", "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE",

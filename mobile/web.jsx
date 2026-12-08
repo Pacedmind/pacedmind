@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { BackHandler, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Animated, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { COLOR, ICON, Icon } from "./theme";
+import { COLOR, ICON, Icon, Skeleton, SkeletonRows } from "./theme";
 import { navigationDecision, shareableUrl } from "./navigation.cjs";
 import { useOpenOutside, useSheet } from "./sheet";
 
@@ -32,6 +32,30 @@ export function Progress({ value }) {
   </View>;
 }
 
+/**
+ * What a page shows before its first paint: the shape of a page, breathing, with the progress line over it, then
+ * fading away once the page is there (instead of a black screen). Once gone, it stays gone.
+ */
+export function Loading({ progress, label = "Loading", shown = true }) {
+  const [opacity] = useState(() => new Animated.Value(1));
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (shown) return;
+    Animated.timing(opacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(({ finished }) => { if (finished) setGone(true); });
+  }, [shown, opacity]);
+  if (gone) return null;
+  return (
+    <Animated.View pointerEvents={shown ? "auto" : "none"} accessibilityLabel={label} style={[styles.cover, { opacity }]}>
+      <View style={styles.coverBody}>
+        <Skeleton width="58%" height={24} radius={8} />
+        <Skeleton width="36%" height={13} style={styles.coverGap} />
+        <SkeletonRows rows={6} />
+      </View>
+      <Progress value={progress} />
+    </Animated.View>
+  );
+}
+
 
 /**
  * One of the planner's pages in the app, under the app's own header (back, its title, and more). Back goes back in
@@ -45,6 +69,8 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
   const [current, setCurrent] = useState(url);
   const [canGoBack, setCanGoBack] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Until the first page is there, its shape stands in for it; after that a line along the top.
+  const [painted, setPainted] = useState(false);
   const [progress, setProgress] = useState(0);
   const [failed, setFailed] = useState(false);
   const shareUrl = shareableUrl(current, origin);
@@ -128,8 +154,12 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
             setCanGoBack(state.canGoBack);
           }}
           onLoadStart={() => { setLoading(true); setProgress(0); }}
-          onLoadProgress={({ nativeEvent }) => setProgress(nativeEvent.progress)}
-          onLoadEnd={() => setLoading(false)}
+          onLoadProgress={({ nativeEvent }) => {
+            setProgress(nativeEvent.progress);
+            // Most of a server-rendered page is there well before its last script.
+            if (nativeEvent.progress >= 0.8) setPainted(true);
+          }}
+          onLoadEnd={() => { setLoading(false); setPainted(true); }}
           onError={() => { setFailed(true); setLoading(false); }}
           onHttpError={({ nativeEvent }) => {
             if (nativeEvent.url === current && nativeEvent.statusCode >= 500) setFailed(true);
@@ -138,7 +168,8 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
           onRenderProcessGone={() => { setFailed(true); setLoading(false); }}
           // All origins go through the policy above. No onMessage, injectedJavaScript or native token bridge.
         />
-        {loading && !failed && <Progress value={progress} />}
+        {!failed && <Loading shown={!painted} progress={progress} label={`Loading ${title}`} />}
+        {loading && painted && !failed && <Progress value={progress} />}
         {failed && <View style={styles.failure} accessibilityLiveRegion="polite">
           <Text style={styles.failureTitle}>This page could not load</Text>
           <Text style={styles.message}>Check your connection and try again.</Text>
@@ -158,6 +189,9 @@ export const styles = StyleSheet.create({
   headerTitle: { flex: 1, textAlign: "center", color: COLOR.strong, fontSize: 17, fontWeight: "600" },
   body: { flex: 1 },
   webview: { flex: 1, backgroundColor: COLOR.bg },
+  cover: { ...StyleSheet.absoluteFillObject, backgroundColor: COLOR.bg },
+  coverBody: { paddingHorizontal: 20, paddingTop: 28, gap: 6 },
+  coverGap: { marginTop: 8, marginBottom: 12 },
   progressTrack: { position: "absolute", top: 0, left: 0, right: 0, height: 2 },
   progress: { height: 2, backgroundColor: COLOR.accent },
   failure: { ...StyleSheet.absoluteFillObject, backgroundColor: COLOR.bg, justifyContent: "center", alignItems: "center", padding: 28, gap: 16 },

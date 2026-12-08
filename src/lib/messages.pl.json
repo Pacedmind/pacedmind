@@ -12,6 +12,7 @@
   "{0} to {1} · week {2}": "{0} – {1} · tydzień {2}",
   "Inbox": "Skrzynka",
   "Your inbox is clear": "Skrzynka jest pusta",
+  "Tasks without an area or project": "Zadania bez obszaru i projektu",
   "Your planner and MCP are ready. Set up two-factor sign-in when you want to start sessions on your computers.": "Planer i MCP są gotowe. Skonfiguruj logowanie dwuetapowe, gdy zechcesz uruchamiać sesje na swoich komputerach.",
   "Set up 2FA": "Skonfiguruj 2FA",
   "target {0}": "termin {0}",

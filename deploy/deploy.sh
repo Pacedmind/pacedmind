@@ -83,9 +83,11 @@ echo "> Uploading the app"
 # The working tree without dependencies, builds, local data, or the separate docs/mobile projects. The mobile tree
 # may also contain local signing credentials; none of it runs on this server. The site's sources go too,
 # without its dependencies and builds: the app shows the same Cloud prices (site/prices.json, site/lib/markets.ts).
-tar -C "$root" -czf - --exclude=./node_modules --exclude=./.next --exclude=./data --exclude=./dist --exclude=./.git \
-  --exclude=./.claude --exclude=./site/node_modules --exclude=./site/.next --exclude=./site/out --exclude=./docs --exclude=./mobile \
-  --exclude='./.env*' . |
+# Top-level entries are left out by name, not with tar's --exclude, which matches a name at any depth (GNU and BSD
+# tar alike): --exclude=./mobile also dropped src/app/api/mobile, the mobile app's API. The names are the checkout's own.
+top=$(cd "$root" && ls -A | grep -vxE 'node_modules|\.next|data|dist|\.git|\.claude|docs|mobile|\.env.*')
+# shellcheck disable=SC2086
+tar -C "$root" -czf - --exclude=node_modules --exclude=.next --exclude=site/out --exclude=execute-ui/dist $top |
   remote 'sudo -u pacedmind sh -c "cd /srv/pacedmind && rm -rf app.new && mkdir app.new && tar -xzf - -C app.new"'
 
 echo "> Building on the server"

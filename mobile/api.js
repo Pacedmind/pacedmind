@@ -9,6 +9,9 @@ export class SignedOut extends Error {
   constructor() { super("Sign in first"); }
 }
 
+/** A refusal the server says a current two-factor code would turn around. */
+export class NeedsCode extends Error {}
+
 const TIMEOUT = 15_000;
 
 export function createApi(origin) {
@@ -24,11 +27,14 @@ export function createApi(origin) {
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       if (res.status === 401) throw new SignedOut();
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(data?.error ?? `PacedMind answered ${res.status}. Try again.`);
+      const data = res.status === 204 ? {} : await res.json().catch(() => null);
+      if (!res.ok) {
+        const message = data?.error ?? `PacedMind answered ${res.status}. Try again.`;
+        throw data?.needCode ? new NeedsCode(message) : new Error(message);
+      }
       return data;
     } catch (e) {
-      if (e instanceof SignedOut) throw e;
+      if (e instanceof SignedOut || e instanceof NeedsCode) throw e;
       if (e?.name === "AbortError") throw new Error("PacedMind didn't answer. Check your connection.");
       throw e instanceof Error && e.message && !/network request failed/i.test(e.message) ? e : new Error("You're offline.");
     } finally {
@@ -39,41 +45,57 @@ export function createApi(origin) {
     home: () => call("/api/mobile/home"),
     add: (text) => call("/api/mobile/tasks", { method: "POST", body: { text } }),
     done: (id, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { done } }),
+    list: (which) => call(`/api/mobile/list?which=${encodeURIComponent(which)}`),
+    answer: (id, answer, code) => call("/api/mobile/answer", { method: "POST", body: { id, answer, ...(code ? { code } : {}) } }),
+    computers: () => call("/api/mobile/computers"),
+    askToPair: (body) => call("/api/mobile/pair", { method: "POST", body }),
+    pairState: (id) => call(`/api/mobile/pair?id=${encodeURIComponent(id)}`),
+    withdrawPair: (id) => call(`/api/mobile/pair?id=${encodeURIComponent(id)}`, { method: "DELETE", body: {} }),
   };
 }
 
 /**
- * The last Home the phone saw, so the app opens on it at once and works offline. In the app's own storage (backups
- * are off); kept per origin, and deleted when the account signs out.
+ * What the phone last saw (Home, Inbox, Upcoming, your computers), so each opens on it at once and works offline. In
+ * the app's own storage (backups are off); kept per origin, and deleted when the account signs out.
  */
-const homeFile = () => new File(Paths.document, "home.json");
+const savedFile = (name) => new File(Paths.document, `${name}.json`);
+const SAVED = ["home", "inbox", "upcoming", "computers"];
 
-export function cachedHome(origin) {
+export function cached(origin, name) {
   try {
-    const file = homeFile();
+    const file = savedFile(name);
     if (!file.exists) return null;
     const saved = JSON.parse(file.textSync());
-    return saved?.origin === origin && saved.home ? saved : null;
+    return saved?.origin === origin && saved.data ? saved : null;
   } catch {
     return null;
   }
 }
 
-export function cacheHome(origin, home) {
+export function cache(origin, name, data) {
   try {
-    const file = homeFile();
+    const file = savedFile(name);
     if (!file.exists) file.create();
-    file.write(JSON.stringify({ origin, at: Date.now(), home }));
+    file.write(JSON.stringify({ origin, at: Date.now(), data }));
   } catch {
     // A phone without space still shows what it fetched.
   }
 }
 
-export function forgetHome() {
-  try {
-    const file = homeFile();
-    if (file.exists) file.delete();
-  } catch {
-    // Nothing to forget.
+export function forgetAll() {
+  for (const name of SAVED) {
+    try {
+      const file = savedFile(name);
+      if (file.exists) file.delete();
+    } catch {
+      // Nothing to forget.
+    }
   }
 }
+
+/** Home from before this version kept it as `{ home }`. */
+export function cachedHome(origin) {
+  const saved = cached(origin, "home");
+  return saved ? { at: saved.at, home: saved.data } : null;
+}
+export const cacheHome = (origin, home) => cache(origin, "home", home);
