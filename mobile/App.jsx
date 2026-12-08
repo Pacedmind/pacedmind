@@ -275,7 +275,7 @@ function Companion() {
           <BlurTargetView ref={blurTarget} style={styles.content}>
             <Animated.View style={shown("home")}>
               <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll}
-                controls={homeControls} start={!opening} onExecute={() => {
+                controls={homeControls} start={!opening} awake={tab === "home"} onExecute={() => {
                   haptic.select();
                   select("agents");
                 }} />
@@ -321,8 +321,6 @@ function Companion() {
               if (tab !== "home") select("home");
               homeControls.current.add?.();
             }} style={({ pressed }) => [styles.fab, pressed && styles.tabPressed]}>
-              <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
-              <View style={styles.tabTint} />
               <Icon d={ICON.plus} size={22} width={1.8} color={COLOR.strong} />
             </Pressable>
           </Animated.View>
@@ -380,8 +378,9 @@ const styles = StyleSheet.create({
   tabOn: { backgroundColor: "rgba(255,255,255,0.08)", paddingRight: 16 },
   tabPressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },
   tabLabelOn: { color: COLOR.strong, fontSize: 14, fontWeight: "500" },
+  // Not frosted: a second live blur would cost every scrolled frame again.
   fab: {
-    width: 54, height: 54, borderRadius: 27, overflow: "hidden", alignItems: "center", justifyContent: "center",
+    width: 54, height: 54, borderRadius: 27, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(22,22,25,0.94)",
     borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", elevation: 12,
   },
   badge: { position: "absolute", top: -2, right: -4, width: 9, height: 9, borderRadius: 5, backgroundColor: COLOR.accent, borderWidth: 1.5, borderColor: COLOR.bg },

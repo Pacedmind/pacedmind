@@ -1,18 +1,30 @@
-import { memo, useEffect, useMemo, useState } from "react";
-import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
-import Svg, { Circle, Defs, Pattern, Rect } from "react-native-svg";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Canvas, Picture, Skia, createPicture } from "@shopify/react-native-skia";
+import { useDerivedValue, useFrameCallback, useSharedValue } from "react-native-reanimated";
 import { AGENT, AGENT_COLOR, COLOR, animateLayout, haptic, useReducedMotion } from "./theme";
 
-/** The dot display: a field of LEDs, one every PITCH points, ROWS high, as wide as the screen. */
+/**
+ * The dot display: a field of LEDs, one every PITCH points, ROWS high, as wide as the screen. It's one Skia canvas
+ * drawn on the UI thread each frame (each dot's light worked out from the time), so nothing in it costs the page a
+ * view, a bitmap or a render: scrolling and taps stay smooth.
+ */
 export const PITCH = 6;
 export const ROWS = 22;
 const R = 2.05;
 const OFF = "#141416";
 const DARK = "#2a2a2e";
-/** A screen's dots light in this many scattered groups, each at its own moment, then shimmer on their own. */
-const GROUPS = 12;
+const BASE = "#1e1e21";
+const WAVE = "#c9d5f0";
 /** How long each screen stays before the next. */
-const DWELL = 5200;
+const DWELL = 11000;
+
+/** Every colour a dot can take, by index (the canvas looks them up by number). */
+const PALETTE = [COLOR.strong, COLOR.fg, COLOR.dim, COLOR.faint, DARK, COLOR.lineStrong, BASE, COLOR.accent, AGENT_COLOR.claude, AGENT_COLOR.codex, WAVE];
+const INK = Object.fromEntries(PALETTE.map((c, i) => [c, i]));
+const ACCENT = INK[COLOR.accent];
+const LINE = INK[COLOR.lineStrong];
+const WAVE_INK = INK[WAVE];
 
 // A 5×7 dot font: each row of a glyph, left to right.
 const GLYPHS = {
@@ -29,7 +41,7 @@ const GLYPHS = {
   U: "10001 10001 10001 10001 10001 10001 01110", V: "10001 10001 10001 10001 10001 01010 00100",
   W: "10001 10001 10001 10101 10101 10101 01010", X: "10001 10001 01010 00100 01010 10001 10001",
   Y: "10001 10001 01010 00100 00100 00100 00100", Z: "11111 00001 00010 00100 01000 10000 11111",
-  0: "01110 10001 10011 10101 11001 10001 01110", 1: "00100 01100 00100 00100 00100 00100 01110",
+  0: "01110 10001 10001 10001 10001 10001 01110", 1: "00100 01100 00100 00100 00100 00100 01110",
   2: "01110 10001 00001 00010 00100 01000 11111", 3: "11111 00010 00100 00010 00001 10001 01110",
   4: "00010 00110 01010 10010 11111 00010 00010", 5: "11111 10000 11110 00001 00001 10001 01110",
   6: "00110 01000 10000 11110 10001 10001 01110", 7: "11111 00001 00010 00100 01000 01000 01000",
@@ -58,11 +70,12 @@ export function textCells(text, scale, col0, row0, color) {
   return cells;
 }
 
-/** A stable scatter: which group a dot lights with, the same for that dot every time. */
+/** A stable scatter: the same number for the same cell every time, 0 to 1. */
 function hash(c, r, seed) {
+  "worklet";
   let h = Math.imul(c + 1, 73856093) ^ Math.imul(r + 1, 19349663) ^ Math.imul(seed + 1, 83492791);
   h = Math.imul(h ^ (h >>> 13), 0x5bd1e995);
-  return (h ^ (h >>> 15)) >>> 0;
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
 }
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -109,7 +122,7 @@ function dayScreen(cols, events, now) {
     for (let c = col(start); c <= Math.max(col(start), col(end) - 1); c++) for (let r = 12; r <= 17; r++) cells.push({ c, r, color });
   }
   for (let h = Math.ceil(from / 60); h <= to / 60; h++) cells.push({ c: col(h * 60), r: 19, color: DARK });
-  for (let c = a; c <= b; c++) cells.push({ c, r: 20, color: c <= nowCol ? COLOR.lineStrong : "#1e1e21" });
+  for (let c = a; c <= b; c++) cells.push({ c, r: 20, color: c <= nowCol ? COLOR.lineStrong : BASE });
   for (let r = 9; r <= 20; r++) cells.push({ c: nowCol, r, color: COLOR.accent });
   const next = timed.find((e) => minutes(e.start) > at);
   if (next) {
@@ -137,255 +150,243 @@ function agentScreen(cols, agent, count, now) {
     const more = `+${count - 1}`;
     cells.push(...textCells(more, 1, cols - 3 - textWidth(more) + 1, 0, COLOR.dim));
   }
-  return { cells, pulse: agent.waiting ? { c: cols - 3, r: 21 } : null };
+  return { cells, pulse: agent.waiting ? { c: cols - 3, r: 21 } : null, activity: agent.waiting ? null : INK[color] ?? INK[COLOR.fg] };
 }
 
-const Dots = memo(function Dots({ cells, width, height, r = R }) {
-  return (
-    <Svg width={width} height={height}>
-      {cells.map((d) => <Circle key={`${d.c}.${d.r}`} cx={d.c * PITCH + PITCH / 2} cy={d.r * PITCH + PITCH / 2} r={r} fill={d.color} opacity={d.opacity ?? 1} />)}
-    </Svg>
-  );
-});
-
-const random = (lo, hi) => lo + Math.random() * (hi - lo);
-
-/** Comes on as LEDs do when they're fed: a stutter, then steady. */
-function flicker(v) {
-  const t = (to, ms) => Animated.timing(v, { toValue: to, duration: ms, easing: Easing.linear, useNativeDriver: true });
-  return Animated.sequence([t(1, random(30, 70)), t(random(0.05, 0.35), random(30, 60)), t(1, random(40, 80)), t(random(0.5, 0.8), 40), t(1, 70)]);
+/** A screen as the canvas reads it: plain arrays of each dot's centre, colour and its own random number. */
+function pack({ cells, pulse, activity = null }, seed) {
+  const out = { x: [], y: [], k: [], s: [], pulse: null, activity };
+  for (const d of cells) {
+    out.x.push(d.c * PITCH + PITCH / 2);
+    out.y.push(d.r * PITCH + PITCH / 2);
+    out.k.push(INK[d.color] ?? INK[COLOR.fg]);
+    out.s.push(hash(d.c, d.r, seed));
+  }
+  if (pulse) out.pulse = { x: pulse.c * PITCH + PITCH / 2, y: pulse.r * PITCH + PITCH / 2 };
+  return out;
 }
 
-/** Never quite still: each group breathes a little brighter and dimmer, at its own pace. */
-function shimmer(v) {
-  const ms = random(700, 1600);
-  const ease = Easing.inOut(Easing.sin);
-  return Animated.loop(Animated.sequence([
-    Animated.timing(v, { toValue: random(0.72, 0.88), duration: ms, easing: ease, useNativeDriver: true }),
-    Animated.timing(v, { toValue: 1, duration: ms * random(0.7, 1.3), easing: ease, useNativeDriver: true }),
-  ]));
+// What a dot does when it comes on, as LEDs do when they're fed: a stutter, then steady (one step each 45 ms).
+const STUTTER = [1, 0.15, 0.95, 0.35, 1, 0.7, 1];
+
+/** A dot of the screen coming on: dark until its moment, a stutter, then a slow breath of its own. */
+function lightIn(since, s, t) {
+  "worklet";
+  const local = since - s * 650;
+  if (local < 0) return 0;
+  const step = Math.floor(local / 45);
+  if (step < STUTTER.length) return STUTTER[(step + Math.floor(s * 13)) % STUTTER.length];
+  return 0.88 + 0.12 * Math.sin(t / (700 + 900 * s) + s * 40);
 }
 
-/**
- * One screen of the display. Its dots fall into groups scattered across it; shown, each group comes on at a random
- * moment with a flicker and then shimmers by itself; hidden, they go out at random. The pulse is one navy dot.
- */
-const Screen = memo(function Screen({ cells, pulse, shown, reduced, seed, width, height, children }) {
-  const [values] = useState(() => Array.from({ length: GROUPS }, () => new Animated.Value(0)));
-  const [beat] = useState(() => new Animated.Value(0));
-  const groups = useMemo(() => {
-    const out = Array.from({ length: GROUPS }, () => []);
-    for (const d of cells) out[hash(d.c, d.r, seed) % GROUPS].push(d);
-    return out;
-  }, [cells, seed]);
-
-  useEffect(() => {
-    if (reduced) {
-      values.forEach((v) => v.setValue(shown ? 1 : 0));
-      beat.setValue(shown ? 1 : 0);
-      return undefined;
-    }
-    const runs = values.map((v) => (shown
-      ? Animated.sequence([Animated.delay(random(0, 620)), flicker(v), shimmer(v)])
-      : Animated.timing(v, { toValue: 0, duration: random(60, 160), delay: random(0, 280), useNativeDriver: true })));
-    const pulsing = shown
-      ? Animated.sequence([Animated.delay(700), Animated.loop(Animated.sequence([
-        Animated.timing(beat, { toValue: 1, duration: 420, easing: Easing.out(Easing.quad), useNativeDriver: true }),
-        Animated.timing(beat, { toValue: 0.25, duration: 680, easing: Easing.in(Easing.quad), useNativeDriver: true }),
-      ]))])
-      : Animated.timing(beat, { toValue: 0, duration: 120, useNativeDriver: true });
-    [...runs, pulsing].forEach((a) => a.start());
-    return () => [...runs, pulsing].forEach((a) => a.stop());
-  }, [shown, reduced, values, beat]);
-
-  return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {groups.map((g, i) => (
-        <Animated.View key={i} style={[StyleSheet.absoluteFill, { opacity: values[i] }]}>
-          <Dots cells={g} width={width} height={height} />
-        </Animated.View>
-      ))}
-      {pulse && <Animated.View style={[StyleSheet.absoluteFill, { opacity: beat }]}>
-        <Dots cells={[{ ...pulse, color: COLOR.accent }]} width={width} height={height} r={R + 0.35} />
-      </Animated.View>}
-      {children}
-    </View>
-  );
-});
-
-/** Stray dots that light for a moment here and there, so the dark field is never dead. */
-const Twinkle = memo(function Twinkle({ cols, width, height, reduced }) {
-  const [sets] = useState(() => Array.from({ length: 7 }, (_, k) => ({
-    value: new Animated.Value(0),
-    cells: Array.from({ length: 4 + Math.floor(Math.random() * 5) }, () => ({
-      c: Math.floor(Math.random() * cols), r: Math.floor(Math.random() * ROWS), color: k === 0 ? COLOR.accent : "#3a3a3f",
-    })),
-  })));
-  useEffect(() => {
-    if (reduced) return undefined;
-    const runs = sets.map(({ value }) => Animated.loop(Animated.sequence([
-      Animated.delay(random(900, 5200)),
-      Animated.timing(value, { toValue: 1, duration: 70, useNativeDriver: true }),
-      Animated.timing(value, { toValue: 0, duration: random(260, 700), easing: Easing.out(Easing.quad), useNativeDriver: true }),
-    ])));
-    runs.forEach((a) => a.start());
-    return () => runs.forEach((a) => a.stop());
-  }, [sets, reduced]);
-  return sets.map(({ value, cells }, i) => (
-    <Animated.View key={i} pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: value }]}>
-      <Dots cells={cells} width={width} height={height} />
-    </Animated.View>
-  ));
-});
-
-/** The display powering up: a burst of random dots, twice, before the first screen. */
-function Boot({ cols, width, height, reduced, start }) {
-  const [value] = useState(() => new Animated.Value(0));
-  const [cells] = useState(() => Array.from({ length: Math.round(cols * ROWS * 0.11) }, () => ({
-    c: Math.floor(Math.random() * cols), r: Math.floor(Math.random() * ROWS), color: Math.random() < 0.08 ? COLOR.accent : COLOR.fg, opacity: random(0.3, 1),
-  })));
-  useEffect(() => {
-    if (!start || reduced) return;
-    const t = (to, ms) => Animated.timing(value, { toValue: to, duration: ms, easing: Easing.linear, useNativeDriver: true });
-    Animated.sequence([t(1, 40), t(0.1, 70), t(0.8, 40), t(0, 90), t(0.5, 30), t(0, 260)]).start();
-  }, [start, reduced, value]);
-  return (
-    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: value }]}>
-      <Dots cells={cells} width={width} height={height} />
-    </Animated.View>
-  );
-}
-
-/** A tap: a ring of light that runs out from the finger through every dot, fading as it goes. */
-const Wave = memo(function Wave({ origin, cols, width, height }) {
-  // Rings of dots by their distance from the finger, each with its own light.
-  const { bands, values } = useMemo(() => {
-    if (!origin) return { bands: [], values: [] };
-    const out = [];
-    for (let c = 0; c < cols; c++) for (let r = 0; r < ROWS; r++) {
-      const i = Math.floor(Math.hypot(c - origin.c, r - origin.r) / 1.4);
-      (out[i] ??= []).push({ c, r });
-    }
-    const rings = out.filter(Boolean).map((cells, i, all) => {
-      const fade = Math.max(0.18, 1 - i / all.length);
-      return cells.map((d) => ({ ...d, color: "#c9d5f0", opacity: fade }));
-    });
-    return { bands: rings, values: rings.map(() => new Animated.Value(0)) };
-  }, [origin, cols]);
-  useEffect(() => {
-    if (!origin) return undefined;
-    const runs = values.map((v, i) => {
-      return Animated.sequence([
-        Animated.delay(i * 17),
-        Animated.timing(v, { toValue: 1, duration: 60, useNativeDriver: true }),
-        Animated.timing(v, { toValue: 0, duration: 520, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-      ]);
-    });
-    const all = Animated.parallel(runs);
-    all.start();
-    return () => all.stop();
-  }, [origin, values]);
-  return bands.map((cells, i) => (
-    <Animated.View key={`${origin?.at}-${i}`} pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: values[i] }]}>
-      <Dots cells={cells} width={width} height={height} r={R + 0.25} />
-    </Animated.View>
-  ));
-});
-
-/** The agent's activity along the bottom rows: an equaliser whose levels jump at random, in its colour. */
-function Activity({ cols, width, height, color, shown, reduced }) {
-  const [frames] = useState(() => Array.from({ length: 6 }, () => {
-    const cells = [];
-    for (let c = 2; c < cols - 2; c++) {
-      const level = 1 + Math.floor(Math.random() * Math.random() * 4.6);
-      for (let k = 0; k < level; k++) cells.push({ c, r: 21 - k, color, opacity: 1 - k * 0.2 });
-    }
-    return cells;
-  }));
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    if (!shown || reduced) return undefined;
-    const timer = setInterval(() => setFrame((f) => (f + 1 + Math.floor(Math.random() * 4)) % frames.length), 140);
-    return () => clearInterval(timer);
-  }, [shown, reduced, frames.length]);
-  return frames.map((cells, i) => (
-    <View key={i} pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: i === frame ? 1 : 0 }]}>
-      <Dots cells={cells} width={width} height={height} />
-    </View>
-  ));
+/** A dot of the screen going out: each at its own moment in the first 300 ms. */
+function lightOut(since, s) {
+  "worklet";
+  const local = since - s * 300;
+  if (local < 0) return 1;
+  if (local < 45) return 0.3;
+  if (local < 90) return 0.6;
+  if (local < 150) return 0.15;
+  return 0;
 }
 
 /**
  * Today's dot display, across the whole width: what's left, the day, and the agent at work (when one is), one screen
  * at a time, each coming on dot by dot at random. A tap sends a wave through the dots. `right` sits at the end of the
- * page markers under it.
+ * page markers under it. `awake` is whether Home is in front: the canvas stops drawing when it isn't.
  */
-export function DotDisplay({ width, left, total, events, live, start, right }) {
+export function DotDisplay({ width, left, total, events, live, start, awake = true, right }) {
   const reduced = useReducedMotion();
   const cols = Math.floor(width / PITCH);
   const w = cols * PITCH;
   const h = ROWS * PITCH;
   const [now, setNow] = useState(() => new Date());
   const [current, setCurrent] = useState(0);
-  const [wave, setWave] = useState(null);
   const agent = live?.find((s) => s.waiting) ?? live?.[0] ?? null;
   const screens = ["left", "day", ...(agent ? ["agent"] : [])];
   const showing = screens[Math.min(current, screens.length - 1)];
 
-  // The clock: each second while the agent's screen shows, each minute otherwise.
+  // The clock: each second while the agent's screen shows, else each 15 seconds (and as each screen comes on).
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), showing === "agent" ? 1000 : 30000);
+    const timer = setInterval(() => setNow(new Date()), showing === "agent" ? 1000 : 15000);
     return () => clearInterval(timer);
   }, [showing]);
 
-  // On to the next screen now and then (not when the system asks for less motion: then a tap on a marker does).
+  function go(next) {
+    setNow(new Date());
+    setCurrent(next);
+  }
+
+  // On to the next screen now and then (not when the system asks for less motion: then the markers do).
   useEffect(() => {
-    if (!start || reduced || screens.length < 2) return undefined;
-    const timer = setTimeout(() => setCurrent((i) => (i + 1) % screens.length), current === 0 ? DWELL + 900 : DWELL);
+    if (!start || !awake || reduced || screens.length < 2) return undefined;
+    const timer = setTimeout(() => go((current + 1) % screens.length), current === 0 ? DWELL + 1500 : DWELL);
     return () => clearTimeout(timer);
-  }, [start, reduced, current, screens.length]);
+  }, [start, awake, reduced, current, screens.length]);
 
-  const leftCells = useMemo(() => leftScreen(cols, left, total), [cols, left, total]);
   const minute = `${now.getHours()}:${now.getMinutes()}`;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const dayCells = useMemo(() => dayScreen(cols, events, now), [cols, events, minute]);
-  const agentCells = useMemo(() => agent && agentScreen(cols, agent, live.length, now), [cols, agent, live, now]);
+  const packed = useMemo(() => {
+    if (showing === "left") return pack(leftScreen(cols, left, total), 1);
+    if (showing === "day") return pack(dayScreen(cols, events, now), 2);
+    return agent ? pack(agentScreen(cols, agent, live.length, now), 3) : null;
+    // The day's screen changes by the minute, the agent's by the second.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showing, cols, left, total, events, agent, live, showing === "agent" ? now : minute]);
 
-  function tap(e) {
+  // What the canvas draws, handed over whole: `gen` goes up as the screen changes (the canvas notes the moment).
+  const scene = useSharedValue({ gen: 0, cur: null, prev: null });
+  const tap = useSharedValue({ n: 0, c: 0, r: 0 });
+  const shown = useRef({ gen: 0, name: null, cur: null });
+  useEffect(() => {
+    if (!start) return;
+    const s = shown.current;
+    if (s.name !== showing) {
+      s.gen += 1;
+      s.prev = s.cur;
+      s.name = showing;
+    }
+    s.cur = packed;
+    scene.set({ gen: s.gen, cur: packed, prev: s.prev });
+  }, [start, showing, packed, scene]);
+
+  // The clock the canvas draws by, and the moments it noted (when the screen changed, when you tapped).
+  const time = useSharedValue(0);
+  const seenGen = useSharedValue(0);
+  const shownAt = useSharedValue(0);
+  const seenTap = useSharedValue(0);
+  const tapAt = useSharedValue(-1e9);
+  const frames = useFrameCallback((frame) => {
+    "worklet";
+    const t = frame.timestamp;
+    if (seenGen.get() !== scene.get().gen) {
+      seenGen.set(scene.get().gen);
+      shownAt.set(t);
+    }
+    if (seenTap.get() !== tap.get().n) {
+      seenTap.set(tap.get().n);
+      tapAt.set(t);
+    }
+    time.set(t);
+  }, false);
+  useEffect(() => {
+    frames.setActive(!!start && awake && !reduced);
+  }, [frames, start, awake, reduced]);
+
+  // The dark dots, drawn once.
+  const grid = useMemo(() => createPicture((canvas) => {
+    const paint = Skia.Paint();
+    paint.setAntiAlias(true);
+    paint.setColor(Skia.Color(OFF));
+    for (let c = 0; c < cols; c++) for (let r = 0; r < ROWS; r++) canvas.drawCircle(c * PITCH + PITCH / 2, r * PITCH + PITCH / 2, R, paint);
+  }, { width: w, height: h }), [cols, w, h]);
+
+  const still = reduced;
+  const lit = useDerivedValue(() => createPicture((canvas) => {
+    const t = time.get();
+    const s = scene.get();
+    const since = still ? 1e9 : t - shownAt.get();
+    const paints = [];
+    const paint = (k) => {
+      if (!paints[k]) {
+        const p = Skia.Paint();
+        p.setAntiAlias(true);
+        p.setColor(Skia.Color(PALETTE[k]));
+        paints[k] = p;
+      }
+      return paints[k];
+    };
+    const dots = (screen, light) => {
+      for (let i = 0; i < screen.x.length; i++) {
+        const a = light(screen.s[i]);
+        if (a <= 0.02) continue;
+        const p = paint(screen.k[i]);
+        p.setAlphaf(a);
+        canvas.drawCircle(screen.x[i], screen.y[i], R, p);
+      }
+    };
+
+    // The screen going out, then the one coming on.
+    if (s.prev && !still && since < 400) dots(s.prev, (seed) => lightOut(since, seed));
+    if (s.cur) {
+      dots(s.cur, (seed) => (still ? 1 : lightIn(since, seed, t)));
+      // Its navy dot, beating.
+      if (s.cur.pulse && since > 700) {
+        const p = paint(ACCENT);
+        p.setAlphaf(still ? 1 : 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t / 175)));
+        canvas.drawCircle(s.cur.pulse.x, s.cur.pulse.y, R + 0.35, p);
+      }
+      // The agent at work: an equaliser along the bottom rows in its colour, its levels jumping at random.
+      if (s.cur.activity !== null && s.cur.activity !== undefined && !still && since > 500) {
+        const p = paint(s.cur.activity);
+        const step = Math.floor(t / 150);
+        for (let c = 2; c < cols - 2; c++) {
+          const level = 1 + Math.floor(hash(c, step, 7) * hash(c, step, 8) * 4.6);
+          for (let k = 0; k < level; k++) {
+            p.setAlphaf(1 - k * 0.2);
+            canvas.drawCircle(c * PITCH + PITCH / 2, (21 - k) * PITCH + PITCH / 2, R, p);
+          }
+        }
+      }
+    }
+    if (still) return;
+
+    // Stray dots lighting for a moment here and there, so the dark field is never dead.
+    for (let k = 0; k < 6; k++) {
+      const period = 2300 + k * 830;
+      const at = t + k * 977;
+      const local = at % period;
+      if (local > 520) continue;
+      const n = Math.floor(at / period);
+      const c = Math.floor(hash(k, n, 5) * cols);
+      const r = Math.floor(hash(k, n, 6) * ROWS);
+      const p = paint(k === 0 ? ACCENT : LINE);
+      p.setAlphaf(local < 60 ? local / 60 : 1 - (local - 60) / 460);
+      canvas.drawCircle(c * PITCH + PITCH / 2, r * PITCH + PITCH / 2, R, p);
+    }
+
+    // A tap: a ring of light running out from the finger through every dot, growing them as it passes, fading as it goes.
+    const waved = t - tapAt.get();
+    if (waved >= 0 && waved < 1500) {
+      const front = waved * 0.075;
+      const tc = tap.get().c;
+      const tr = tap.get().r;
+      const fade = 1 - waved / 1500;
+      const p = paint(WAVE_INK);
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < ROWS; r++) {
+          const d = Math.hypot(c - tc, r - tr);
+          const x = d - front;
+          if (x > 3 || x < -4) continue;
+          const i = Math.exp(-(x * x) / 2.4) * fade * Math.max(0.25, 1 - d / 90);
+          if (i < 0.04) continue;
+          p.setAlphaf(i);
+          canvas.drawCircle(c * PITCH + PITCH / 2, r * PITCH + PITCH / 2, R + 0.9 * i, p);
+        }
+      }
+    }
+  }, { width: w, height: h }));
+
+  function onTap(e) {
     const { locationX, locationY } = e.nativeEvent;
     haptic.select();
-    setWave({ c: Math.round(locationX / PITCH - 0.5), r: Math.round(locationY / PITCH - 0.5), at: Date.now() });
+    const n = tap.get().n + 1;
+    tap.set({ n, c: Math.round(locationX / PITCH - 0.5), r: Math.round(locationY / PITCH - 0.5) });
   }
 
   function pick(i) {
     haptic.select();
     animateLayout();
-    setCurrent(i);
+    go(i);
   }
 
-  const on = (name) => start && showing === name;
   const label = [`${left} left of ${total}`, agent && `${AGENT[agent.agent] ?? "An agent"} ${agent.waiting ? "waits for you" : "is working"}`].filter(Boolean).join(". ");
   return (
     <View>
-      <Pressable onPress={tap} accessibilityRole="image" accessibilityLabel={label} style={{ width, height: h, alignItems: "center" }}>
-        <View style={{ width: w, height: h }}>
-          <Svg width={w} height={h} style={StyleSheet.absoluteFill}>
-            <Defs>
-              <Pattern id="pmDotsOff" patternUnits="userSpaceOnUse" width={PITCH} height={PITCH}>
-                <Circle cx={PITCH / 2} cy={PITCH / 2} r={R} fill={OFF} />
-              </Pattern>
-            </Defs>
-            <Rect x={0} y={0} width={w} height={h} fill="url(#pmDotsOff)" />
-          </Svg>
-          <Twinkle cols={cols} width={w} height={h} reduced={reduced} />
-          <Screen {...leftCells} shown={on("left")} reduced={reduced} seed={1} width={w} height={h} />
-          <Screen {...dayCells} shown={on("day")} reduced={reduced} seed={2} width={w} height={h} />
-          {agentCells && <Screen {...agentCells} shown={on("agent")} reduced={reduced} seed={3} width={w} height={h}>
-            {!agent.waiting && <Activity cols={cols} width={w} height={h} color={AGENT_COLOR[agent.agent] ?? COLOR.fg} shown={on("agent")} reduced={reduced} />}
-          </Screen>}
-          <Boot cols={cols} width={w} height={h} reduced={reduced} start={start} />
-          <Wave origin={wave} cols={cols} width={w} height={h} />
-        </View>
+      <Pressable onPress={onTap} accessibilityRole="image" accessibilityLabel={label} style={{ width, height: h, alignItems: "center" }}>
+        <Canvas style={{ width: w, height: h }} pointerEvents="none">
+          <Picture picture={grid} />
+          <Picture picture={lit} />
+        </Canvas>
       </Pressable>
       <View style={styles.markers}>
         {screens.map((name, i) => (

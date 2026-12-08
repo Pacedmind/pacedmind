@@ -30,7 +30,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
  * list; what an agent waits for you to answer; and one line for the sessions to review, which opens Sessions. The
  * tab bar's + adds a task (`controls.add`). Opens on the last copy the phone saw; `start` is when it first shows.
  */
-export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSignedOut, onExecute, scroll, controls, start }) {
+export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSignedOut, onExecute, scroll, controls, start, awake }) {
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
   const [answering, setAnswering] = useState(null);
@@ -250,7 +250,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
         </View>
 
         {home && <View style={styles.display}>
-          <DotDisplay width={width} left={left} total={total} events={home.events} live={live} start={start}
+          <DotDisplay width={width} left={left} total={total} events={home.events} live={live} start={start} awake={awake}
             right={home.sections.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel={view === "cards" ? "Show as a list" : "Show as cards"}
               onPress={() => switchView(view === "cards" ? "list" : "cards")} hitSlop={10} style={({ pressed }) => pressed && styles.headPressed}>
               <Icon d={view === "cards" ? ICON.list : ICON.cards} size={17} width={1.8} color={COLOR.dim} />
