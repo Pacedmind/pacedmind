@@ -28,7 +28,7 @@ import {
   type AgentId, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
   type FolderRequest, type LaunchRequest, type Preference, type Priority, type Project, type Report, type ReportOutcome, type Session,
   type PushSubscriptionInput, type SessionAsk, type SessionEvent, type SessionStatus, type Settings, type Status, type Subtask, type Surface,
-  type Task,
+  type Task, type UpdateRequest,
 } from "@/lib/types";
 import { cleanNeeds } from "@/lib/needs";
 
@@ -870,6 +870,19 @@ export async function createLaunchRequest(): Promise<LaunchRequest> {
 }
 
 export async function settleLaunchRequest() {}
+
+/** Updating another computer goes through the account: there's none without one. */
+export async function createUpdateRequest(): Promise<UpdateRequest> {
+  throw new Error(CLOUD_ONLY);
+}
+
+export async function listUpdateRequests(): Promise<UpdateRequest[]> {
+  return [];
+}
+
+export async function answerUpdateRequest(): Promise<boolean> {
+  return false;
+}
 
 /** Execute on your other computers through the account: none without one (pairing by code still works). */
 export async function listExecuteShares(): Promise<Record<string, ExecuteShareReport>> {

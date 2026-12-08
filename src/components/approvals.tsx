@@ -11,8 +11,11 @@ import { Button, useAction } from "./ui";
 export interface ApprovalView {
   modelSettings?: import("@/lib/agent-models").ModelSelection | null;
   id: string;
-  /** Start a session, resume one, or send one back with changes (src/server/requests.ts); use a folder here; or pair. */
-  kind?: LaunchRequestKind | "folder" | "pair";
+  /**
+   * Start a session, resume one, or send one back with changes (src/server/requests.ts); use a folder here; pair; or
+   * update PacedMind here (`title` is who asked, `folder` the checkout).
+   */
+  kind?: LaunchRequestKind | "folder" | "pair" | "update";
   key: string;
   title: string;
   /** The agent and where it runs, in words ("Claude Code · Terminal"). */
@@ -24,6 +27,8 @@ export interface ApprovalView {
   changes?: string | null;
   /** For a start: what the task needs that the agent doesn't have on this computer. */
   missing?: string[];
+  /** For an update: Execute's threads at work here, whose turns end when PacedMind closes to install. */
+  working?: number;
   requestedAt: number;
   expiresAt: number;
 }
@@ -36,6 +41,7 @@ function ago(ms: number, now: number, tx: Translator = createTranslator("en")) {
 function question(a: ApprovalView, tx: Translator = createTranslator("en")): string {
   if (a.kind === "folder") return tx("Use a folder on this computer?");
   if (a.kind === "pair") return tx("Let {0} use Execute here?", [a.title]);
+  if (a.kind === "update") return tx("Update PacedMind on this computer?");
   if (a.kind === "changes") return tx("Send a session back with changes?");
   if (a.kind === "resume") {
     if (a.surface === "cloud") return tx("Pull a cloud session into a terminal here?");
@@ -77,6 +83,15 @@ export function Approvals({ items }: { items: ApprovalView[] }) {
             <p className="text-[12.5px] leading-relaxed text-fg3">
               {tx("{0} asks to run Execute's threads on this computer, with its agents, folders and apps, for 30 days. Allow it only if you asked from there.", [a.title])}
             </p>
+          ) : a.kind === "update" ? (
+            <div className="text-[12.5px] leading-relaxed text-fg3">
+              {tx("PacedMind pulls the latest commits into the checkout it was built from, builds and installs again. It closes while it installs, then opens again.")}
+              <br />
+              <span className="break-all font-mono text-[11.5px] text-fg2">{a.folder}</span>
+              {!!a.working && (
+                <p className="mt-1 text-fg2">{tx("Execute's threads at work here: {0}. Their turns stop when PacedMind closes.", [a.working])}</p>
+              )}
+            </div>
           ) : a.kind === "folder" ? (
             <div className="text-[12.5px] leading-relaxed text-fg3">
               {tx("For")}{a.title}:
@@ -108,7 +123,7 @@ export function Approvals({ items }: { items: ApprovalView[] }) {
           <div className="text-[12px] text-mut2">{tx("Asked by")}{" "}{asker(a)} · {ago(a.requestedAt, now, tx)}</div>
           <div className="flex justify-end gap-2">
             <Button onClick={() => run(() => denyLaunchAction(a.id), tx("Refused"))}>{tx("Refuse")}</Button>
-            <Button variant="primary" onClick={() => run(() => approveLaunchAction(a.id))}>{a.kind === "folder" ? tx("Use it") : a.kind === "pair" ? tx("Let it in") : tx("Allow")}</Button>
+            <Button variant="primary" onClick={() => run(() => approveLaunchAction(a.id))}>{a.kind === "folder" ? tx("Use it") : a.kind === "pair" ? tx("Let it in") : a.kind === "update" ? tx("Update") : tx("Allow")}</Button>
           </div>
         </div>
       ))}

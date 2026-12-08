@@ -3,7 +3,8 @@ import type { AgentId, FolderTargetKind, LaunchRequestKind, Surface } from "@/li
 
 /*
  * What waits for you to allow it in this computer's PacedMind window: sessions (requests.ts decides what goes in),
- * folders (folder-requests.ts) and other computers asking for this one's Execute (execute/pairing.ts). A separate module, so that signing out anywhere (supabase.ts) can clear them without
+ * folders (folder-requests.ts), other computers asking for this one's Execute (execute/pairing.ts) and asking it to
+ * update PacedMind (updates.ts). A separate module, so that signing out anywhere (supabase.ts) can clear them without
  * importing the launcher.
  */
 
@@ -63,7 +64,22 @@ export interface PairApproval {
   expiresAt: number;
 }
 
+/** Another of your computers, or the web app, asking this computer to update PacedMind (updates.ts). */
+export interface UpdateApproval {
+  id: string;
+  /** Who asked: the asking computer's name as the account lists it, or "the web app". */
+  name: string;
+  /** The checkout it would pull and build, from this computer's own build record. */
+  checkout: string;
+  /** Execute's threads at work here when it was last looked at: updating ends their turns. */
+  working: number;
+  requestedAt: number;
+  expiresAt: number;
+}
+
 const g = globalThis as unknown as {
+  __pacedmindUpdateApprovals?: Map<string, UpdateApproval>;
+  __pacedmindUpdatesHandled?: Set<string>;
   __pacedmindPairApprovals?: Map<string, PairApproval>;
   __pacedmindPairsHandled?: Set<string>;
   __pacedmindApprovals?: Map<string, Approval>;
@@ -87,8 +103,14 @@ export const pairApprovals = () => (g.__pacedmindPairApprovals ??= new Map());
 /** Requests for Execute this computer already decided or put in front of you: never twice. */
 export const handledPairRequests = () => (g.__pacedmindPairsHandled ??= new Set());
 
+export const updateApprovals = () => (g.__pacedmindUpdateApprovals ??= new Map());
+
+/** Update requests this computer already decided or put in front of you: never twice. */
+export const handledUpdateRequests = () => (g.__pacedmindUpdatesHandled ??= new Set());
+
 export function clearApprovals() {
   approvals().clear();
   folderApprovals().clear();
   pairApprovals().clear();
+  updateApprovals().clear();
 }

@@ -7,6 +7,7 @@ import { readAgentCatalog } from "./agent-models";
 import type { ModelCatalog } from "@/lib/agent-models";
 import * as repo from "./repo";
 import { agentCommandFor, deviceConfig, thisPlatform, updateDevice } from "./device";
+import { buildTag } from "./build-record";
 import { agentExtras, folderExtras, serverChoices } from "./extras";
 import { usesCloud } from "./scope";
 import { execLine, plainCommand, runCommand, runFile } from "./shell";
@@ -25,8 +26,16 @@ import {
  * so Settings on every computer shows it. Sessions run on a computer in a terminal or an agent's desktop app.
  */
 
-/** PacedMind's version here, as this computer reports it to the account (null if it isn't in the shape the database keeps). */
-export const APP_VERSION: string | null = appVersionOk(pkg.version) ? pkg.version : null;
+/**
+ * PacedMind's version here, as this computer reports it to the account (null if it isn't in the shape the database
+ * keeps), with the commit an app built from a checkout here was built at: "0.1.0+124712d", so Settings → Computers shows
+ * which computers run what, and when an update reached one (updates.ts).
+ */
+export const APP_VERSION: string | null = (() => {
+  const tag = buildTag();
+  const v = tag ? `${pkg.version}+${tag}` : pkg.version;
+  return appVersionOk(v) ? v : appVersionOk(pkg.version) ? pkg.version : null;
+})();
 
 const g = globalThis as unknown as {
   __pacedmindTools?: Device["agents"];

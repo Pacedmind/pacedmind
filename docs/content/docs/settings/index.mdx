@@ -74,6 +74,28 @@ Signed in, each computer's **From elsewhere** line shows what it does with sessi
 
 A computer whose code is off takes session requests from the agents you connected too, and with **Start** they start at once. See [General](#general) before you switch a computer's code off.
 
+### Updating another computer
+
+Signed in, every computer but this one has **Update** next to its name. It asks that computer to update the PacedMind it runs: to pull the latest commits into the checkout its PacedMind was built from with `npm run desktop`, then build and install it again, as `npm run desktop` does there. Only a PacedMind built that way on Windows or macOS can update itself; one installed from a download refuses, with *PacedMind there wasn't built from a checkout on that computer (npm run desktop), so it can't update itself.*
+
+1. Select **Update** on the computer's card. The dialog asks *Update PacedMind on DESKTOP-1?* and says what happens there.
+2. Enter a current two-factor code if the dialog asks for one. It asks when that computer takes requests only with a code, unless you entered one in the last few minutes.
+3. Select **Update**. A message such as *Sent to DESKTOP-1: allow it there to update.* confirms the request.
+
+The request follows that computer's **From elsewhere** setting, as a session asked for from elsewhere does:
+
+| Setting there | What happens |
+| --- | --- |
+| **Refuse** | **Update** is unavailable: *It doesn't take requests from elsewhere. Change that there.* |
+| **Ask me** | The request waits there as a card, *Update PacedMind on this computer?*, with the checkout's folder and how many of Execute's threads are at work there. **Update** starts it, **Refuse** refuses it. It waits ten minutes. |
+| **Start** | It updates within seconds. While Execute's agents are at work there, it waits until they're done, up to ten minutes. |
+
+That computer reads the checkout from its own record of where it was built, never from the request. It runs `git pull --ff-only` there, so a checkout whose branch can't fast-forward stays as it is, and the request fails with git's message. Then PacedMind there closes while it builds and installs, and opens again; Execute's agents at work there stop with it.
+
+The card's **Update** line shows what became of the latest update asked of that computer in the last day: *Asked at 10:40, waiting for DESKTOP-1*, *Updating since 10:41…*, *Updated at 10:44* with the commit it runs now, *Failed at 10:44* or *Refused at 10:41*, with a note from that computer such as *Pulled 3 commits on master, 124712d to 9f3c2a1. Built and installed.* **Withdraw** takes back a request still waiting. Each computer shows its PacedMind version with the commit it was built from, such as *0.1.0+9f3c2a1*.
+
+To update this computer, run `npm run desktop` in its checkout. See [Install](/getting-started/install).
+
 Computers is in the Settings menu. Search for **Computers** in the command menu to open it directly. Older links to the Computers page also open it here.
 
 ## Data

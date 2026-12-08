@@ -4,16 +4,19 @@ import { createTranslator, type Translator } from "@/lib/i18n";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
-import { checkDeviceAction, connectAgentAction, renameDeviceAction, setDefaultDeviceAction, updateDeviceSettingsAction } from "@/app/actions";
+import {
+  checkDeviceAction, connectAgentAction, renameDeviceAction, requestUpdateAction, setDefaultDeviceAction, updateDeviceSettingsAction, withdrawUpdateAction,
+} from "@/app/actions";
 import { revokeDeviceAction, revokeDevicesAction } from "@/app/auth/actions";
 import { ago } from "@/lib/ago";
 import { parseLocal, toDateStr } from "@/lib/dates";
 import { REMOTE_START_LABEL, REMOTE_START_OPTIONS, fromElsewhereText, remoteCodeLabel } from "@/lib/from-elsewhere";
 import {
-  AGENT_LABEL, APP_LABEL, CLOUD_LABEL, deviceOnline, mcpReaches, platformName,
-  type AgentId, type AgentTools, type Device, type RemoteStart, type ReportOutcome, type SessionStatus, type Surface,
+  AGENT_LABEL, APP_LABEL, CLOUD_LABEL, UPDATE_SILENT_MS, deviceOnline, mcpReaches, platformName,
+  type AgentId, type AgentTools, type Device, type RemoteStart, type ReportOutcome, type SessionStatus, type Surface, type UpdateRequest,
 } from "@/lib/types";
 import { ConfirmDialog } from "../dialog";
 import { InlineName } from "../entity-menu";
@@ -21,7 +24,8 @@ import { AgentIcon, Icon, SurfaceIcon, type IconName } from "../icons";
 import { ToolIcon } from "../tool-icon";
 import { TailscaleActions, TailscaleDeviceList, tailscaleStateText, useTailscale } from "../remote-access";
 import { sameComputer, type TailscaleDevice, type TailscaleView } from "@/lib/tailscale";
-import { Button, Segmented, Switch, cx, useAction } from "../ui";
+import { useLaunchState } from "../request-status";
+import { Button, Segmented, Switch, cx, toast, useAction } from "../ui";
 
 /* ---------- data from the server ---------- */
 
@@ -84,7 +88,7 @@ const SESSIONS_SHOWN = 6;
 
 /* ---------- the view ---------- */
 
-export function ComputersView({ devices, hereId, account, registering, sessions, mcpUrl, now: serverNow }: {
+export function ComputersView({ devices, hereId, account, registering, sessions, updates, mcpUrl, now: serverNow }: {
   /** The account's signed-in computers, this one first; without an account, just this one. */
   devices: Device[];
   /** This computer's id among them (the desktop app; "" without an account); null in the web app. */
@@ -94,6 +98,8 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
   /** Signed in in the desktop app, but this computer hasn't joined the account's list yet (it does within seconds). */
   registering: boolean;
   sessions: ComputerSession[];
+  /** The latest update asked of each computer in the last day, by its id (Update, src/server/updates.ts). */
+  updates: Record<string, UpdateRequest>;
   /** This computer's MCP address, for connecting its agents; null in the web app. */
   mcpUrl: string | null;
   /** The server's clock (ms), so the first render matches it. */
@@ -106,6 +112,7 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
   const [renaming, setRenaming] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<Device | null>(null);
   const [leavingEarlier, setLeavingEarlier] = useState(false);
+  const [updating, setUpdating] = useState<Device | null>(null);
   const now = Math.max(ticked, serverNow);
   const others = devices.some((d) => d.id !== hereId);
   // Tailscale as this computer sees it (the desktop app): each computer on the tailnet, and the tailnet's devices.
@@ -158,6 +165,9 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
       onCheck={() => run(() => checkDeviceAction())}
       onConnect={connect}
       onRemote={(patch) => run(() => updateDeviceSettingsAction(patch))}
+      update={updates[d.id] ?? null}
+      onUpdate={() => setUpdating(d)}
+      onWithdraw={(id) => run(() => withdrawUpdateAction(id))}
       onSignOut={() => setLeaving(d)} />
   );
 
@@ -224,6 +234,8 @@ export function ComputersView({ devices, hereId, account, registering, sessions,
         </ConfirmDialog>
       )}
 
+      {updating && <UpdateDialog d={updating} onClose={() => setUpdating(null)} />}
+
       {leaving && (
         <ConfirmDialog title={leaving.id === hereId ? tx("Sign this computer out?") : tx("Sign {0} out?", [leaving.name])} confirmLabel={tx("Sign out")} danger
           onCancel={() => setLeaving(null)}
@@ -257,7 +269,7 @@ function earlierEntries(devices: Device[], hereId: string | null, online: (d: De
 
 /* ---------- one computer ---------- */
 
-function Computer({ d, here, desktop, account, online, now, tailscale, sessions, renaming, pending, onRename, onRenamed, onSave, onDefault, onCheck, onConnect, onRemote, onSignOut }: {
+function Computer({ d, here, desktop, account, online, now, tailscale, sessions, renaming, pending, onRename, onRenamed, onSave, onDefault, onCheck, onConnect, onRemote, update, onUpdate, onWithdraw, onSignOut }: {
   d: Device; here: boolean;
   /** It on the tailnet, as this computer's Tailscale sees it (matched by its host name); null when it isn't, or unknown. */
   tailscale: TailscaleDevice | null;
@@ -270,6 +282,10 @@ function Computer({ d, here, desktop, account, online, now, tailscale, sessions,
   onDefault: () => void; onCheck: () => void; onConnect: (agent: AgentId) => void;
   /** Changes this computer's settings for sessions asked for from elsewhere (its own window only). */
   onRemote: (patch: { remoteStart?: RemoteStart; remoteCode?: boolean }) => void;
+  /** The latest update asked of it in the last day; Update asks for another, Withdraw takes back one still waiting. */
+  update: UpdateRequest | null;
+  onUpdate: () => void;
+  onWithdraw: (id: string) => void;
   onSignOut: () => void;
 }) {
   const tx = useTranslation();
@@ -277,6 +293,8 @@ function Computer({ d, here, desktop, account, online, now, tailscale, sessions,
   const list = [...sessions].sort((a, b) =>
     Number(b.status === "finished") - Number(a.status === "finished") || a.startedAt.localeCompare(b.startedAt));
   const status = here ? (account ? tx("Online") : null) : online ? tx("Online") : d.lastSeenAt ? tx("Last seen {0}", [ago(d.lastSeenAt, now, tx)]) : tx("Not seen yet");
+  // Another computer of the account can be asked to update; one with an update waiting or running can't, again.
+  const updateOpen = !!update && updateIsOpen(update, now);
 
   return (
     // Relative, so the screen-reader labels (absolutely placed) scroll with the card instead of stretching the page.
@@ -339,6 +357,13 @@ function Computer({ d, here, desktop, account, online, now, tailscale, sessions,
             <Button disabled={pending} onClick={onCheck} title={tx("Looks for Claude Code and Codex on this computer again")}>
               <Icon name="refresh" size={12} />{tx("Check again")}</Button>
           )}
+          {account && !here && (
+            <Button disabled={pending || updateOpen || d.remoteStart === "off"} onClick={onUpdate}
+              title={d.remoteStart === "off" ? tx("It doesn't take requests from elsewhere. Change that there.")
+                : updateOpen ? tx("An update is already waiting or running there.")
+                  : tx("Pulls the latest commits into the checkout its PacedMind was built from, then builds and installs it again")}>
+              <Icon name="download" size={12} />{tx("Update")}</Button>
+          )}
           {account && !d.isDefault && (
             <Button disabled={pending} onClick={onDefault} title={tx("Sessions go to the default computer when neither the task nor its project names one.")}>
               {tx("Make default")}</Button>
@@ -353,6 +378,11 @@ function Computer({ d, here, desktop, account, online, now, tailscale, sessions,
         {account && (
           <Line label={tx("From elsewhere")} title={tx("Sessions asked for from the web app or another computer. Each computer sets this itself, in its desktop app.")}>
             <FromElsewhere d={d} editable={here && desktop} onChange={onRemote} />
+          </Line>
+        )}
+        {account && update && update.status !== "withdrawn" && (
+          <Line label={tx("Update")} title={tx("The latest update asked of it in the last day")}>
+            <UpdateStatusLine u={update} name={d.name} now={now} pending={pending} onWithdraw={onWithdraw} />
           </Line>
         )}
         <Line label={tx("Sessions")}>
@@ -374,6 +404,128 @@ function Computer({ d, here, desktop, account, online, now, tailscale, sessions,
 }
 
 const Sep = () => <span aria-hidden className="text-faint">·</span>;
+
+/* ---------- updating it ---------- */
+
+/** Waiting for the computer, or started there and not yet silent for too long. */
+const updateIsOpen = (u: UpdateRequest, now: number) =>
+  (u.status === "pending" && Date.parse(u.expiresAt) > now)
+  || (u.status === "updating" && now - Date.parse(u.decidedAt ?? u.requestedAt) < UPDATE_SILENT_MS);
+
+/** What became of the latest update asked of a computer: waiting, updating, done, or why not. */
+function UpdateStatusLine({ u, name, now, pending, onWithdraw }: {
+  u: UpdateRequest; name: string; now: number; pending: boolean; onWithdraw: (id: string) => void;
+}) {
+  const tx = useTranslation();
+  const time = (iso: string | null) => tx.date(new Date(iso ?? u.requestedAt), "HH:mm");
+  // The computer writes its note in a few fixed English sentences (updates.ts, after-update.ts): each one translated.
+  const note = u.note ? u.note.split(/(?<=[.…])\s+(?=[A-Z])/).map((part) => tx.generated(part)).join(" ") : null;
+  const silent = u.status === "updating" && !updateIsOpen(u, now);
+  const head = u.status === "pending" ? (Date.parse(u.expiresAt) > now ? tx("Asked at {0}, waiting for {1}", [time(u.requestedAt), name]) : tx("Not answered in time"))
+    : u.status === "updating" ? (silent ? tx("Started at {0}, but it didn't say how it went", [time(u.decidedAt)]) : tx("Updating since {0}…", [time(u.decidedAt)]))
+      : u.status === "done" ? tx("Updated at {0}", [time(u.finishedAt)])
+        : u.status === "failed" ? tx("Failed at {0}", [time(u.finishedAt ?? u.decidedAt)])
+          : u.status === "refused" ? tx("Refused at {0}", [time(u.decidedAt)])
+            : tx("Not answered in time");
+  return (
+    <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 py-1 text-[12.5px] @max-xl:min-h-0">
+      <span className={cx("inline-flex items-center gap-1.5", u.status === "failed" ? "text-fg" : "text-fg2")} suppressHydrationWarning>
+        {u.status === "updating" && !silent && <Icon name="refresh" size={12} className="shrink-0 animate-spin text-mut2" />}
+        {head}
+      </span>
+      {u.commit && <span className="font-mono text-[11.5px] text-mut2">{u.commit.slice(0, 7)}</span>}
+      {note && <span className="min-w-0 basis-full text-[12px] leading-relaxed text-mut">{note}</span>}
+      {u.status === "pending" && Date.parse(u.expiresAt) > now && (
+        <Button size="sm" disabled={pending} onClick={() => onWithdraw(u.id)}>{tx("Withdraw")}</Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Asks another computer to update PacedMind: what it will do there, and a current two-factor code unless one was
+ * entered in the last few minutes or that computer takes requests without one.
+ */
+function UpdateDialog({ d, onClose }: { d: Device; onClose: () => void }) {
+  const tx = useTranslation();
+  const router = useRouter();
+  const titleId = useId();
+  const { codeFreshUntil } = useLaunchState();
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [opened] = useState(() => Date.now());
+  const codeRef = useRef<HTMLInputElement>(null);
+  const fresh = !!codeFreshUntil && codeFreshUntil > opened + 5_000;
+  const showCode = needCode || (d.remoteCode && !fresh);
+  const ready = !busy && (!showCode || code.length === 6);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  useEffect(() => { if (needCode) codeRef.current?.focus(); }, [needCode]);
+
+  const submit = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    type Answer = Awaited<ReturnType<typeof requestUpdateAction>>;
+    const r: Answer = await requestUpdateAction(d.id, showCode ? code : "")
+      .catch((err: unknown): Answer => ({ ok: false, error: err instanceof Error ? err.message : tx("That didn't go through. Try again.") }));
+    setBusy(false);
+    if (!r.ok) {
+      setError(r.error ?? tx("That didn't go through. Try again."));
+      if (r.needCode) {
+        setNeedCode(true);
+        setCode("");
+      }
+      return;
+    }
+    toast(r.message ?? tx("Sent to {0}", [d.name]));
+    router.refresh();
+    onClose();
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-start justify-center bg-overlay pt-32 max-md:px-3 max-md:pt-20" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <form role="dialog" aria-labelledby={titleId} onSubmit={submit}
+        className="flex w-[460px] max-w-full flex-col gap-3 rounded-xl border border-line2 bg-raised p-5 shadow-[var(--shadow-popover)]">
+        <h2 id={titleId} className="text-[15px] font-semibold text-strong">{tx("Update PacedMind on {0}?", [d.name])}</h2>
+        <div className="flex flex-col gap-2 text-[13px] leading-relaxed text-mut">
+          <p>{tx("{0} pulls the latest commits into the checkout its PacedMind was built from, then builds and installs it again. PacedMind there closes while it installs, and Execute's agents at work there stop.", [d.name])}</p>
+          <p>{d.remoteStart === "auto"
+            ? tx("It updates within seconds, or once Execute's agents there are done.")
+            : tx("It waits there until you allow it, for 10 minutes.")}
+          {!deviceOnline(d) && ` ${tx("It hasn't been online in the last few minutes.")}`}</p>
+          <p className="text-[12px] text-mut2">{tx("Only a PacedMind built from a checkout on that computer (npm run desktop) can update itself this way.")}</p>
+        </div>
+        {showCode ? (
+          <label className="flex flex-col gap-1.5">
+            <span className="text-[12px] text-mut">{tx("Two-factor code")}</span>
+            <input ref={codeRef} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} autoFocus
+              inputMode="numeric" autoComplete="one-time-code" enterKeyHint="send" placeholder="000000"
+              className="h-10 w-full rounded-md border border-line2 bg-input px-2.5 text-center font-mono text-[18px] tracking-[0.35em] text-fg outline-none placeholder:text-dim focus:border-line-strong" />
+          </label>
+        ) : (
+          <p className="flex items-center gap-2 text-[12px] text-mut2">
+            <Icon name="check" size={12} strokeWidth={2.2} className="shrink-0" />
+            {d.remoteCode ? tx("No code needed: you entered one in the last few minutes.") : tx("No code needed: {0} takes requests without one.", [d.name])}
+          </p>
+        )}
+        {error && <p role="alert" className="rounded-md border border-line-strong px-3 py-2 text-[12.5px] leading-relaxed text-fg">{tx.generated(error)}</p>}
+        <div className="mt-1 flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>{tx("Cancel")}</Button>
+          <Button type="submit" variant="primary" disabled={!ready}>{busy ? tx("Sending…") : tx("Update")}</Button>
+        </div>
+      </form>
+    </div>,
+    document.body,
+  );
+}
 
 /** Tailscale on this computer, and every device on the tailnet: how your other devices reach this one (headless mode). */
 function TailnetSection({ view, computers, set }: { view: TailscaleView; computers: Device[]; set: (v: TailscaleView) => void }) {

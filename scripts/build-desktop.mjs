@@ -175,6 +175,27 @@ else console.log("  Execute's UI isn't built (npm run execute-ui -- build): the 
 const executeEngine = flags.has("--release") ? null : t3Server() ?? builtEngine;
 if (executeEngine) fs.writeFileSync(path.join(stage, "execute-engine.json"), JSON.stringify({ server: executeEngine }));
 else if (!flags.has("--release")) console.log("  No T3 server here: Execute will say it isn't set up.");
+// The checkout this app is built from, its commit, and the variables the build took from its environment: this
+// computer's own record, so that PacedMind can update itself when another of your computers asks (src/server/updates.ts,
+// which reads nothing of the kind from the account). Never for a release: its users have no checkout.
+if (!flags.has("--release")) {
+  const git = (...args) => {
+    try {
+      return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return null; // Not a git checkout.
+    }
+  };
+  const env = {};
+  for (const name of ["ORGANIZER_T3_SERVER", "GOOGLE_CALENDAR_DESKTOP_CREDENTIALS", "EXECUTE_UI_DIR", "PNPM_HOME"]) {
+    if (process.env[name]?.trim()) env[name] = process.env[name].trim();
+  }
+  const commit = git("rev-parse", "HEAD");
+  fs.writeFileSync(path.join(stage, "build.json"), JSON.stringify({
+    checkout: root, commit, dirty: commit ? !!git("status", "--porcelain", "--untracked-files=no") : false,
+    builtAt: new Date().toISOString(), env,
+  }));
+}
 for (const file of ["main.mjs", "computer-overlay.mjs", "mac-permissions.mjs", "window-tracker.mjs", "localization.mjs", "node-executable.mjs", "task-windows.mjs", "task-note-controls.mjs", "task-note-opener.mjs", "task-note-layout.mjs", "task-note-workspace.mjs", "task-note-motion.mjs", "preload.cjs", "icon.ico", "icon.png", "trayTemplate.png", "trayTemplate@2x.png"]) {
   fs.copyFileSync(path.join(root, "desktop", file), path.join(stage, file));
 }

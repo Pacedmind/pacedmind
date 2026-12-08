@@ -11,6 +11,10 @@
 // text given here, so its agent carries on where the restart cut it off. The thread is the agent's own
 // (T3CODE_THREAD_ID, which Execute gives Claude's and Codex's shells), unless --thread names another of this
 // computer's.
+//
+// PacedMind itself runs it with --request <id> when another of your computers asked this one to update
+// (src/server/updates.ts): then there's no thread, and the restarted app tells the account how it went instead, with
+// the text given here (what was pulled) in front.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -23,6 +27,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const self = fileURLToPath(import.meta.url);
 
 const THREAD = /^[\w.:-]{1,128}$/;
+const REQUEST = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ID = /^[0-9a-f]{12}$/;
 const MAX_MESSAGE = 4000;
 /** How long the thread waits for the build to report back before it hears that it didn't. */
@@ -74,7 +79,10 @@ export function handOff(args) {
   if (!windows && !mac) throw new Error("Updating the installed app works on Windows and macOS.");
   const message = (valueOf(args, "--continue") ?? "").trim();
   if (message.length > MAX_MESSAGE) throw new Error(`Keep the text for after the restart under ${MAX_MESSAGE} characters.`);
-  const thread = valueOf(args, "--thread") ?? process.env.T3CODE_THREAD_ID ?? null;
+  const request = valueOf(args, "--request") ?? null;
+  if (request !== null && !REQUEST.test(request)) throw new Error(`That isn't an update request's id: ${request}`);
+  // An update another computer asked for answers there, never to a thread the app happened to be started from.
+  const thread = valueOf(args, "--thread") ?? (request ? null : process.env.T3CODE_THREAD_ID ?? null);
   if (thread !== null && !THREAD.test(thread)) throw new Error(`That isn't a thread id: ${thread}`);
   const flags = args.filter((a) => PASSED.has(a));
   if (!flags.includes("--allow-unlanded")) assertLanded(root, { skip: "--allow-unlanded" });
@@ -100,7 +108,7 @@ export function handOff(args) {
   for (const [k, v] of Object.entries(process.env)) if (v && KEEP_ENV.includes(k.toUpperCase())) env[k] = v;
   const now = new Date();
   writeNote(file, {
-    version: 1, id, thread, message, checkout: root, flags, env, log,
+    version: 1, id, thread, request, message, checkout: root, flags, env, log,
     requestedAt: now.toISOString(), until: new Date(now.getTime() + WAIT_MS).toISOString(), result: null,
   });
   fs.writeFileSync(log, `PacedMind update ${id}, handed off ${now.toISOString()} from ${root}\n`);
@@ -122,6 +130,8 @@ export function handOff(args) {
   if (thread) {
     console.log(`Once PacedMind is back, it writes to this thread (${thread}) with the result${message ? " and your text" : ""}.`);
     console.log("End this turn now: PacedMind closes while it installs, and this turn with it.");
+  } else if (request) {
+    console.log(`Once PacedMind is back, it tells the computer that asked (request ${request}) how it went.`);
   } else {
     console.log("No thread to come back to (no T3CODE_THREAD_ID, no --thread): the log says how it went.");
   }

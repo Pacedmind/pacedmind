@@ -1,8 +1,11 @@
 import "server-only";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { routineComputerAccessProblem } from "@/server/computer-access";
 import { dataDir } from "@/server/device";
+import * as repo from "@/server/repo";
+import { usesCloud } from "@/server/scope";
 import { MODE } from "@/server/supabase";
 
 /**
@@ -13,6 +16,10 @@ import { MODE } from "@/server/supabase";
  * this computer's own build, in this computer's data folder, and the message goes only to a thread of this computer's
  * engine, once this sign-in may control computers (as the Execute page asks). A note whose build never reports back
  * is delivered once its time is up, saying so; one still not delivered a day later is dropped.
+ *
+ * An update another computer asked for (updates.ts) leaves a note with that request instead of a thread: once the
+ * build is over, the account hears how it went (done or failed, the commit, a short note without paths), and the
+ * computer that asked shows it in Settings → Computers.
  */
 
 interface Result {
@@ -26,6 +33,8 @@ interface Result {
 interface Note {
   id: string;
   thread: string | null;
+  /** The update request another computer sent (update_requests), for an update it asked for. */
+  request: string | null;
   message: string;
   log: string;
   requestedAt: string;
@@ -36,6 +45,7 @@ interface Note {
 
 const ID = /^[0-9a-f]{12}$/;
 const THREAD = /^[\w.:-]{1,128}$/;
+const REQUEST = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Tries before a note that can't be delivered (its thread is gone, say) is dropped. */
 const TRIES = 5;
 /** Logs of earlier updates kept this long. */
@@ -53,11 +63,13 @@ function noteOf(v: unknown): Note | null {
   const n = v as Record<string, unknown>;
   const id = str(n.id, 12);
   const thread = n.thread === null ? null : str(n.thread, 128);
+  const request = n.request == null ? null : str(n.request, 36);
   const message = str(n.message, 4000);
   const log = str(n.log, 1000);
   const requestedAt = date(n.requestedAt);
   const until = date(n.until);
   if (!id || !ID.test(id) || (thread !== null && !THREAD.test(thread)) || message === null || !log || !requestedAt || !until) return null;
+  if (n.request != null && (!request || !REQUEST.test(request))) return null;
   let result: Result | null = null;
   if (n.result) {
     const r = n.result as Record<string, unknown>;
@@ -71,7 +83,7 @@ function noteOf(v: unknown): Note | null {
     };
   }
   const attempts = typeof n.attempts === "number" && Number.isInteger(n.attempts) ? n.attempts : 0;
-  return { id, thread, message, log, requestedAt, until, result, attempts };
+  return { id, thread, request, message, log, requestedAt, until, result, attempts };
 }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -92,6 +104,27 @@ export function afterUpdateText(note: Pick<Note, "message" | "log" | "requestedA
   }
   if (note.message) lines.push("", `Your note for after the restart: ${note.message}`);
   return lines.join("\n");
+}
+
+/** A line of the build's log for the account: no home folder or other path of this computer's, and short. */
+function plain(line: string): string {
+  const home = os.homedir();
+  let out = home ? line.split(home).join("~") : line;
+  out = out.replace(/(?:[A-Za-z]:)?[\\/](?:[^\s"'`\\/]+[\\/])+[^\s"'`]*/g, "…");
+  return out.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+/** What the computer that asked hears: what was pulled, and how the build went. */
+export function requestNoteText(note: Pick<Note, "message" | "result">): string {
+  const r = note.result;
+  const pulled = note.message.trim().replace(/[.\s]+$/, "");
+  const lead = pulled ? `${pulled}. ` : "";
+  if (!r) return `${lead}The build didn't report back in time, so it may have stopped halfway; its log is on that computer.`;
+  if (r.exitCode === 0) {
+    return `${lead}Built and installed${r.executeBuilt ? "" : ", without Execute (the log on that computer says why)"}.`;
+  }
+  const last = [...r.tail].reverse().map(plain).find((l) => l.length > 3);
+  return `${lead}The build failed (exit code ${r.exitCode}), so it may still run the version from before${last ? `: ${last}` : "."}`.slice(0, 500);
 }
 
 function remove(note: Pick<Note, "id">) {
@@ -125,7 +158,7 @@ export async function deliverAfterUpdate(): Promise<void> {
         if (Date.now() - fs.statSync(file).mtimeMs > 60_000) fs.rmSync(file, { force: true });
         continue;
       }
-      if (!note.thread) {
+      if (!note.thread && !note.request) {
         if (note.result) remove(note);
         continue;
       }
@@ -135,7 +168,8 @@ export async function deliverAfterUpdate(): Promise<void> {
       }
       if (!note.result && Date.now() < Date.parse(note.until)) continue; // Still building.
       if (await routineComputerAccessProblem()) continue; // Signing in: once it's done.
-      await deliver(note, file);
+      if (note.request) await settle(note, file);
+      else await deliver(note, file);
     }
     cleanLogs();
   } catch (e) {
@@ -143,6 +177,33 @@ export async function deliverAfterUpdate(): Promise<void> {
   } finally {
     busy = false;
   }
+}
+
+/** Tells the account how an update another computer asked for went. */
+async function settle(note: Note, file: string) {
+  if (!(await usesCloud())) return; // Signed out for now: the account hears once it's back (or the note goes stale).
+  const r = note.result;
+  try {
+    await repo.answerUpdateRequest(note.request!, r?.exitCode === 0 ? "done" : "failed", {
+      note: requestNoteText(note), commit: r?.commit ?? null,
+    });
+    remove(note);
+  } catch (e) {
+    console.error(`[organizer] couldn't report update ${note.id} to request ${note.request}`, e);
+    retryLater(note, file);
+  }
+}
+
+/** One more try used up; after the last one the note goes. */
+function retryLater(note: Note, file: string) {
+  const attempts = note.attempts + 1;
+  if (attempts >= TRIES) {
+    remove(note);
+    return;
+  }
+  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...raw, attempts }, null, 2));
+  fs.renameSync(`${file}.tmp`, file);
 }
 
 async function deliver(note: Note, file: string) {
@@ -157,14 +218,7 @@ async function deliver(note: Note, file: string) {
     await engine.messageThread(note.thread!, afterUpdateText(note), `update-${note.id}`);
     remove(note);
   } catch (e) {
-    const attempts = note.attempts + 1;
-    console.error(`[organizer] couldn't write to thread ${note.thread} after update ${note.id} (try ${attempts})`, e);
-    if (attempts >= TRIES) {
-      remove(note);
-      return;
-    }
-    const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...raw, attempts }, null, 2));
-    fs.renameSync(`${file}.tmp`, file);
+    console.error(`[organizer] couldn't write to thread ${note.thread} after update ${note.id} (try ${note.attempts + 1})`, e);
+    retryLater(note, file);
   }
 }

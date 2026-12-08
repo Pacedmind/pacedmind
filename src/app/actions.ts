@@ -27,6 +27,7 @@ import { linkFolder, mergeProjects } from "@/server/project-links";
 import { changePreferences, type PreferenceChanges } from "@/server/preferences";
 import { approveFolder, isFolderApproval, refuseFolder } from "@/server/folder-requests";
 import { approvePair, isPairApproval, refusePair } from "@/server/execute/pairing";
+import { approveUpdate, isUpdateApproval, refuseUpdate } from "@/server/updates";
 import { STEP_UP_REFUSED, codeFreshUntil, refusedStepUp, verifyCode } from "@/server/step-up";
 import { MODE, readAuthState, supabase } from "@/server/supabase";
 import { cloudOrigin } from "@/server/supabase-config";
@@ -574,6 +575,52 @@ export async function withdrawAskAction(askId: string): Promise<Result> {
   return done({ ok: true, message: "Answer it in the agent's terminal." });
 }
 
+/* ---------- updating another computer ---------- */
+
+/**
+ * Asks another computer of the account to update PacedMind: to pull the checkout its app was built from and build it
+ * again (src/server/updates.ts). Like a session asked of it, it needs a fresh two-factor code unless that computer takes
+ * requests without one (`code`, or "" to use one entered in the last four minutes), and that computer's own setting for
+ * requests from elsewhere decides. The request names only the computer: what runs is that computer's own record.
+ */
+export async function requestUpdateAction(deviceId: string, code: string): Promise<Requested> {
+  await guard();
+  if (!(await usesCloud())) return { ok: false, error: "Sign in to PacedMind Cloud to use your other computers." };
+  const access = await computerAccessProblem();
+  if (access) return { ok: false, error: access };
+  const device = await repo.getDevice(deviceId);
+  if (!device || device.revokedAt) return { ok: false, error: "That computer isn't signed in to PacedMind anymore." };
+  if (MODE === "desktop" && device.id === thisDeviceId()) return { ok: false, error: "Update this computer with npm run desktop in its checkout." };
+  if (device.remoteStart === "off") return { ok: false, error: `${device.name} doesn't take requests from elsewhere. Change that there, in Settings → Computers.` };
+  const given = !!(code ?? "").trim();
+  if (device.remoteCode || given) {
+    const stale = await stepUp(code);
+    if (stale) return stale;
+  }
+  try {
+    const r = await repo.createUpdateRequest(device.id);
+    const next = device.remoteStart === "auto" ? "it updates within seconds, once Execute's agents there are done" : "allow it there to update";
+    const away = deviceOnline(device) ? "" : " It hasn't been online in the last few minutes; the request waits there for 10 minutes.";
+    return done({ ok: true, requestId: r.id, message: `Sent to ${device.name}: ${next}.${away}` });
+  } catch (e) {
+    const message = errorOf(e);
+    if (!refusedStepUp(message)) return { ok: false, error: message };
+    return {
+      ok: false, needCode: true,
+      error: given ? STEP_UP_REFUSED : device.remoteCode ? "Enter a current two-factor code." : `${device.name} asks for a two-factor code now. Enter a current one.`,
+    };
+  }
+}
+
+/** Takes back an update request still waiting for its computer. */
+export async function withdrawUpdateAction(id: string): Promise<Result> {
+  await guard();
+  const access = await computerAccessProblem();
+  if (access) return { ok: false, error: access };
+  const moved = await repo.answerUpdateRequest(id, "withdrawn");
+  return done(moved ? { ok: true, message: "Update request withdrawn" } : { ok: false, error: "That request isn't waiting anymore." });
+}
+
 export async function markSessionDoneAction(sessionId: string): Promise<Result> {
   await guard();
   const s = await repo.getSession(sessionId);
@@ -589,6 +636,7 @@ export async function approveLaunchAction(id: string): Promise<Result> {
   if (MODE !== "desktop") return { ok: false, error: "Only the desktop app starts sessions." };
   if (isFolderApproval(id)) return done(await approveFolder(id));
   if (isPairApproval(id)) return done(await approvePair(id));
+  if (isUpdateApproval(id)) return done(await approveUpdate(id));
   const r = await approve(id);
   return done(r.ok ? { ok: true, message: r.message ?? "Session started" } : { ok: false, error: r.error });
 }
@@ -597,6 +645,7 @@ export async function denyLaunchAction(id: string): Promise<Result> {
   await guard();
   if (isFolderApproval(id)) await refuseFolder(id);
   else if (isPairApproval(id)) await refusePair(id);
+  else if (isUpdateApproval(id)) await refuseUpdate(id);
   else await deny(id);
   return done();
 }

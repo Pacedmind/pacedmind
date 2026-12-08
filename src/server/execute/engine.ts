@@ -374,6 +374,10 @@ function followShell(client: Client) {
 
 // A thread whose agent is at work: its turn goes on, and it isn't waiting for you.
 const WORKING: ReadonlySet<string> = new Set(["preparing", "starting", "running"]);
+
+/** How many of Execute's threads have an agent at work right now: their turns end if the engine stops (updates.ts). */
+export const workingThreads = () => engine.shell?.threads.filter((t) => WORKING.has(t.status)).length ?? 0;
+
 let turnsNoted: boolean | null = null;
 /**
  * Tells computer use's glow (desktop/computer-overlay.mjs and the shim, cua-shim.ts) whether an agent's turn goes on:

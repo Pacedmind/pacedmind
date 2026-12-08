@@ -3,7 +3,7 @@ import { thisDevice } from "@/server/devices";
 import { mcpUrl } from "@/server/launcher";
 import * as repo from "@/server/repo";
 import { MODE, authState } from "@/server/supabase";
-import { LIVE_STATUSES } from "@/lib/types";
+import { LIVE_STATUSES, type UpdateRequest } from "@/lib/types";
 
 /** The server's clock for the page's first render ("last seen", online); the view keeps it ticking. */
 const clock = () => Date.now();
@@ -25,6 +25,13 @@ export async function ComputersSettings() {
   const others = all.filter((d) => !d.revokedAt && d.id !== here?.id);
   const devices = [...(here ? [here] : []), ...others.filter((d) => d.isDefault), ...others.filter((d) => !d.isDefault)];
 
+  // The latest update asked of each computer in the last day (none without an account, or before the database has them).
+  const updates: Record<string, UpdateRequest> = {};
+  if (account) {
+    const since = new Date(clock() - 24 * 3600_000).toISOString();
+    for (const u of await repo.listUpdateRequests({ since }).catch(() => [])) updates[u.deviceId] ??= u;
+  }
+
   const taskOf = new Map(tasks.map((t) => [t.id, t]));
   const briefs = await repo.reportBriefs(sessions.filter((s) => s.status === "finished").map((s) => s.id));
   const items: ComputerSession[] = sessions.map((s) => ({
@@ -40,6 +47,7 @@ export async function ComputersSettings() {
       account={account}
       registering={!!me && !me.id && account}
       sessions={items}
+      updates={updates}
       mcpUrl={MODE === "desktop" ? mcpUrl() : null}
       now={clock()}
     />

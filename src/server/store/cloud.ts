@@ -33,7 +33,7 @@ import {
   type FolderRequest, type FolderRequestStatus,
   type LaunchRequest, type LaunchRequestKind, type LaunchRequestStatus, type OtherSession, type Preference, type Priority, type Project,
   type RemoteStart, type Report, type ReportOutcome, type Session, type SessionEvent, type SessionStatus, type Settings, type Status,
-  type PushSubscriptionInput, type SessionAsk, type Subtask, type Surface, type Task,
+  type PushSubscriptionInput, type SessionAsk, type Subtask, type Surface, type Task, type UpdateRequest, type UpdateStatus,
   type InviteInfo, type JoinableWorkspace, type MemberWebhook, type NewInvite, type WebhookEvent, type Workspace, type WorkspaceDetails,
   type WorkspaceInvite, type WorkspaceMember, type WorkspaceRole, type ProfileAvatar, type ProfileAvatarSource,
 } from "@/lib/types";
@@ -1226,6 +1226,49 @@ export async function answerExecutePairRequest(
     .update({
       status, sealed: extra.sealed ?? null, note: extra.note?.slice(0, 500) ?? null, ...(extra.approved ? { approved: true } : {}),
     }).eq("id", id).eq("status", "pending"));
+}
+
+const toUpdateRequest = (r: Row): UpdateRequest => ({
+  id: String(r.id), deviceId: String(r.device_id), fromDeviceId: s(r.from_device_id), freshCode: r.fresh_code === true,
+  requestedAt: String(r.requested_at), expiresAt: String(r.expires_at), status: String(r.status) as UpdateStatus,
+  commit: s(r.build_commit), note: s(r.note), decidedAt: s(r.decided_at), finishedAt: s(r.finished_at),
+});
+
+/** Asks another computer to update PacedMind: the database sets who asks, the code it came with and the times. */
+export async function createUpdateRequest(deviceId: string): Promise<UpdateRequest> {
+  const db = await accountDb();
+  return toUpdateRequest(one(await db.from("update_requests").insert({ device_id: deviceId }).select().single())!);
+}
+
+/** The account's update requests, newest first: a computer's, some by id, by status, or since a time. */
+export async function listUpdateRequests(
+  filter: { deviceId?: string; ids?: string[]; status?: UpdateStatus[]; since?: string } = {},
+): Promise<UpdateRequest[]> {
+  const db = await accountDb();
+  let q = db.from("update_requests").select("*");
+  if (filter.deviceId) q = q.eq("device_id", filter.deviceId);
+  if (filter.ids) q = q.in("id", filter.ids);
+  if (filter.status) q = q.in("status", filter.status);
+  if (filter.since) q = q.gte("requested_at", filter.since);
+  return many(await q.order("requested_at", { ascending: false }).limit(50)).map(toUpdateRequest);
+}
+
+/**
+ * Moves a request on, once from each state: the computer asked starts it (updating), refuses it or lets it expire,
+ * then says how it went (done, failed); anyone else can only withdraw it while it waits. False when it had moved on.
+ */
+export async function answerUpdateRequest(
+  id: string, status: Exclude<UpdateStatus, "pending">, extra: { note?: string | null; commit?: string | null } = {},
+): Promise<boolean> {
+  const db = await accountDb();
+  const from = status === "done" || status === "failed" ? "updating" : "pending";
+  const { data, error } = await db.from("update_requests")
+    .update({
+      status, note: extra.note?.slice(0, 500) ?? null,
+      ...(extra.commit && /^[0-9a-f]{7,40}$/.test(extra.commit) ? { build_commit: extra.commit } : {}),
+    }).eq("id", id).eq("status", from).select("id");
+  check({ error });
+  return (data ?? []).length > 0;
 }
 
 /** The account's computers in its network for Execute (execute_network). */

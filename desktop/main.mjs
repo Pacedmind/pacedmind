@@ -41,6 +41,14 @@ function executeEngineEnv() {
     return typeof value.server === "string" && fs.existsSync(value.server) ? { ORGANIZER_T3_SERVER: value.server } : {};
   } catch { return {}; }
 }
+/**
+ * The checkout this app was built from, as the build recorded it (scripts/build-desktop.mjs): the server reads it to
+ * update PacedMind when another of your computers asks (src/server/updates.ts). None for a release.
+ */
+function buildEnv() {
+  const file = path.join(import.meta.dirname, "build.json");
+  return fs.existsSync(file) ? { ORGANIZER_BUILD_FILE: file } : {};
+}
 const THEME_COLORS = {
   dark: { background: "#010101", symbol: "#a1a1a8", line: "#121214" },
   light: { background: "#f5f5f6", symbol: "#61616e", line: "#e3e3e8" },
@@ -393,6 +401,7 @@ async function startServer() {
       ...(dataKeyValue ? { ORGANIZER_DATA_KEY: dataKeyValue } : {}),
       ...googleCalendarEnv(),
       ...executeEngineEnv(),
+      ...buildEnv(),
       NEXT_TELEMETRY_DISABLED: "1",
     },
     // stdin stays open as a lifeline: the server exits when it closes (see src/instrumentation.ts).
@@ -735,6 +744,7 @@ async function syncTaskNotes(scope) {
 function approvalTitle(a) {
   if (a.kind === "folder") return tx("Use a folder for {0}?", [a.title]);
   if (a.kind === "pair") return tx("Let {0} use Execute here?", [a.title]);
+  if (a.kind === "update") return tx("Update PacedMind on this computer?");
   const key = a.key ?? "a session";
   if (a.kind === "resume") return /· Cloud$/.test(a.agent ?? "") ? tx("Pull {0} in from the cloud?", [key]) : tx("Resume {0} with {1}?", [key, a.agent]);
   if (a.kind === "changes") return tx("Send {0} back to {1} with changes?", [key, String(a.agent ?? "its agent").split(" · ")[0]]);
@@ -746,7 +756,7 @@ function notifyApproval(a) {
   if (!Notification.isSupported()) return;
   const n = new Notification({
     title: approvalTitle(a),
-    body: [a.kind === "folder" ? a.folder : a.kind === "pair" ? "" : a.title, tx("Asked by {0}. Open PacedMind to allow or refuse it.", [a.from])].filter(Boolean).join("\n"),
+    body: [a.kind === "folder" ? a.folder : a.kind === "pair" || a.kind === "update" ? "" : a.title, tx("Asked by {0}. Open PacedMind to allow or refuse it.", [a.from])].filter(Boolean).join("\n"),
     icon: ICON_PNG,
   });
   notifications.add(n);

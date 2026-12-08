@@ -696,6 +696,38 @@ export interface LaunchRequest {
   note: string | null;
 }
 
+/**
+ * Where an update asked of a computer stands (update_requests, src/server/updates.ts): waiting for that computer,
+ * building there, and how it ended.
+ */
+export type UpdateStatus = "pending" | "updating" | "done" | "failed" | "refused" | "expired" | "withdrawn";
+
+/**
+ * Another computer of the account (or the web app) asking a computer to update PacedMind: to pull the checkout its
+ * app was built from and build it again. The request names only the computer; the checkout is that computer's own.
+ */
+export interface UpdateRequest {
+  id: string;
+  /** The computer asked. */
+  deviceId: string;
+  /** The computer that asked; null when it came from the web app. */
+  fromDeviceId: string | null;
+  /** Whether it came with a two-factor code from the last five minutes, as the database found when it took it. */
+  freshCode: boolean;
+  requestedAt: string;
+  expiresAt: string;
+  status: UpdateStatus;
+  /** The commit it builds or built (its checkout's HEAD after pulling), once it started. */
+  commit: string | null;
+  /** What the computer said: what it pulled, why it refused or failed. */
+  note: string | null;
+  decidedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** An update that started but hasn't said how it went for this long didn't make it back (the database thinks so too). */
+export const UPDATE_SILENT_MS = 60 * 60_000;
+
 /** What a running session's agent waits for you to answer: a permission for a tool, or a question (asks.ts). */
 export type AskKind = "permission" | "question";
 export type AskStatus = "pending" | "answered" | "expired" | "withdrawn";

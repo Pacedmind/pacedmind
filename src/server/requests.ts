@@ -10,6 +10,7 @@ import { deviceConfig, deviceFor, revokeAllSessionTokens, thisPlatform, updateDe
 import { approvals, clearApprovals, handledRequests, type Approval, type ApprovalFrom } from "./approval-store";
 import { pendingFolderApprovals, syncFolderRequests } from "./folder-requests";
 import { pendingPairApprovals, publishShare, syncNetwork, syncPairRequests } from "./execute/pairing";
+import { pendingUpdateApprovals, syncUpdateRequests } from "./updates";
 import { APP_VERSION, deviceIdFor, runsHere, toolsHere } from "./devices";
 import { missingFrom } from "@/lib/needs";
 import { changesProblem, requestChanges } from "./ops";
@@ -53,8 +54,11 @@ export function pendingApprovals(): Approval[] {
 export interface ApprovalItem {
   modelSettings: import("@/lib/agent-models").ModelSelection | null;
   id: string;
-  /** Start a session, resume one, or send one back to its agent with changes; use a folder here; or pair with Execute. */
-  kind: LaunchRequestKind | "folder" | "pair";
+  /**
+   * Start a session, resume one, or send one back to its agent with changes; use a folder here; pair with Execute; or
+   * update PacedMind here (`title` is who asked, `folder` the checkout).
+   */
+  kind: LaunchRequestKind | "folder" | "pair" | "update";
   key: string;
   title: string;
   /** The agent and where it runs, in words ("Claude Code · Terminal"). */
@@ -66,6 +70,8 @@ export interface ApprovalItem {
   changes: string | null;
   /** For a start: what the task needs that the agent doesn't have on this computer. */
   missing: string[];
+  /** For an update: Execute's threads at work here, whose turns end when PacedMind closes to install. */
+  working?: number;
   requestedAt: number;
   expiresAt: number;
 }
@@ -98,7 +104,12 @@ export function approvalItems(tasks: Task[], visibleProjectIds: ReadonlySet<stri
     id: a.id, kind: "pair", key: "", title: a.name, agent: "", surface: "terminal", folder: "", modelSettings: null,
     from: a.name, changes: null, missing: [], requestedAt: a.requestedAt, expiresAt: a.expiresAt,
   }));
-  return [...sessions, ...folders, ...pairs].sort((a, b) => a.requestedAt - b.requestedAt);
+  // Another of your computers (or the web app) asking this one to update PacedMind: `title` is who asked.
+  const updates: ApprovalItem[] = pendingUpdateApprovals().map((a) => ({
+    id: a.id, kind: "update", key: "", title: a.name, agent: "", surface: "terminal", folder: a.checkout, modelSettings: null,
+    from: a.name, changes: null, missing: [], working: a.working, requestedAt: a.requestedAt, expiresAt: a.expiresAt,
+  }));
+  return [...sessions, ...folders, ...pairs, ...updates].sort((a, b) => a.requestedAt - b.requestedAt);
 }
 
 const excerpt = (text: string) => (text.length > 200 ? `${text.slice(0, 200).trimEnd()}…` : text);
@@ -319,6 +330,8 @@ export async function syncDevice(): Promise<void> {
 
   // Other computers asking for this one's Execute, by the same setting as sessions asked from elsewhere.
   await syncPairRequests(d.deviceId!, { remoteStart: d.remoteStart, remoteCode: d.remoteCode !== false }, now);
+  // And asking it to update PacedMind (updates.ts), by the same setting.
+  await syncUpdateRequests(d.deviceId!, { remoteStart: d.remoteStart, remoteCode: d.remoteCode !== false }, now);
 
   const pending = await repo.listLaunchRequests({ deviceId: d.deviceId!, status: ["pending"] });
   const open = new Set(pending.map((r) => r.id));
