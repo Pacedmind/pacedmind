@@ -89,7 +89,8 @@ export function TaskList({
         <div className="@container flex h-[52px] shrink-0 items-center gap-2.5 border-b border-line pl-5 pr-4">
           {mark ?? <Icon name={icon} className="shrink-0 text-mut" />}
           <h1 className="min-w-0 truncate text-[14px] font-semibold text-strong">{title}</h1>
-          {subtitle && <span className="min-w-0 shrink-[3] truncate text-mut2">{subtitle}</span>}
+          {/* The subtitle gives way first, then the title: a phone shows "Inbox", not "Inb…". */}
+          {subtitle && <span className="min-w-0 shrink-[100] truncate text-mut2">{subtitle}</span>}
           <span className="flex-1" />
           {headerRight}
           {all.length > 0 && <DisplayMenu display={display} onChange={setDisplay} groupedBy={groupedBy} />}

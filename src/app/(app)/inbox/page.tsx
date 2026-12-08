@@ -12,7 +12,7 @@ export default async function InboxPage(props: PageProps<"/inbox">) {
     <TaskList
       icon="inbox"
       title={tx("Inbox")}
-      subtitle="Tasks without an area or project"
+      subtitle={tx("Tasks without an area or project")}
       groups={groupByStatus(tasks)}
       ctx={await taskContext(tasks)}
       initialKey={typeof sp.task === "string" ? sp.task : null}
