@@ -268,6 +268,9 @@ async function send(r: { id: string; publicKey: string }, approved = false): Pro
   }
 }
 
+/** How a request from the phone app names it where you allow it: "Your phone, Pixel 8". */
+export const phoneName = (name: string | null) => (name && name !== "Phone" ? `Your phone, ${name}` : "Your phone");
+
 /**
  * Decides one request by this computer's settings, as for a session asked from elsewhere (requests.ts). One from a
  * computer of your network (the database says so) needs no code and doesn't ask you, while this computer takes part.
@@ -280,11 +283,13 @@ async function handle(r: ExecutePairRequest, settings: Settings) {
   if (!together && !r.freshCode && settings.remoteCode !== false) {
     return refuse("That computer takes requests from elsewhere only with a two-factor code");
   }
-  const from = await repo.getDevice(r.fromDeviceId);
-  if (!from || from.revokedAt) return refuse("The computer asking isn't signed in to PacedMind anymore");
+  // The phone app has no entry of its own: its request names its sign-in, which the database checked.
+  const from = r.fromDeviceId ? await repo.getDevice(r.fromDeviceId) : null;
+  if (r.fromDeviceId && (!from || from.revokedAt)) return refuse("The computer asking isn't signed in to PacedMind anymore");
   if (together || settings.remoteStart === "auto") return void (await send(r));
+  const name = from?.name ?? phoneName(r.fromName);
   pairApprovals().set(r.id, {
-    id: r.id, fromDeviceId: r.fromDeviceId, name: from.name, requestedAt: Date.parse(r.requestedAt), expiresAt: Date.parse(r.expiresAt),
+    id: r.id, fromDeviceId: r.fromDeviceId, name, requestedAt: Date.parse(r.requestedAt), expiresAt: Date.parse(r.expiresAt),
   } satisfies PairApproval);
 }
 

@@ -172,7 +172,10 @@ export type ExecutePairStatus = "pending" | "sent" | "refused" | "expired" | "wi
 export interface ExecutePairRequest {
   id: string;
   deviceId: string;
-  fromDeviceId: string;
+  /** The computer asking, or null for the PacedMind app on your phone (its sign-in, not a computer). */
+  fromDeviceId: string | null;
+  /** What the phone app calls itself (its model), when the phone asks. */
+  fromName: string | null;
   publicKey: string;
   freshCode: boolean;
   /** Whether both computers were in the account's network when it was asked: then it's answered without asking you. */

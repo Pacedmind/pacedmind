@@ -37,7 +37,7 @@ import { CLOUD_ONLY_WORKSPACES, inviteLink } from "@/server/store/shared";
 import { nextColor } from "@/lib/colors";
 import { guardAction as guard } from "@/server/guard";
 import { computerAccessProblem } from "@/server/computer-access";
-import { answerHere, askedHere, withdrawHere } from "@/server/asks";
+import { answerAsk, askedHere, withdrawHere } from "@/server/asks";
 import { PUSH_ENDPOINT, ensurePushKeys } from "@/server/push";
 import { repoIdentity } from "@/server/git-remote";
 import { attachOutsideSession, type AttachInput } from "@/server/attach";
@@ -491,39 +491,8 @@ export async function requestChangesRemoteAction(sessionId: string, text: string
  */
 export async function answerAskAction(askId: string, answer: string, code = ""): Promise<Requested> {
   await guard();
-  const access = await computerAccessProblem();
-  if (access) return { ok: false, error: access };
-  const ask = typeof askId === "string" ? await repo.getAsk(askId) : null;
-  if (!ask || ask.status !== "pending" || Date.parse(ask.expiresAt) <= Date.now()) {
-    return done({ ok: false, error: "The agent isn't waiting for this answer any more." });
-  }
-  const value = ask.kind === "permission"
-    ? (answer === "allow" || answer === "deny" ? answer : null)
-    : (typeof answer === "string" ? answer.trim().slice(0, 20000) : "") || null;
-  if (!value) return { ok: false, error: ask.kind === "permission" ? "Allow it or refuse it." : "Write your answer." };
-  const session = await repo.getSession(ask.sessionId);
-  if (!session || !isLiveSession(session)) return done({ ok: false, error: "That session isn't running any more." });
-  if (await askedHere(ask)) {
-    try {
-      await answerHere(ask.id, value);
-    } catch (e) {
-      return done({ ok: false, error: errorOf(e) });
-    }
-    return done({ ok: true });
-  }
-  if (!ask.remoteOk) {
-    return { ok: false, error: "Its computer takes answers only there. Answer it there, or turn on Answer from elsewhere in that computer's Settings." };
-  }
-  const stale = await stepUp(code);
-  if (stale) return stale;
-  try {
-    await repo.answerAsk(ask.id, value);
-  } catch (e) {
-    const message = errorOf(e);
-    if (!refusedStepUp(message)) return done({ ok: false, error: message });
-    return { ok: false, needCode: true, error: (code ?? "").trim() ? STEP_UP_REFUSED : "Enter a current two-factor code." };
-  }
-  return done({ ok: true, message: "Sent. The agent gets it within a few seconds." });
+  const r = await answerAsk(askId, answer, code);
+  return r.needCode ? r : done(r);
 }
 
 /* ---------- notifications on your phone and in the browser (push.ts) ---------- */

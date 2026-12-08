@@ -1192,15 +1192,19 @@ export async function saveExecuteShare(deviceId: string, share: ExecuteShareRepo
 }
 
 const toPairRequest = (r: Row): ExecutePairRequest => ({
-  id: String(r.id), deviceId: String(r.device_id), fromDeviceId: String(r.from_device_id), publicKey: String(r.public_key),
+  id: String(r.id), deviceId: String(r.device_id), fromDeviceId: s(r.from_device_id), fromName: s(r.from_name), publicKey: String(r.public_key),
   freshCode: r.fresh_code === true, network: r.network === true, requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
   status: String(r.status) as ExecutePairStatus, sealed: s(r.sealed), note: s(r.note),
 });
 
-/** Asks another computer for its Execute: the database sets who asks, the code it came with and the times. */
-export async function createExecutePairRequest(deviceId: string, publicKey: string): Promise<ExecutePairRequest> {
+/**
+ * Asks another computer for its Execute: the database sets who asks, the code it came with and the times. `fromName`
+ * is what the phone app calls itself; a computer's name is its entry's.
+ */
+export async function createExecutePairRequest(deviceId: string, publicKey: string, fromName?: string): Promise<ExecutePairRequest> {
   const db = await accountDb();
-  return toPairRequest(one(await db.from("execute_pair_requests").insert({ device_id: deviceId, public_key: publicKey }).select().single())!);
+  const row = { device_id: deviceId, public_key: publicKey, ...(fromName ? { from_name: fromName } : {}) };
+  return toPairRequest(one(await db.from("execute_pair_requests").insert(row).select().single())!);
 }
 
 export async function listExecutePairRequests(
