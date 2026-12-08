@@ -5,6 +5,7 @@ import type { NoteDisplays, TaskNoteInput, TaskNoteRequest } from "@/lib/task-no
 import type { ExecuteNetworkMember, ExecutePairRequest, ExecuteShareReport, ExecuteThreadAreas } from "@/lib/execute";
 import { localNoteDisplays, publishNoteDisplays } from "../task-note-displays";
 import { checkedModelSelection, modelSelectionOf } from "@/lib/agent-models";
+import { recoveryOf } from "@/lib/recovery";
 import crypto from "node:crypto";
 import { removeImageFiles, type StoredImage } from "../attachments";
 import { removeDiffFiles } from "../diff";
@@ -17,7 +18,7 @@ import {
   CLOUD_ONLY_WORKSPACES, Refused, DEFAULT_SETTINGS, SESSION_URL, SETTING_KEYS, areaPictureOf, byTopic, cleanDoneWhen, cleanPreference, codexEnvProblem, criteriaOf, deriveKey, doneDaysOf,
   expandOccurrences, withDoneDay, linksOf, pictureHash, preferenceOf, renamedKey, repoOf, strings,
   type AskInput, type PreferenceInput, type PreferencePatch, type PushSubscriptionRow, type ReportInput, type SessionFilter, type TaskFilter, type TaskInput,
-  type TaskPatch, usageOf, diffOf,
+  type TaskPatch, usageOf, diffOf, agentNameOf,
 } from "./shared";
 import { areaIconOf, type AreaIcon } from "@/lib/area-icons";
 import { nowStamp, toDateStr } from "@/lib/dates";
@@ -107,6 +108,7 @@ const toArea = (r: Row): Area => ({
   hidden: r.hidden === 1,
   id: String(r.id), name: String(r.name), key: String(r.key), color: String(r.color), icon: areaIconOf(r.icon),
   picture: pictureHash(r.picture), sort: Number(r.sort), folder: areaFolder(String(r.id)), repo: repoOf(r.repo), workspaceId: null,
+  deviceId: null,
 });
 const areasNow = () => all("SELECT * FROM areas ORDER BY sort").map(toArea);
 
@@ -137,7 +139,8 @@ export async function createArea(input: { name: string; color: string; icon?: Ar
  * the other; `picture` is base64 PNG (area-picture.ts), and one that isn't stays out. A new name can give the area a
  * new key (`renamedKey`), which only its new tasks get.
  */
-export async function updateArea(id: string, patch: { name?: string; color?: string; icon?: AreaIcon | null; picture?: string | null; sort?: number; hidden?: boolean }) {
+/** Without an account there's only this computer, so an area names none (`deviceId` is left as it is: null). */
+export async function updateArea(id: string, patch: { name?: string; color?: string; icon?: AreaIcon | null; picture?: string | null; sort?: number; hidden?: boolean; deviceId?: string | null }) {
   const values: Record<string, Value> = {};
   if (patch.hidden !== undefined) {
     if (typeof patch.hidden !== "boolean") throw new Error("Choose whether to hide the area.");
@@ -307,6 +310,7 @@ const toTask = (r: Row, subs: Subtask[]): Task => ({
   doneWhen: strings(json(r.done_when, [])), needs: cleanNeeds(strings(json(r.needs, []))), reminder: s(r.reminder), agent: s(r.agent) as Doer | null,
   runIn: SURFACES.has(String(r.run_in)) ? (String(r.run_in) as Surface) : null, deviceId: null, folder: taskFolder("local", Number(r.id)),
   modelSettings: modelSelectionOf(json(r.model_settings, null)),
+  recovery: recoveryOf(json(r.recovery, null)),
   sortOrder: Number(r.sort_order),
   createdAt: String(r.created_at), updatedAt: String(r.updated_at), completedAt: s(r.completed_at), subtasks: subs,
   workspaceId: null, authorId: null, assigneeId: r.assignee_id === ME ? ME : null,
@@ -373,13 +377,13 @@ export async function createTask(input: TaskInput): Promise<Task> {
   const sort = Number(get("SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM tasks WHERE project_id IS ?", input.projectId ?? null)!.n);
   const r = run(
     `INSERT INTO tasks (key, area_id, project_id, title, description, status, priority, due_date, planned_date, planned_time, estimate_min,
-       labels, done_when, needs, agent, run_in, sort_order, created_at, updated_at, model_settings, related_project_id, repeat, assignee_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       labels, done_when, needs, agent, run_in, sort_order, created_at, updated_at, model_settings, related_project_id, repeat, assignee_id, recovery)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     nextKey(areaId), areaId, input.projectId ?? null, input.title.trim(), input.description ?? "", input.status ?? "todo", input.priority ?? 0,
     input.dueDate ?? null, input.plannedDate ?? null, (input.plannedDate && input.plannedTime) || null, input.estimateMin ?? 60, JSON.stringify(input.labels ?? []),
     JSON.stringify(cleanDoneWhen(input.doneWhen ?? [])), JSON.stringify(cleanNeeds(input.needs ?? [])), input.agent ?? project?.agent ?? null,
     input.agent === "human" ? null : input.runIn ?? null, sort, stamp, stamp, JSON.stringify(checkedModelSelection(input.modelSettings)),
-    input.relatedProjectId ?? null, input.repeat ?? null, assignee,
+    input.relatedProjectId ?? null, input.repeat ?? null, assignee, input.agent === "human" ? null : JSON.stringify(recoveryOf(input.recovery)),
   );
   return taskNow(Number(r.lastInsertRowid))!;
 }
@@ -400,6 +404,7 @@ export async function updateTask(id: number, patch: TaskPatch) {
   const values = columns(patch, TASK_COLS);
   if (patch.assigneeId !== undefined) values.assignee_id = assigneeOf(patch.assigneeId);
   if (patch.modelSettings !== undefined) values.model_settings = JSON.stringify(checkedModelSelection(patch.modelSettings));
+  if (patch.recovery !== undefined) values.recovery = JSON.stringify(recoveryOf(patch.recovery));
   if (patch.plannedDate === null) values.planned_time = null;
   if (patch.labels) values.labels = JSON.stringify(patch.labels);
   if (patch.doneWhen) values.done_when = JSON.stringify(cleanDoneWhen(patch.doneWhen));
@@ -510,7 +515,7 @@ const toSession = (r: Row): Session => ({
   id: String(r.id), taskId: Number(r.task_id), agent: String(r.agent) as AgentId, surface: (s(r.surface) ?? "terminal") as Surface,
   deviceId: null, folder: s(r.folder), branch: s(r.branch), url: s(r.url),
   status: String(r.status) as SessionStatus, startedAt: String(r.started_at), finishedAt: s(r.finished_at), endedAt: s(r.ended_at),
-  note: s(r.note), cliSessionId: s(r.cli_session_id), usage: usageOf(r.usage),
+  note: s(r.note), cliSessionId: s(r.cli_session_id), usage: usageOf(r.usage), requestedBy: agentNameOf(r.requested_by),
 });
 
 /** Sessions, newest first. They all ran on this computer: asking for another's finds none. */
@@ -543,14 +548,14 @@ export async function latestSession(taskId: number): Promise<Session | null> {
 
 export async function createSession(input: {
   taskId: number; agent: AgentId; folder: string | null; deviceId?: string | null; branch?: string | null; status?: SessionStatus;
-  surface?: Surface; cliSessionId?: string | null; startedAt?: string; finishedAt?: string | null;
+  surface?: Surface; cliSessionId?: string | null; startedAt?: string; finishedAt?: string | null; requestedBy?: string | null;
 }): Promise<Session> {
   const id = crypto.randomBytes(8).toString("hex");
   run(
-    `INSERT INTO sessions (id, task_id, agent, surface, folder, branch, status, started_at, finished_at, cli_session_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sessions (id, task_id, agent, surface, folder, branch, status, started_at, finished_at, cli_session_id, requested_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, input.taskId, input.agent, input.surface ?? "terminal", input.folder, input.branch ?? null, input.status ?? "starting",
-    input.startedAt ?? nowStamp(), input.finishedAt ?? null, input.cliSessionId ?? null,
+    input.startedAt ?? nowStamp(), input.finishedAt ?? null, input.cliSessionId ?? null, agentNameOf(input.requestedBy),
   );
   return (await getSession(id))!;
 }
@@ -932,7 +937,8 @@ const toAsk = (r: Row): SessionAsk => ({
   id: String(r.id), sessionId: String(r.session_id), deviceId: null, kind: r.kind === "permission" ? "permission" : "question",
   tool: r.tool == null ? null : String(r.tool), text: String(r.text), remoteOk: false, askedAt: String(r.asked_at),
   expiresAt: String(r.expires_at), status: String(r.status) as AskStatus, answer: r.answer == null ? null : String(r.answer),
-  answeredAt: r.answered_at == null ? null : String(r.answered_at), answeredVia: r.status === "answered" ? "computer" : null,
+  answeredAt: r.answered_at == null ? null : String(r.answered_at),
+  answeredVia: r.status !== "answered" ? null : r.answered_via === "agent" ? "agent" : "computer",
 });
 
 export async function createAsk(input: AskInput): Promise<SessionAsk> {
@@ -964,12 +970,12 @@ export async function listAsks(filter: { sessionIds?: string[]; status?: AskStat
   return all(`SELECT * FROM session_asks${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY asked_at DESC LIMIT 200`, ...args).map(toAsk);
 }
 
-/** Answers an ask once, before the agent stops waiting. */
-export async function answerAsk(id: string, answer: string): Promise<SessionAsk> {
+/** Answers an ask once, before the agent stops waiting: on this computer, or by an agent of yours (`via`). */
+export async function answerAsk(id: string, answer: string, via?: "agent"): Promise<SessionAsk> {
   const now = new Date().toISOString();
   const r = run(
-    "UPDATE session_asks SET status = 'answered', answer = ?, answered_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?",
-    answer, now, id, now,
+    "UPDATE session_asks SET status = 'answered', answer = ?, answered_at = ?, answered_via = ? WHERE id = ? AND status = 'pending' AND expires_at > ?",
+    answer, now, via === "agent" ? "agent" : "computer", id, now,
   );
   if (!Number(r.changes)) throw new Error("This was answered already, or the agent stopped waiting for it.");
   return (await getAsk(id))!;

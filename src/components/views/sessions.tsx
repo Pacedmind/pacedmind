@@ -13,6 +13,7 @@ import { askForChangesOn, resumeSessionOrAsk, startSessionOrAsk } from "@/compon
 import { AskCard } from "@/components/ask-card";
 import { RequestChip, RequestStatus, dismissRequest, requestShown, statusAt, useClock, useLaunchState } from "@/components/request-status";
 import { AgentIcon, Icon, SurfaceIcon } from "@/components/icons";
+import { RequestedBy } from "@/components/requested-by";
 import { AnswerForm, Gallery, RequestChangesForm, SessionPlan, SessionReport } from "@/components/report";
 import { Button, Menu, cx, useAction } from "@/components/ui";
 import { attentionOf, attentionWords, checkedIn, eventLine, parseLocal, planOf, toDateStr, toDateTimeStr, mcpProblemsOf, waitingInTerminal } from "@/lib/dates";
@@ -46,6 +47,8 @@ export interface SessionItem {
   /** What its agent used, as it reported it; null when it couldn't (the apps, the cloud) or hasn't yet. */
   usage: SessionUsage | null;
   origin: "organizer" | "outside";
+  /** The agent that asked for it ("ChatGPT", "Claude Code"), when one did. */
+  requestedBy?: string | null;
   task: { id: number; key: string; title: string } | null;
   project: { id: string; name: string } | null;
   /** Where the task opens in the app. */
@@ -523,6 +526,7 @@ function Row({ s, now, selected, onSelect }: { s: SessionItem; now: number; sele
       <span className="flex w-3.5 shrink-0 justify-center"><StateDot status={s.status} waits={waits} /></span>
       <span className="w-[50px] shrink-0 font-mono text-[11.5px] text-mut2 @max-md:hidden">{s.task?.key ?? "—"}</span>
       <span className={cx("min-w-0 flex-1 truncate", live ? "text-fg" : "text-mut2")}>{s.task?.title ?? tx("Deleted task")}</span>
+      {s.requestedBy && <RequestedBy name={s.requestedBy} compact />}
       <span className="hidden w-[110px] shrink-0 truncate text-[12px] text-mut2 @xl:block">{s.project?.name ?? tx("No project")}</span>
       <span title={tx("{0} in {1}", [tx(AGENT_LABEL[s.agent]), place(s, tx)])} className="hidden w-[110px] shrink-0 items-center gap-1.5 text-[12px] text-mut2 @2xl:flex">
         <AgentIcon agent={s.agent} size={12} className="text-mut" />{tx(AGENT_LABEL[s.agent])}
@@ -570,6 +574,7 @@ function Detail({ s, now, chosen, onClose, agentFor }: {
   }`;
   const props: [string, ReactNode, boolean][] = [
     [tx("Agent"), <span key="a" className="flex items-center gap-1.5"><AgentIcon agent={s.agent} size={12} className="text-fg3" />{tx(AGENT_LABEL[s.agent])}</span>, false],
+    ...(s.requestedBy ? [[tx("Asked by"), <RequestedBy key="b" name={s.requestedBy} />, false] as [string, ReactNode, boolean]] : []),
     [tx("Runs in"), <span key="r" className="flex items-center gap-1.5"><SurfaceIcon surface={s.surface} size={12} className="text-mut" />{placeTitle(s, tx)}</span>, false],
     [tx("Folder"), s.folder ?? "—", true],
     [tx("Branch"), s.branch ?? "—", true],

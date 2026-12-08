@@ -1,11 +1,11 @@
 ---
 title: Agent skills
-description: Six skills that teach Claude Code and Codex to use PacedMind's MCP tools well, from quick changes and adding work your way to planning, project setup, reviews and working on a task. Install them with npm run skills.
+description: Seven skills that teach Claude Code and Codex to use PacedMind's MCP tools well, from quick changes and adding work your way to planning, project setup, reviews, running agent sessions and working on a task. Install them with npm run skills.
 ---
 
 The MCP server gives an agent the tools; the **skills** tell it how to use them well. A skill is a short set of instructions that Claude Code or Codex loads when a request matches it, even when the request doesn't mention PacedMind. For example, *plan my week* loads the planning skill.
 
-## The six skills
+## The seven skills
 
 | Skill | Used when | What it does |
 | --- | --- | --- |
@@ -14,13 +14,14 @@ The MCP server gives an agent the tools; the **skills** tell it how to use them 
 | **pacedmind-projects** | Starting something new, asking for a breakdown, a roadmap or milestones, or wanting agents to work through a project. | Creates the project with its folder, or asks another of your computers to use its copy, breaks it into well-described tasks with **Done when** lists, sub-tasks and estimates, orders the roadmap, sets target dates and dependencies between tasks and between projects, and marks which tasks agents do, as your preferences say. |
 | **pacedmind-review** | Triage, clean-up, catching up, *what's overdue*, a weekly review. | Goes through the Inbox, overdue and stale tasks, and sessions waiting for review, in small batches with a decision for each suggested by your preferences. For finished sessions, it leads with hand-backs that are partly done or blocked, Done when items that aren't met, and the agents' questions, and sends work back with `request_changes` when you ask. Offers to save what you settle as a preference. |
 | **pacedmind-intake** | Adding, capturing, scheduling or handing off work (*add a task*, *remind me*, *have Codex do this on my Mac*), or telling an agent how you like to work. | Works out where the work goes, when, the deadline, who does it and on which computer from your preferences, the folder's `pacedmind.md` and what you said, then asks only what's still open, in one message with a suggested answer for each, and creates the task. Offers to save what every agent should know as a preference. |
+| **pacedmind-dispatch** | *Run these tasks with agents*, *keep the agents working while I'm away*, *how much agent capacity is left?* | Takes stock of your computers, their agents' usage limits and what runs, picks the ready tasks and fits each to a computer, agent, model and thinking level, and shows you the plan. Once you agree, it starts the sessions, follows them with `wait_for_session`, gets stopped ones going again, answers a session's question only where its computer lets agents answer and your words settle it, and brings you questions, permissions and hand-backs. It moves or stops a session only when you said it may. |
 | **pacedmind-agent-session** | The agent's first message names a PacedMind task and session, or it's asked to work on a PacedMind task. | The protocol for working on a task: `start_task`, making the changes you asked for first, keeping you posted with `report_progress` (its plan, problems that change the scope, and decisions it needs from you), keeping sub-tasks current, recording follow-up tasks, attaching screenshots of what can be seen, and handing back with `finish_task` and a report that answers each Done when item. |
 
 The **pacedmind** skill tells the agent to ask before deleting anything, before starting agent sessions and before asking a computer for a folder, and not to mark a task done that an agent worked on unless you say you reviewed it. The MCP server tells every agent to ask before deleting anything too, with or without the skills, and the desktop app's server to ask before starting agent sessions.
 
 ## Install the skills
 
-With a PacedMind Cloud account, PacedMind's plugin for Claude Code brings the six skills together with the server: see [PacedMind in Claude and ChatGPT](/mcp/claude-and-chatgpt#claude-code). Its skills are named `pacedmind:pacedmind`, `pacedmind:pacedmind-planning` and so on; keep either the plugin or the copies below, not both.
+With a PacedMind Cloud account, PacedMind's plugin for Claude Code brings the seven skills together with the server: see [PacedMind in Claude and ChatGPT](/mcp/claude-and-chatgpt#claude-code). Its skills are named `pacedmind:pacedmind`, `pacedmind:pacedmind-planning` and so on; keep either the plugin or the copies below, not both.
 
 The skills also ship in PacedMind's source code, in the `skills` folder. From the source folder, run:
 
@@ -28,7 +29,7 @@ The skills also ship in PacedMind's source code, in the `skills` folder. From th
 npm run skills
 ```
 
-The command copies the six skills into:
+The command copies the seven skills into:
 
 * `~/.claude/skills` for Claude Code, when Claude Code is installed (when the `~/.claude` folder exists);
 * `~/.codex/skills` for Codex, when Codex is installed (when the `~/.codex` folder exists).
@@ -54,4 +55,5 @@ The skills tell agents to use the tools rather than PacedMind's files or databas
 * *I want to build a recipe app with Claude Code.* The **pacedmind-projects** skill sets up the project, breaks it into tasks with Done when lists, marks which ones Claude Code does, and makes a task wait for another where it has to.
 * *Let's do the weekly review.* The **pacedmind-review** skill walks through the Inbox, overdue tasks, finished sessions and upcoming deadlines.
 * *Have Codex fix the invoice export tomorrow.* The **pacedmind-intake** skill works out the project, the time and who does it from your preferences and the folder it runs in, asks once about what's still open, with a suggested answer for each, and creates the task. When you then say *never before 9*, it offers to save that for every agent.
+* *Run the ready tasks of the website project, and keep them going while I'm out.* The **pacedmind-dispatch** skill checks which computers have room in their usage limits, proposes who runs what with which model, starts the sessions once you agree, lets them go on by themselves after a limit resets, and has your questions and the hand-backs waiting for you.
 * In a session PacedMind started, the **pacedmind-agent-session** skill makes the agent pick up the task, share its plan, tick off sub-tasks, attach screenshots, and hand it back with a report.

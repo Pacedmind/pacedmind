@@ -12,7 +12,11 @@ import { callerSession } from "./principal";
 import { nextColor } from "@/lib/colors";
 import { MAX_NEEDS } from "@/lib/needs";
 import { addDaysStr, dateOnly, timeOf, toDateStr } from "@/lib/dates";
-import { AGENT_LABEL, LIVE_STATUSES, STATUS_LABEL, type Doer, type Preference, type Repeat, type Status, type Task } from "@/lib/types";
+import { AGENT_LABEL, LIVE_STATUSES, STATUS_LABEL, agentOf, type AgentId, type Doer, type Preference, type Repeat, type Status, type Task } from "@/lib/types";
+import { modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
+import { recoveryFrom } from "@/lib/recovery";
+import { computers, findComputer } from "./computers";
+import { usesCloud } from "../scope";
 import { assigneeFilter, assigneeFor, assigneeSchema, findWorkspace, workspaceFilter, workspaceOfPlace, workspaceRef } from "./workspaces";
 import {
   AREA_ICON_EXAMPLES, PALETTE_NAMES, agentSchema, areaRef, colorFrom, colorName, dateInput, dateTimeInput, describeTask, doerSchema, eventLine, fail, iconFrom,
@@ -42,7 +46,10 @@ function sessionMayCreate(status: string | undefined) {
 }
 
 function sessionMayUpdate(
-  t: Task, changes: { status?: unknown; agent?: unknown; project?: unknown; area?: unknown; runs_in?: unknown; folder?: unknown; needs?: unknown; assignee?: unknown },
+  t: Task, changes: {
+    status?: unknown; agent?: unknown; project?: unknown; area?: unknown; runs_in?: unknown; folder?: unknown; needs?: unknown; assignee?: unknown;
+    computer?: unknown; model?: unknown; effort?: unknown; speed?: unknown; on_limit?: unknown; on_stall?: unknown;
+  },
 ) {
   const me = callerSession();
   if (!me) return;
@@ -50,8 +57,10 @@ function sessionMayUpdate(
   if (changes.status !== undefined || changes.agent !== undefined || changes.project !== undefined || changes.area !== undefined || changes.assignee !== undefined) {
     fail("A session can't change its task's status, agent, assignee, project or area. Call finish_task when the work is ready to check.");
   }
-  if (changes.runs_in !== undefined || changes.folder !== undefined || changes.needs !== undefined) {
-    fail("A session can't change where or in which folder its task's sessions run, or what they need.");
+  if (changes.runs_in !== undefined || changes.folder !== undefined || changes.needs !== undefined || changes.computer !== undefined
+    || changes.model !== undefined || changes.effort !== undefined || changes.speed !== undefined
+    || changes.on_limit !== undefined || changes.on_stall !== undefined) {
+    fail("A session can't change where, on which computer, in which folder or with which model its task's sessions run, what they need, or what they do when stuck.");
   }
 }
 
@@ -94,22 +103,56 @@ const newTaskFields = {
     .describe("A project the task is about without being part of it, for small things like replying to an email about it: the task stays in its area (give area, not project), and the project's page lists it under Related"),
   repeat: repeatSchema.optional(),
   assignee: assigneeSchema.optional(),
+  model: z.string().max(120).optional()
+    .describe("The model its agent sessions run with: its id as list_computers lists it for the computer and agent (checked when a session starts). For agent claude or codex, the task's or its project's"),
+  effort: z.string().max(30).optional().describe("Thinking level for that model, one list_computers lists (such as low, medium, high, xhigh or max)"),
+  speed: z.string().max(30).optional().describe("Speed for that model, one list_computers lists (such as standard or fast)"),
+  on_limit: z.enum(["wait", "tell"]).optional()
+    .describe("When a session of it in Execute stops at its agent's usage limit: wait (it goes on by itself once the limit resets) or tell (the default: the user is told)"),
+  on_stall: z.enum(["nudge", "tell"]).optional()
+    .describe("When a session of it in Execute ends its turn without handing the task back: nudge (PacedMind reminds the agent once to go on or hand back) or tell (the default)"),
 };
+
+
+/**
+ * Model settings from a tool's model, effort and speed, for a task whose sessions run `agent`: checked for shape here,
+ * and against the models of the computer a session starts on when it starts (start_session checks them at once).
+ */
+function modelSettingsOf(agent: Doer | null, input: { model?: string; effort?: string; speed?: string }): ModelSelection | null {
+  const model = input.model?.trim();
+  if (!model) {
+    if (input.effort?.trim() || input.speed?.trim()) fail("Name the model too: effort and speed go with a model (list_computers lists them).");
+    return null;
+  }
+  if (agent === "human") fail("The task is the user's own (human), so no agent session runs it with a model.");
+  const next = { agent: (agent ?? "claude") as AgentId, model, effort: input.effort?.trim() || null, speed: input.speed?.trim() || null };
+  return modelSelectionOf(next) ?? fail("A model, thinking level or speed has letters, digits and . _ : / - only. Use them as list_computers lists them.");
+}
 
 const cleanLabels = (labels: string[]) => [...new Set(labels.map((l) => l.trim().replace(/^#/, "").toLowerCase()).filter(Boolean))];
 
 type NewTask = {
   title: string; description?: string; done_when?: string[]; needs?: string[]; status?: (typeof STATUS_NAMES)[number]; priority?: (typeof PRIORITY_NAMES)[number];
   due?: string; planned?: string; estimate_minutes?: number; labels?: string[]; subtasks?: string[]; agent?: Doer;
-  related_project?: string; repeat?: Repeat; assignee?: string | null;
+  related_project?: string; repeat?: Repeat; assignee?: string | null; model?: string; effort?: string; speed?: string;
+  on_limit?: "wait" | "tell"; on_stall?: "nudge" | "tell";
 };
+
+/** The agent a new task's sessions run: its own, else its project's, else Claude Code. */
+async function newTaskAgent(input: NewTask, place: { projectId: string | null }): Promise<Doer | null> {
+  if (input.agent) return input.agent;
+  const project = place.projectId ? await repo.getProject(place.projectId) : null;
+  return project?.agent ?? null;
+}
 
 /** Creates a task. The caller runs afterTaskDone for tasks created as done. */
 async function createOne(input: NewTask, place: { projectId: string | null; areaId: string | null }): Promise<Task> {
   if (!input.title.trim()) fail("A task needs a title.");
   const assigneeId = input.assignee === undefined ? null : await assigneeFor(input.assignee, await workspaceOfPlace(place));
+  const modelSettings = modelSettingsOf(await newTaskAgent(input, place), input);
   const t = await repo.createTask({
     assigneeId,
+    modelSettings,
     title: input.title,
     description: input.description?.trim() ?? "",
     doneWhen: input.done_when,
@@ -125,6 +168,7 @@ async function createOne(input: NewTask, place: { projectId: string | null; area
     agent: input.agent,
     relatedProjectId: input.related_project ? (await findProject(input.related_project)).id : null,
     repeat: input.repeat ?? null,
+    recovery: recoveryFrom(null, input.on_limit, input.on_stall),
   });
   for (const s of input.subtasks ?? []) if (s.trim()) await repo.addSubtask(t.id, s);
   return (await repo.getTask(t.id))!;
@@ -539,6 +583,7 @@ export function registerPlanningTools(server: McpServer) {
       if (t.due) when(t.due);
       if (t.planned) when(t.planned);
       if (t.assignee !== undefined) await assigneeFor(t.assignee, workspace);
+      modelSettingsOf(await newTaskAgent(t, place), t);
     }
     const created: Task[] = [];
     for (const t of args.tasks) created.push(await createOne(t, place));
@@ -550,7 +595,7 @@ export function registerPlanningTools(server: McpServer) {
   tool(server, "update_task", {
     title: "Update task",
     description:
-      "Change anything about a task: title, description (replace or append), Done when, status, priority, dates, estimate, labels, project or area, agent, assignee, where its agent sessions run, their folder and what they need from the computer, and sub-tasks (by number from get_task, or title). Pass null to clear a date, project, area, agent, assignee, runs_in or folder. A team workspace's task stays in that workspace.",
+      "Change anything about a task: title, description (replace or append), Done when, status, priority, dates, estimate, labels, project or area, agent, assignee, where and on which computer its agent sessions run, their folder, model, thinking level and speed, what they need from the computer, and sub-tasks (by number from get_task, or title). Pass null to clear a date, project, area, agent, assignee, runs_in, computer, folder or model. A team workspace's task stays in that workspace.",
     input: z.object({
       task: taskRef,
       title: z.string().optional(),
@@ -575,6 +620,16 @@ export function registerPlanningTools(server: McpServer) {
       runs_in: z.enum(["terminal", "desktop", "cloud"]).nullable().optional()
         .describe("Where its agent sessions run: a terminal or the agent's desktop app on the user's computer, or the agent's cloud. null: a terminal when the agent's CLI is installed, else its desktop app"),
       folder: z.string().nullable().optional().describe("Absolute folder its sessions work in, when it isn't the project's; null for the project's folder"),
+      computer: z.string().max(200).nullable().optional()
+        .describe("The computer its sessions run on, by name or id from list_computers (its sessions start only there), or null for its project's or any. Changing it clears its model settings unless you give a model too"),
+      model: z.string().max(120).nullable().optional()
+        .describe("The model its agent sessions run with: its id as list_computers lists it for the computer and agent (checked when a session starts), or null for the agent's default"),
+      effort: z.string().max(30).nullable().optional().describe("Thinking level for that model (such as low, medium, high, xhigh or max), or null for the model's default"),
+      speed: z.string().max(30).nullable().optional().describe("Speed for that model (such as standard or fast), or null for the model's default"),
+      on_limit: z.enum(["wait", "tell"]).optional()
+        .describe("When a session of it in Execute stops at its agent's usage limit: wait (goes on by itself once it resets) or tell (the user is told)"),
+      on_stall: z.enum(["nudge", "tell"]).optional()
+        .describe("When a session of it in Execute ends its turn without handing back: nudge (reminded once to go on) or tell"),
       add_subtasks: z.array(z.string()).optional(),
       complete_subtasks: z.array(z.string()).optional().describe("Sub-task numbers or titles to tick off"),
       reopen_subtasks: z.array(z.string()).optional(),
@@ -607,8 +662,36 @@ export function registerPlanningTools(server: McpServer) {
     const planned = clearable(args.planned, plannedOf);
     const assigneeId = args.assignee === undefined ? undefined
       : await assigneeFor(args.assignee, await workspaceOfPlace({ projectId: projectId === undefined ? t.projectId : projectId, areaId: areaId === undefined ? t.areaId : areaId }));
+    // The computer its sessions run on: model lists differ between computers, so its model settings go with a change
+    // unless a model comes along (as in its details).
+    let deviceId: string | null | undefined;
+    if (args.computer !== undefined) {
+      if (args.computer === null || !args.computer.trim()) deviceId = null;
+      else {
+        if (MODE !== "web" && !(await usesCloud())) fail("Without an account there's only this computer.");
+        deviceId = findComputer(args.computer, (await computers()).list).id;
+      }
+    }
+    let modelSettings: ModelSelection | null | undefined;
+    if (args.model !== undefined || args.effort !== undefined || args.speed !== undefined) {
+      const projectAgent = t.projectId ? (await repo.getProject(t.projectId))?.agent : null;
+      const doer = args.agent === undefined ? t.agent : args.agent;
+      const agent: Doer | null = doer === "human" ? "human" : agentOf({ agent: doer }, projectAgent);
+      const own = t.modelSettings?.agent === agent ? t.modelSettings : null;
+      const model = args.model === undefined ? own?.model : args.model;
+      modelSettings = model === null || model === undefined && args.effort === undefined && args.speed === undefined ? null
+        : modelSettingsOf(agent, {
+          model: model ?? undefined,
+          effort: args.effort === undefined ? (args.model === undefined ? own?.effort ?? undefined : undefined) : args.effort ?? undefined,
+          speed: args.speed === undefined ? (args.model === undefined ? own?.speed ?? undefined : undefined) : args.speed ?? undefined,
+        });
+    } else if (deviceId !== undefined && deviceId !== t.deviceId) {
+      modelSettings = null;
+    }
     await repo.updateTask(t.id, {
       assigneeId,
+      deviceId,
+      modelSettings,
       title: args.title?.trim(),
       description,
       doneWhen: args.done_when,
@@ -627,6 +710,7 @@ export function registerPlanningTools(server: McpServer) {
       agent: args.agent,
       runIn: args.runs_in,
       folder,
+      recovery: args.on_limit === undefined && args.on_stall === undefined ? undefined : recoveryFrom(t.recovery, args.on_limit, args.on_stall),
     });
     for (const s of complete) await repo.setSubtaskDone(s.id, true);
     for (const s of reopen) await repo.setSubtaskDone(s.id, false);

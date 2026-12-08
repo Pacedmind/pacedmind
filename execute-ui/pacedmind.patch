@@ -54,15 +54,29 @@ index 051e3090a5..42ff7d28c4 100644
        body,
        #root {
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index d1873481ee..aa90b55cdd 100644
+index d1873481ee..a9a8a8beb8 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -30,6 +30,13 @@ import { startGuideRunNotifications } from "./components/pullRequest/guide/PullR
+@@ -5,7 +5,11 @@ import {
+ } from "@t3tools/client-runtime/environment";
+ import type { ScopedThreadRef } from "@t3tools/contracts";
+ import type { ClientSettings } from "@t3tools/contracts/settings";
+-import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
++import {
++  createBrowserHistory,
++  createHashHistory,
++  createMemoryHistory,
++} from "@tanstack/react-router";
+ import * as Schema from "effect/Schema";
+ 
+ import { applyAppearanceContrast } from "./appearanceContrast";
+@@ -30,6 +34,14 @@ import { startGuideRunNotifications } from "./components/pullRequest/guide/PullR
  import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
  import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
  import { isElectron } from "./env";
 +import {
 +  adoptPacedMindFonts,
++  adoptPacedMindPanelAnimations,
 +  adoptPacedMindSidebarWidth,
 +  isPacedMind,
 +  isPacedMindSettings,
@@ -71,22 +85,54 @@ index d1873481ee..aa90b55cdd 100644
  import {
    subscribeComposerDraftModelReconciliation,
    subscribeDraftThreadPromotion,
-@@ -249,9 +256,13 @@ function startThreadOverlayRetention(router: AppRouter): void {
+@@ -242,6 +254,24 @@ function startThreadOverlayRetention(router: AppRouter): void {
+   });
+ }
+ 
++/**
++ * PacedMind: a hash history whose routes come from the hash alone. TanStack's own adds the page's query to the route,
++ * and the query of PacedMind's Settings frame (?embed=settings, which only says how it's framed) would end up in a
++ * route's search: /settings/projects?project=… gave the project "…?embed=settings", which isn't one.
++ */
++function pacedmindHashHistory() {
++  return createBrowserHistory({
++    parseLocation: () => {
++      const [route = "/", ...anchor] = window.location.hash.split("#").slice(1);
++      const href = anchor.length ? `${route}#${anchor.join("#")}` : route;
++      // TanStack's own parse, as a one-entry history gives it, with the page's history state as its hash history keeps.
++      const location = createMemoryHistory({ initialEntries: [href] }).location;
++      return window.history.state ? { ...location, state: window.history.state } : location;
++    },
++    createHref: (href) => `${window.location.pathname}${window.location.search}#${href}`,
++  });
++}
++
+ /**
+  * Starts every app-lifetime service once, before the first render, and returns the router.
+  * They run for the life of the page, so their disposers are dropped here.
+@@ -249,9 +279,20 @@ function startThreadOverlayRetention(router: AppRouter): void {
  export function startAppServices(): AppRouter {
    // Ahead of the history: the provider auth code must leave the address before anything reads it.
    startProviderAuthDelivery();
 +  adoptPacedMindFonts();
 +  adoptPacedMindSidebarWidth();
++  adoptPacedMindPanelAnimations();
  
    // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
 -  const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 +  // PacedMind serves only the files of this build, so its routes live in the hash there too.
-+  const router = getRouter(isElectron || isPacedMind ? createHashHistory() : createBrowserHistory());
++  const router = getRouter(
++    isPacedMind
++      ? pacedmindHashHistory()
++      : isElectron
++        ? createHashHistory()
++        : createBrowserHistory(),
++  );
 +  startPacedMindBridge(router.history);
  
    if (isElectron) {
      syncDocumentElectronPlatformClasses(navigator.platform);
-@@ -269,7 +280,8 @@ export function startAppServices(): AppRouter {
+@@ -269,7 +310,8 @@ export function startAppServices(): AppRouter {
    startBrowserChromeThemeSync(router);
    startDefaultThemeAdoption();
    startModelPreferencesMigration();
@@ -96,7 +142,7 @@ index d1873481ee..aa90b55cdd 100644
    if (isElectron) startElectronBrowserHost();
    startPreviewTitleRecording();
    startBrowserProfileReporting();
-@@ -292,17 +304,17 @@ export function startAppServices(): AppRouter {
+@@ -292,17 +334,17 @@ export function startAppServices(): AppRouter {
    });
    startMainAppLocationTracking(router);
    startWorkspaceFocus(router);
@@ -1811,10 +1857,10 @@ index 0000000000..bd9c2962fc
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..2f17fe8bf9
+index 0000000000..6b1212bc96
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,639 @@
+@@ -0,0 +1,643 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -1878,12 +1924,13 @@ index 0000000000..2f17fe8bf9
 +} from "./PacedMindAccountComputers";
 +import {
 +  folderKey,
++  isOwnFolder,
 +  pickFolderFor,
 +  threadChoices,
-+  useMachineLabel,
++  useMachines,
 +  useStartInArea,
 +  type PlanArea,
-+  type PlanLink,
++  type Places,
 +  type Target,
 +} from "./PacedMindNewThread";
 +import { AreaMark, makeAreaOf, usePlan } from "./pacedmindPlan";
@@ -1915,33 +1962,24 @@ index 0000000000..2f17fe8bf9
 +}
 +
 +/**
-+ * The places on one machine, area by area: the area itself (its workspace, or PacedMind's folder for it), its
-+ * projects' folders, the folders used for it there before, and the projects still without a folder; then no folder,
-+ * and any other folder.
++ * The places on one machine, area by area: the area itself (its folder there), its projects' folders, the folders used
++ * for it there before, and the projects still without a folder; then no folder, and any other folder.
 + */
 +function placesOn(input: {
 +  machine: EnvironmentId | null;
 +  areas: ReadonlyArray<PlanArea>;
-+  links: ReadonlyArray<PlanLink>;
-+  projects: ReadonlyArray<EnvironmentProject>;
++  places: Places;
 +  primary: EnvironmentId | null;
-+  machineLabel: (id: string) => string | null;
 +  scratch: boolean;
 +}): Place[] {
 +  const { machine, primary } = input;
 +  const places: Place[] = [];
 +  for (const area of input.areas) {
-+    const { choices, missing } = threadChoices({
-+      area,
-+      links: input.links,
-+      projects: input.projects,
-+      primary,
-+      machineLabel: input.machineLabel,
-+    });
++    const { choices, missing } = threadChoices({ area, places: input.places, primary });
 +    const rows: Place[] = choices
 +      .filter((c) => c.target.environmentId === machine)
 +      .map((c) => {
-+        const isArea = c.key === "area";
++        const isArea = c.kind === "area";
 +        return {
 +          value: `${area.id}:${c.key}`,
 +          label: isArea ? area.name : c.label,
@@ -1955,6 +1993,7 @@ index 0000000000..2f17fe8bf9
 +      });
 +    if (machine === primary) {
 +      for (const p of missing) {
++        if (p.id === null) continue;
 +        rows.push({
 +          value: `${area.id}:choose:${p.id}`,
 +          label: p.name,
@@ -2018,7 +2057,13 @@ index 0000000000..2f17fe8bf9
 +  const projects = useProjects();
 +  const primary = usePrimaryEnvironmentId();
 +  const { environments } = useEnvironments();
-+  const machineLabel = useMachineLabel();
++  const planMachines = useMachines(plan?.computers ?? [], plan?.here ?? null);
++  const where: Places = {
++    links: plan?.links ?? [],
++    projects,
++    computers: plan?.computers ?? [],
++    machines: planMachines,
++  };
 +  const groupingSettings = useClientSettings(selectProjectGroupingSettings);
 +  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
 +  const setLogicalProjectDraftThreadId = useComposerDraftStore(
@@ -2065,10 +2110,8 @@ index 0000000000..2f17fe8bf9
 +    placesOn({
 +      machine: env,
 +      areas: plan?.areas ?? [],
-+      links: plan?.links ?? [],
-+      projects,
++      places: where,
 +      primary,
-+      machineLabel,
 +      scratch: env !== null && scratchWorkspaceRootFor(env) !== null,
 +    });
 +  const places = placesFor(machine);
@@ -2138,7 +2181,7 @@ index 0000000000..2f17fe8bf9
 +      pickFolderFor(
 +        place.choose.area,
 +        place.choose.planProjectId,
-+        primary,
++        where,
 +        reload,
 +        undefined,
 +        machine,
@@ -2146,7 +2189,7 @@ index 0000000000..2f17fe8bf9
 +    } else if (place.kind === "none" && machine !== null) {
 +      void moveToScratch(machine);
 +    } else if (place.kind === "other") {
-+      pickFolderFor(null, null, primary, reload, undefined, machine);
++      pickFolderFor(null, null, where, reload, undefined, machine);
 +    }
 +  };
 +
@@ -2183,10 +2226,9 @@ index 0000000000..2f17fe8bf9
 +    !working && current !== null && !activeIsScratch && active?.workspaceRoot
 +      ? active.workspaceRoot
 +      : null;
-+  // PacedMind's own folder for an area without a workspace here (its data folder, named by the area's id): not a place
-+  // to show, only to replace with one of yours.
-+  const folderOwn =
-+    folderNow !== null && activeArea !== null && folderKey(folderNow) === folderKey(activeArea.own);
++  // The folder PacedMind used to keep for an area's threads (its data folder, named by the area's id): not a place to
++  // show, only to replace with one of yours.
++  const folderOwn = folderNow !== null && activeArea !== null && isOwnFolder(folderNow);
 +  const placeLabel = working
 +    ? "Moving…"
 +    : current === null
@@ -2266,7 +2308,13 @@ index 0000000000..2f17fe8bf9
 +                  key={c.id}
 +                  icon={
 +                    <EnvironmentMachineIcon
-+                      kind={c.platform === "macos" ? "laptop" : c.platform === "linux" ? "linux" : "desktop"}
++                      kind={
++                        c.platform === "macos"
++                          ? "laptop"
++                          : c.platform === "linux"
++                            ? "linux"
++                            : "desktop"
++                      }
 +                      className="size-3.5"
 +                    />
 +                  }
@@ -2382,7 +2430,7 @@ index 0000000000..2f17fe8bf9
 +          disabled={working}
 +          title="Choose another folder"
 +          aria-label="Choose another folder"
-+          onClick={() => pickFolderFor(activeArea, null, primary, reload, undefined, machine)}
++          onClick={() => pickFolderFor(activeArea, null, where, reload, undefined, machine)}
 +          className="flex min-w-0 max-w-[18rem] shrink cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-default"
 +        >
 +          {folderOwn ? (
@@ -2434,7 +2482,9 @@ index 0000000000..2f17fe8bf9
 +
 +/** A folder as the bar and the place menu show it: the home folder as ~. */
 +export function shortFolder(folder: string): string {
-+  return folder.replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/i, "~").replace(/^\/(?:Users|home)\/[^/]+/, "~");
++  return folder
++    .replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/i, "~")
++    .replace(/^\/(?:Users|home)\/[^/]+/, "~");
 +}
 +
 +/** A folder in one line, cut at its start when it's long, so its last folders stay in view; the whole path on hover. */
@@ -2669,41 +2719,45 @@ index 0000000000..b44c198afa
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindNewThread.tsx b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
 new file mode 100644
-index 0000000000..d1dc62a363
+index 0000000000..01749c83e0
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
-@@ -0,0 +1,662 @@
-+// PacedMind: starting a thread in an area: in the area's workspace, one of its projects' folders or a folder used for
-+// it before, or any folder on any connected machine, picked in T3's own "Add project" palette (pacedmindAreaIntent.ts;
-+// other computers are paired with Add a computer, PacedMindAddComputer.tsx). The folder's T3 project is made the
-+// first time and linked to the area (and the project) in PacedMind, so its threads stay under the area wherever the
-+// folder is. A task's Execute button starts one the same way (PacedMindTaskStart.tsx), with the task as its message.
+@@ -0,0 +1,1408 @@
++// PacedMind: starting a thread in an area. An area has one folder, on one of your computers (its computer, Area.deviceId,
++// and its workspace there), which you choose the first time: then "+" starts there at once, and its chevron lists the
++// area's projects (each in its own folder, usually one inside the area's, picked from its subfolders), a folder for one
++// thread, and changing the area's folder or computer. The folder's T3 project is made the first time and linked to the
++// area (and the project) in PacedMind, so its threads stay under the area wherever the folder is. A task's Execute
++// button starts one the same way (PacedMindTaskStart.tsx), with the task as its message.
 +
 +import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 +import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
 +import {
++  ArrowLeftIcon,
++  CheckIcon,
 +  ChevronDownIcon,
 +  FolderIcon,
 +  FolderPlusIcon,
 +  FolderSearchIcon,
 +  MonitorSmartphoneIcon,
-+  PinIcon,
 +  PlusIcon,
++  SparklesIcon,
 +} from "lucide-react";
-+import { useState, useSyncExternalStore, type ReactNode } from "react";
++import { useState, type ReactNode } from "react";
 +
 +import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 +import { cn, newProjectId } from "~/lib/utils";
 +import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 +import { readProject, readProjects, waitForProject } from "../../state/entities";
++import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
 +import { projectEnvironment } from "../../state/projects";
++import { useEnvironmentQuery } from "../../state/query";
 +import { useAtomCommand } from "../../state/use-atom-command";
 +import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 +import { toastManager } from "../ui/toast";
 +import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
-+import { AddComputer } from "./PacedMindAddComputer";
 +import {
 +  ConnectComputer,
 +  accountComputerDetail,
@@ -2720,11 +2774,27 @@ index 0000000000..d1dc62a363
 +  color: string;
 +  icon: string | null;
 +  picture: string | null;
-+  folder: string;
++  /** Its folder on this computer, or null. */
 +  workspace: string | null;
-+  own: string;
++  /** Its computer (a PacedMind device id): where its threads start by default; null until one is chosen. */
++  deviceId: string | null;
 +  folders: string[];
 +  projects: { id: string; name: string; folder: string | null }[];
++}
++
++/**
++ * One of the account's computers (ExecComputer there): its engine, as it said, and which of its T3 projects are its
++ * folders for areas (planProjectId null) and their projects.
++ */
++export interface PlanComputer {
++  deviceId: string;
++  /** Its earlier sign-ins' entries too, folded into this one. */
++  deviceIds?: string[];
++  name: string;
++  here: boolean;
++  online: boolean;
++  environmentId: string | null;
++  homes: { projectId: string; areaId: string; planProjectId: string | null }[];
 +}
 +
 +/** A T3 project linked to an area (ExecLink there). */
@@ -2747,98 +2817,184 @@ index 0000000000..d1dc62a363
 +  planProjectId: string | null;
 +  /** The new thread's composer text (a task's brief), which you can still change before sending it. */
 +  prompt?: string | undefined;
++  /** The folder is made first (a project's new folder inside the area's). */
++  create?: boolean | undefined;
++  /**
++   * The folder also becomes the area's (or the project's) on that computer: this computer's setting (deviceId null), or
++   * asked of another of your computers, which you allow there.
++   */
++  keep?: { deviceId: string | null } | undefined;
++  /** That computer (a device id) becomes the area's computer. */
++  computer?: string | undefined;
 +}
 +
-+// The folder pinned for each area in this browser: the area's "+" then starts a thread there at once, and its
-+// chevron opens the other places. Kept by machine and folder, so a pin whose place is gone simply stops counting.
-+const PINS_KEY = "pacedmind:execute:pinned-folders";
++/** The folder PacedMind used to keep for an area's threads (its data folder): never offered as a place any more. */
++const OWN_FOLDER = /[\\/]execute[\\/]areas[\\/][^\\/]+[\\/]?$/;
++export const isOwnFolder = (folder: string) => OWN_FOLDER.test(folder);
 +
-+interface Pin {
-+  environmentId: string;
-+  folder: string;
++/** One of the machines a thread can run on: this computer, your account's other computers, other paired machines. */
++export interface Machine {
++  key: string;
++  name: string;
++  here: boolean;
++  /** Its PacedMind device id (with an account), and its earlier sign-ins' entries. */
++  deviceId: string | null;
++  deviceIds: string[];
++  /** Its engine as this frame reaches it, or null while it isn't paired here. */
++  environmentId: EnvironmentId | null;
++  online: boolean;
 +}
 +
-+const pinListeners = new Set<() => void>();
-+let pinsRaw: string | null = null;
-+let pins: Record<string, Pin> = {};
-+
-+function readPins(): Record<string, Pin> {
-+  let raw: string | null = null;
-+  try {
-+    raw = localStorage.getItem(PINS_KEY);
-+  } catch {
-+    // Blocked storage: nothing pinned.
-+  }
-+  if (raw === pinsRaw) return pins;
-+  pinsRaw = raw;
-+  pins = {};
-+  try {
-+    const parsed: unknown = JSON.parse(raw ?? "{}");
-+    if (parsed && typeof parsed === "object") {
-+      for (const [areaId, pin] of Object.entries(parsed as Record<string, unknown>)) {
-+        const p = pin as Partial<Pin> | null;
-+        if (typeof p?.environmentId === "string" && typeof p.folder === "string") {
-+          pins[areaId] = { environmentId: p.environmentId, folder: p.folder };
-+        }
-+      }
-+    }
-+  } catch {
-+    // A damaged value only forgets the pins.
-+  }
-+  return pins;
-+}
-+
-+function subscribePins(listener: () => void): () => void {
-+  pinListeners.add(listener);
-+  window.addEventListener("storage", listener);
-+  return () => {
-+    pinListeners.delete(listener);
-+    window.removeEventListener("storage", listener);
-+  };
-+}
-+
-+function setPin(areaId: string, pin: Pin | null): void {
-+  const next = { ...readPins() };
-+  if (pin) next[areaId] = pin;
-+  else delete next[areaId];
-+  try {
-+    localStorage.setItem(PINS_KEY, JSON.stringify(next));
-+  } catch {
-+    // A full or blocked storage only forgets the pin.
-+  }
-+  for (const listener of pinListeners) listener();
-+}
-+
-+function samePlace(target: Target, pin: Pin): boolean {
-+  return (
-+    target.environmentId === pin.environmentId && folderKey(target.folder) === folderKey(pin.folder)
-+  );
-+}
-+
-+/** The area's pinned place among its choices now, or null when none is pinned or it's no longer offered. */
-+export function usePinnedChoice(
-+  area: PlanArea,
-+  links: ReadonlyArray<PlanLink>,
-+  projects: ReadonlyArray<EnvironmentProject>,
-+): Choice | null {
-+  const pin = useSyncExternalStore(subscribePins, readPins, () => pins)[area.id];
-+  const primary = usePrimaryEnvironmentId();
-+  const machineLabel = useMachineLabel();
-+  if (!pin) return null;
-+  const { choices } = threadChoices({ area, links, projects, primary, machineLabel });
-+  return choices.find((c) => samePlace(c.target, pin)) ?? null;
++/** What placing a thread reads: the links, the T3 projects, the account's computers and the machines. */
++export interface Places {
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  computers: ReadonlyArray<PlanComputer>;
++  machines: ReadonlyArray<Machine>;
 +}
 +
 +/**
-+ * Links a T3 project to an area (and one of its projects) in PacedMind. `saveFolder` also makes it this computer's
-+ * folder of that project, or workspace of the area.
++ * The machines: this computer first, then the account's other computers (paired here or not; matched to their engine by
++ * its id, else by name), then any other machine paired here.
++ */
++export function useMachines(
++  computers: ReadonlyArray<PlanComputer>,
++  here: string | null,
++): Machine[] {
++  const primary = usePrimaryEnvironmentId();
++  const { environments } = useEnvironments();
++  const me = computers.find((c) => c.here);
++  const list: Machine[] = [
++    {
++      key: "here",
++      name: "This computer",
++      here: true,
++      deviceId: me?.deviceId ?? here,
++      deviceIds: me?.deviceIds ?? (me ? [me.deviceId] : here ? [here] : []),
++      environmentId: primary,
++      online: true,
++    },
++  ];
++  const taken = new Set<string>(primary ? [primary] : []);
++  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
++  for (const c of computers) {
++    if (c.here || c.deviceId === here) continue;
++    const env =
++      environments.find(
++        (e) => !taken.has(e.environmentId) && e.environmentId === c.environmentId,
++      ) ?? environments.find((e) => !taken.has(e.environmentId) && same(e.label, c.name));
++    if (env) taken.add(env.environmentId);
++    list.push({
++      key: c.deviceId,
++      name: c.name,
++      here: false,
++      deviceId: c.deviceId,
++      deviceIds: c.deviceIds ?? [c.deviceId],
++      environmentId: env?.environmentId ?? null,
++      online: c.online,
++    });
++  }
++  for (const e of environments) {
++    if (taken.has(e.environmentId)) continue;
++    list.push({
++      key: e.environmentId,
++      name: e.label,
++      here: false,
++      deviceId: null,
++      deviceIds: [],
++      environmentId: e.environmentId,
++      online: true,
++    });
++  }
++  return list;
++}
++
++/**
++ * An area's folder (planProjectId null) or one of its projects' folders on a machine: here, this computer's setting;
++ * elsewhere, what that computer says (its homes), else the folder last linked to it there (a machine without an
++ * account, a computer whose app doesn't say yet, or the area's computer while it hasn't allowed its new folder yet).
++ */
++export function folderOn(
++  area: PlanArea,
++  planProjectId: string | null,
++  machine: Machine,
++  places: Places,
++): string | null {
++  if (machine.here) {
++    const folder = planProjectId
++      ? (area.projects.find((p) => p.id === planProjectId)?.folder ?? null)
++      : area.workspace;
++    return folder && !isOwnFolder(folder) ? folder : null;
++  }
++  const env = machine.environmentId;
++  if (!env) return null;
++  const rootOf = (projectId: string) =>
++    places.projects.find((p) => p.environmentId === env && p.id === projectId)?.workspaceRoot ??
++    null;
++  const computer = machine.deviceId
++    ? (places.computers.find((c) => c.deviceId === machine.deviceId) ?? null)
++    : null;
++  const home = computer?.homes.find(
++    (h) => h.areaId === area.id && h.planProjectId === planProjectId,
++  );
++  const fromHome = home ? rootOf(home.projectId) : null;
++  if (fromHome) return fromHome;
++  if (
++    computer &&
++    computer.homes.length > 0 &&
++    !(area.deviceId && machine.deviceIds.includes(area.deviceId))
++  )
++    return null;
++  for (let i = places.links.length - 1; i >= 0; i--) {
++    const l = places.links[i]!;
++    if (l.environmentId !== env || l.areaId !== area.id || l.planProjectId !== planProjectId)
++      continue;
++    const root = rootOf(l.projectId);
++    if (root && !isOwnFolder(root)) return root;
++  }
++  return null;
++}
++
++/**
++ * Where an area's threads start: its folder on its computer, else (none chosen yet) its folder on this computer. Null
++ * until you choose one; `folder` null when its computer has no folder for it yet.
++ */
++export function areaHome(
++  area: PlanArea,
++  places: Places,
++): { machine: Machine; folder: string | null } | null {
++  const chosen = area.deviceId
++    ? places.machines.find((m) => m.deviceIds.includes(area.deviceId!))
++    : undefined;
++  if (chosen) return { machine: chosen, folder: folderOn(area, null, chosen, places) };
++  const here = places.machines.find((m) => m.here);
++  const folder = here ? folderOn(area, null, here, places) : null;
++  return here && folder ? { machine: here, folder } : null;
++}
++
++/** Where `folder` is, for a row: the path, after the machine's name when it isn't this computer. */
++function whereOn(machine: Machine | undefined, folder: string): string {
++  return machine && !machine.here ? `${machine.name} · ${folder}` : folder;
++}
++
++/** `keep` for a folder on a machine: this computer's setting, or asked of another of your computers. */
++function keepOn(machine: Machine): Target["keep"] {
++  if (machine.here) return { deviceId: null };
++  return machine.deviceId ? { deviceId: machine.deviceId } : undefined;
++}
++
++/**
++ * Links a T3 project to an area (and one of its projects) in PacedMind. `save` also makes its folder the area's (or the
++ * project's) on this computer, or asks another of your computers to (`deviceId`); `computer` makes that computer the
++ * area's. Whether another computer was asked.
 + */
 +async function linkToArea(
 +  ref: ScopedProjectRef,
 +  areaId: string,
 +  planProjectId: string | null,
-+  saveFolder: string | null,
-+): Promise<void> {
++  save: { folder: string; deviceId: string | null } | null,
++  computer?: string,
++): Promise<{ asked: boolean }> {
 +  const response = await fetch("/api/execute/links", {
 +    method: "POST",
 +    headers: { "content-type": "application/json" },
@@ -2847,18 +3003,47 @@ index 0000000000..d1dc62a363
 +      projectId: ref.projectId,
 +      areaId,
 +      planProjectId,
-+      ...(saveFolder
-+        ? { save: { kind: planProjectId ? "project" : "area", folder: saveFolder } }
++      ...(save
++        ? {
++            save: {
++              kind: planProjectId ? "project" : "area",
++              folder: save.folder,
++              ...(save.deviceId ? { deviceId: save.deviceId } : {}),
++            },
++          }
 +        : {}),
++      ...(computer ? { computer } : {}),
 +    }),
++  });
++  if (!response.ok) throw new Error(await response.text());
++  const body = (await response.json().catch(() => null)) as { asked?: unknown } | null;
++  return { asked: body?.asked === true };
++}
++
++/** Says that another computer was asked to keep a folder, which you allow there. */
++function toastAsked(area: PlanArea, folder: string, planProjectId: string | null): void {
++  const what = area.projects.find((p) => p.id === planProjectId)?.name ?? area.name;
++  toastManager.add({
++    type: "success",
++    title: `Asked to keep ${lastPart(folder)} for ${what}`,
++    description: "Allow it in PacedMind on that computer. The thread starts there meanwhile.",
++  });
++}
++
++/** Makes a computer the area's (Area.deviceId), where its threads start by default. */
++async function setAreaComputer(areaId: string, deviceId: string): Promise<void> {
++  const response = await fetch("/api/execute/areas", {
++    method: "POST",
++    headers: { "content-type": "application/json" },
++    body: JSON.stringify({ areaId, deviceId }),
 +  });
 +  if (!response.ok) throw new Error(await response.text());
 +}
 +
 +/**
 + * Starts threads in an area (or, for an Inbox task, in no area): `start(target)` finds or makes the folder's T3
-+ * project, links it to the area, and opens a new thread there. `onLinked` reloads the plan, so the list puts the
-+ * thread under the area at once.
++ * project, links it to the area (keeping the folder for it, when the target says so), and opens a new thread there.
++ * `onLinked` reloads the plan, so the list puts the thread under the area at once.
 + */
 +export function useStartInArea(area: PlanArea | null, onLinked: () => void) {
 +  const handleNewThread = useNewThreadHandler();
@@ -2877,16 +3062,18 @@ index 0000000000..d1dc62a363
 +      projectId = known.id;
 +    } else {
 +      projectId = newProjectId();
++      const isArea =
++        !!inArea &&
++        !planProject &&
++        (!!target.keep || folderKey(target.folder) === folderKey(inArea.workspace ?? ""));
 +      const created = await createProject({
 +        environmentId: target.environmentId,
 +        input: {
 +          projectId,
-+          title:
-+            planProject?.name ??
-+            (inArea && target.folder === inArea.folder ? inArea.name : lastPart(target.folder)),
++          title: planProject?.name ?? (isArea ? inArea.name : lastPart(target.folder)),
 +          workspaceRoot: target.folder,
-+          // Only PacedMind's own folder for the area is made here; any other must be there already.
-+          createWorkspaceRootIfMissing: !!inArea && target.folder === inArea.own,
++          // Only a project's new folder inside the area's is made here; any other must be there already.
++          createWorkspaceRootIfMissing: !!target.create,
 +          defaultModelSelection: null,
 +        },
 +      });
@@ -2895,7 +3082,15 @@ index 0000000000..d1dc62a363
 +    const ref = scopeProjectRef(target.environmentId, projectId);
 +    await waitForProject(ref);
 +    if (inArea) {
-+      await linkToArea(ref, inArea.id, target.planProjectId, null);
++      const save = target.keep ? { folder: target.folder, deviceId: target.keep.deviceId } : null;
++      const { asked } = await linkToArea(
++        ref,
++        inArea.id,
++        target.planProjectId,
++        save,
++        target.computer,
++      );
++      if (asked) toastAsked(inArea, target.folder, target.planProjectId);
 +      onLinked();
 +    }
 +    return ref;
@@ -2935,18 +3130,20 @@ index 0000000000..d1dc62a363
 +}
 +
 +/**
-+ * The folder for an area, or for one of its projects, picked on any machine in T3's palette, whose thread then
-+ * opens with `prompt`. A project's folder picked on this computer becomes its folder here, when it has none yet
-+ * (PacedMind keeps that setting). Without an area (an Inbox task) nothing is linked.
++ * The folder for an area, or for one of its projects, picked on any machine in T3's palette, whose thread then opens
++ * with `prompt`. It becomes theirs on that machine when they have none there yet (an area with no folder anywhere also
++ * gets that computer as its own), or always with `keep`; `computer` makes that computer the area's. Without an area (an
++ * Inbox task) nothing is linked.
 + */
 +export function pickFolderFor(
 +  area: PlanArea | null,
 +  planProjectId: string | null,
-+  primary: EnvironmentId | null,
++  places: Places | null,
 +  onLinked: () => void,
 +  prompt?: string,
 +  /** The machine whose folders it browses at once; without one, the palette asks how to add the project. */
 +  environmentId?: EnvironmentId | null,
++  options?: { keep?: boolean; computer?: boolean },
 +): void {
 +  pickFolderForArea(
 +    {
@@ -2955,10 +3152,26 @@ index 0000000000..d1dc62a363
 +        if (!area) return;
 +        await waitForProject(ref);
 +        const folder = readProject(ref)?.workspaceRoot ?? null;
-+        const planProject = area.projects.find((p) => p.id === planProjectId) ?? null;
-+        const save =
-+          planProject && !planProject.folder && ref.environmentId === primary ? folder : null;
-+        await linkToArea(ref, area.id, planProjectId, save);
++        const machine = places?.machines.find((m) => m.environmentId === ref.environmentId);
++        let save: { folder: string; deviceId: string | null } | null = null;
++        let computer: string | undefined;
++        if (places && machine && folder) {
++          const first = planProjectId
++            ? !folderOn(area, planProjectId, machine, places)
++            : !areaHome(area, places);
++          const keep = options?.keep || first ? keepOn(machine) : undefined;
++          if (keep) save = { folder, deviceId: keep.deviceId };
++          const account = places.computers.length > 0;
++          if (
++            account &&
++            machine.deviceId &&
++            !planProjectId &&
++            (options?.computer || (first && !area.deviceId))
++          )
++            computer = machine.deviceId;
++        }
++        const { asked } = await linkToArea(ref, area.id, planProjectId, save, computer);
++        if (asked && folder) toastAsked(area, folder, planProjectId);
 +        onLinked();
 +      },
 +    },
@@ -2975,22 +3188,60 @@ index 0000000000..d1dc62a363
 +  );
 +}
 +
++/** A folder inside another, joined with the other's separator. */
++function joinFolder(parent: string, name: string): string {
++  const sep = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
++  return `${parent.replace(/[\\/]+$/, "")}${sep}${name}`;
++}
++
++/** `folder` as `./sub` when it's inside `parent`, else its own name. */
++function relativeTo(parent: string | null, folder: string): string {
++  if (!parent) return folder;
++  const root = folderKey(parent);
++  const key = folderKey(folder);
++  if (!key.startsWith(`${root}/`)) return lastPart(folder);
++  return `./${folder
++    .replace(/\\/g, "/")
++    .replace(/\/+$/, "")
++    .slice(root.length + 1)}`;
++}
++
++/** A name as compared with a folder's: letters and digits only. */
++const squash = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
++
++/** A project's name as a new folder's: lowercase words joined by dashes. */
++function slugOf(name: string): string {
++  return (
++    name
++      .normalize("NFKD")
++      .replace(/[\u0300-\u036f]/g, "")
++      .toLowerCase()
++      .replace(/[^a-z0-9._]+/g, "-")
++      .replace(/^-+|-+$/g, "") || "project"
++  );
++}
++
 +/** One place a thread can start, as a row. */
 +function Row(props: {
 +  icon: ReactNode;
 +  label: string;
 +  detail?: string | undefined;
-+  disabled?: boolean;
++  title?: string | undefined;
++  disabled?: boolean | undefined;
 +  onClick: () => void;
++  /** A button at the row's end, shown on hover. */
++  action?: { label: string; title: string; onClick: () => void } | undefined;
++  strong?: boolean | undefined;
 +}) {
-+  return (
++  const row = (
 +    <button
 +      type="button"
 +      disabled={props.disabled}
 +      onClick={props.onClick}
-+      title={props.detail}
++      title={props.title ?? props.detail}
 +      className={cn(
 +        "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-accent disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent",
++        props.strong && "font-medium",
 +      )}
 +    >
 +      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -2998,175 +3249,203 @@ index 0000000000..d1dc62a363
 +      </span>
 +      <span className="shrink-0 truncate">{props.label}</span>
 +      {props.detail ? (
-+        <span className="min-w-0 flex-1 truncate text-right text-[11.5px] text-muted-foreground">
-+          {props.detail}
++        // A path that doesn't fit loses its start, not its end (the folder's own name).
++        <span
++          dir={/[\\/]/.test(props.detail) ? "rtl" : undefined}
++          className="min-w-0 flex-1 truncate text-right text-[11.5px] font-normal text-muted-foreground"
++        >
++          <bdi>{props.detail}</bdi>
 +        </span>
 +      ) : null}
 +    </button>
 +  );
++  const { action } = props;
++  if (!action) return row;
++  return (
++    <div className="group/place flex min-w-0 items-center gap-0.5">
++      <div className="min-w-0 flex-1">{row}</div>
++      <button
++        type="button"
++        title={action.title}
++        onClick={action.onClick}
++        className="h-7 shrink-0 cursor-pointer rounded-md px-1.5 text-[11.5px] text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover/place:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
++      >
++        {action.label}
++      </button>
++    </div>
++  );
++}
++
++function Heading(props: { children: ReactNode; onBack?: (() => void) | undefined }) {
++  return (
++    <div className="flex min-w-0 items-center gap-1 px-2 pt-1 pb-1">
++      {props.onBack ? (
++        <button
++          type="button"
++          aria-label="Back"
++          onClick={props.onBack}
++          className="-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
++        >
++          <ArrowLeftIcon className="size-3.5" />
++        </button>
++      ) : null}
++      <p className="truncate text-[12px] font-medium text-muted-foreground">{props.children}</p>
++    </div>
++  );
 +}
 +
 +/** A place a thread can start, as a row of the choices. */
-+interface Choice {
++export interface Choice {
 +  key: string;
++  /** The task's folder, the area's folder on a machine, one of its projects', or a folder used for it before. */
++  kind: "task" | "area" | "project" | "used";
 +  label: string;
 +  detail: string;
 +  target: Target;
 +}
 +
 +/**
-+ * The places a thread can start for an area (or one of its projects): this computer's folders for them first, then
-+ * the folders used for them before on any machine. A task's own folder here comes first of all (`taskFolder`), and a
-+ * task in a project offers that project's places before the area's.
++ * The places a thread can start for an area (or one of its projects), machine by machine (the area's computer first):
++ * the area's folder and its projects' folders there, then the folders used for it before. A task's own folder here
++ * comes first of all (`taskFolder`), and a task in a project offers that project's places before the area's.
++ * `missing` are those without a folder anywhere yet (id null: the area itself).
 + */
 +export function threadChoices(input: {
 +  area: PlanArea | null;
-+  links: ReadonlyArray<PlanLink>;
-+  projects: ReadonlyArray<EnvironmentProject>;
++  places: Places;
 +  primary: EnvironmentId | null;
-+  machineLabel: (id: string) => string | null;
 +  planProjectId?: string | null;
 +  taskFolder?: { label: string; folder: string } | null;
-+}): { choices: Choice[]; missing: { id: string; name: string }[] } {
-+  const { area, links, projects, primary, machineLabel } = input;
++}): { choices: Choice[]; missing: { id: string | null; name: string }[] } {
++  const { area, places, primary } = input;
 +  const only = input.planProjectId ?? null;
-+  const suggested: Choice[] = [];
++  const choices: Choice[] = [];
++  const seen = new Set<string>();
++  const placed = new Set<string | null>();
++  const add = (c: Choice) => {
++    const key = `${c.target.environmentId}\n${folderKey(c.target.folder)}`;
++    if (seen.has(key)) return;
++    seen.add(key);
++    choices.push(c);
++  };
 +  if (primary && input.taskFolder) {
-+    suggested.push({
++    add({
 +      key: "task",
++      kind: "task",
 +      label: input.taskFolder.label,
 +      detail: input.taskFolder.folder,
 +      target: { environmentId: primary, folder: input.taskFolder.folder, planProjectId: only },
 +    });
 +  }
-+  if (primary && area) {
-+    const projectRows = area.projects
-+      .filter((p) => p.folder && (!only || p.id === only))
-+      .map((p) => ({
-+        key: p.id,
-+        label: p.name,
-+        detail: p.folder!,
-+        target: { environmentId: primary, folder: p.folder!, planProjectId: p.id },
-+      }));
-+    const areaRow = {
-+      key: "area",
-+      label: area.workspace ? `${area.name} workspace` : area.name,
-+      detail: area.workspace ?? "PacedMind's folder for it",
-+      target: { environmentId: primary, folder: area.folder, planProjectId: only },
-+    };
-+    // A task's project first; for the area's "+", the area first, then its projects.
-+    suggested.push(...(only ? [...projectRows, areaRow] : [areaRow, ...projectRows]));
++  if (!area) return { choices, missing: [] };
++  const home = areaHome(area, places);
++  const machines = places.machines
++    .filter((m) => m.environmentId)
++    .toSorted((a, b) => Number(b.key === home?.machine.key) - Number(a.key === home?.machine.key));
++  for (const m of machines) {
++    const env = m.environmentId!;
++    const projectRows: Choice[] = area.projects
++      .filter((p) => !only || p.id === only)
++      .flatMap((p) => {
++        const folder = folderOn(area, p.id, m, places);
++        if (!folder) return [];
++        placed.add(p.id);
++        return [
++          {
++            key: `${m.key}:${p.id}`,
++            kind: "project" as const,
++            label: p.name,
++            detail: whereOn(m, folder),
++            target: { environmentId: env, folder, planProjectId: p.id },
++          },
++        ];
++      });
++    const areaFolder = folderOn(area, null, m, places);
++    if (areaFolder) placed.add(null);
++    const areaRows: Choice[] = areaFolder
++      ? [
++          {
++            key: `${m.key}:area`,
++            kind: "area",
++            label: area.name,
++            detail: whereOn(m, areaFolder),
++            target: { environmentId: env, folder: areaFolder, planProjectId: only },
++          },
++        ]
++      : [];
++    for (const c of only ? [...projectRows, ...areaRows] : [...areaRows, ...projectRows]) add(c);
 +  }
-+  const here = new Set(suggested.map((s) => folderKey(s.target.folder)));
 +  // Folders used for the area before, on any machine (its T3 projects linked to it).
-+  const used: Choice[] = area
-+    ? links
-+        .filter(
-+          (l) => l.areaId === area.id && (!only || l.planProjectId === only || !l.planProjectId),
-+        )
-+        .flatMap((l) => {
-+          const project = projects.find(
-+            (p) => p.environmentId === l.environmentId && p.id === l.projectId,
-+          );
-+          if (!project?.workspaceRoot) return [];
-+          if (l.environmentId === primary && here.has(folderKey(project.workspaceRoot))) return [];
-+          const machine = machineLabel(l.environmentId);
-+          return [
-+            {
-+              key: `${l.environmentId}:${l.projectId}`,
-+              label:
-+                area.projects.find((p) => p.id === l.planProjectId)?.name ??
-+                lastPart(project.workspaceRoot),
-+              detail: machine ? `${machine} · ${project.workspaceRoot}` : project.workspaceRoot,
-+              target: {
-+                environmentId: l.environmentId as EnvironmentId,
-+                folder: project.workspaceRoot,
-+                planProjectId: only ?? l.planProjectId,
-+              },
-+            },
-+          ];
-+        })
-+    : [];
++  const used: Choice[] = [];
++  for (const l of places.links) {
++    if (l.areaId !== area.id || (only && l.planProjectId && l.planProjectId !== only)) continue;
++    const project = places.projects.find(
++      (p) => p.environmentId === l.environmentId && p.id === l.projectId,
++    );
++    const root = project?.workspaceRoot;
++    if (!root || isOwnFolder(root)) continue;
++    if (l.planProjectId) placed.add(l.planProjectId);
++    used.push({
++      key: `${l.environmentId}:${l.projectId}`,
++      kind: "used",
++      label: area.projects.find((p) => p.id === l.planProjectId)?.name ?? lastPart(root),
++      detail: whereOn(
++        places.machines.find((m) => m.environmentId === l.environmentId),
++        root,
++      ),
++      target: {
++        environmentId: l.environmentId as EnvironmentId,
++        folder: root,
++        planProjectId: only ?? l.planProjectId,
++      },
++    });
++  }
 +  // A task's project's own places before the area's.
 +  if (only)
 +    used.sort((a, b) => Number(!!b.target.planProjectId) - Number(!!a.target.planProjectId));
-+  // The projects with no folder anywhere yet: neither this computer's nor one used for them on a machine.
-+  const missing = area
-+    ? area.projects.filter(
-+        (p) =>
-+          (!only || p.id === only) &&
-+          !p.folder &&
-+          !links.some((l) => l.areaId === area.id && l.planProjectId === p.id),
-+      )
-+    : [];
-+  return { choices: [...suggested, ...used], missing };
++  for (const c of used) add(c);
++  const missing: { id: string | null; name: string }[] = [
++    ...(placed.has(null) ? [] : [{ id: null, name: area.name }]),
++    ...area.projects.filter((p) => (!only || p.id === only) && !placed.has(p.id)),
++  ];
++  return { choices, missing };
 +}
 +
 +/**
 + * The choices of where a thread starts, and the ways to another place: a folder on any machine (T3's palette) and
-+ * another computer (pairing).
++ * another computer (pairing). For a task's Execute button.
 + */
 +export function ThreadPlaces(props: {
 +  heading: string;
 +  choices: ReadonlyArray<Choice>;
-+  missing: ReadonlyArray<{ id: string; name: string }>;
++  missing: ReadonlyArray<{ id: string | null; name: string }>;
 +  busy: boolean;
 +  onStart: (target: Target) => void;
 +  onPick: (planProjectId: string | null) => void;
 +  onAddComputer: () => void;
 +  /** Connecting one of your other computers from the account. */
 +  onConnectComputer: (computer: AccountComputer) => void;
-+  /** The area's pinned place (its key), and pinning one: given only for an area's "+". */
-+  pinned?: string | null;
-+  onPin?: (choice: Choice | null) => void;
 +}) {
-+  const { onPin } = props;
 +  const accountComputers = useAccountComputers();
 +  return (
 +    <div className="flex flex-col gap-1">
-+      <p className="truncate px-2 pt-1 pb-1 text-[12px] font-medium text-muted-foreground">
-+        {props.heading}
-+      </p>
-+      {props.choices.map((c) => {
-+        const row = (
-+          <Row
-+            key={c.key}
-+            icon={<FolderIcon className="size-3.5" />}
-+            label={c.label}
-+            detail={c.detail}
-+            disabled={props.busy}
-+            onClick={() => props.onStart(c.target)}
-+          />
-+        );
-+        if (!onPin) return row;
-+        const on = props.pinned === c.key;
-+        return (
-+          <div key={c.key} className="group/place flex min-w-0 items-center gap-0.5">
-+            <div className="min-w-0 flex-1">{row}</div>
-+            <button
-+              type="button"
-+              aria-pressed={on}
-+              aria-label={on ? `Unpin ${c.label}` : `Pin ${c.label}`}
-+              title={on ? "Pinned: + starts here. Click to unpin" : "Pin: + starts here at once"}
-+              onClick={() => onPin(on ? null : c)}
-+              className={cn(
-+                "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-accent",
-+                on
-+                  ? "text-foreground"
-+                  : "text-muted-foreground opacity-0 group-hover/place:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100",
-+              )}
-+            >
-+              <PinIcon className={cn("size-3.5", on && "fill-current")} />
-+            </button>
-+          </div>
-+        );
-+      })}
++      <Heading>{props.heading}</Heading>
++      {props.choices.map((c) => (
++        <Row
++          key={c.key}
++          icon={<FolderIcon className="size-3.5" />}
++          label={c.label}
++          detail={c.detail}
++          disabled={props.busy}
++          onClick={() => props.onStart(c.target)}
++        />
++      ))}
 +      {props.missing.map((p) => (
 +        <Row
-+          key={p.id}
++          key={p.id ?? "area"}
 +          icon={<FolderPlusIcon className="size-3.5" />}
 +          label={p.name}
-+          detail="Choose its folder"
++          detail={p.id ? "Choose its folder" : "Choose its folder: its threads start there"}
 +          disabled={props.busy}
 +          onClick={() => props.onPick(p.id)}
 +        />
@@ -3207,28 +3486,92 @@ index 0000000000..d1dc62a363
 +    id === primary ? null : (environments.find((e) => e.environmentId === id)?.label ?? null);
 +}
 +
++type View =
++  | { at: "places" }
++  | { at: "change" }
++  | { at: "project"; projectId: string }
++  | { at: "connect"; computer: AccountComputer };
++
++/** A folder's subfolders on a machine (hidden ones left out), while `on`. */
++function useSubfolders(
++  environmentId: EnvironmentId | null,
++  folder: string | null,
++  on: boolean,
++): { entries: { name: string; fullPath: string }[]; pending: boolean; error: string | null } {
++  const access = useFilesystemReadAccess(on ? environmentId : null);
++  const ready = on && environmentId !== null && folder !== null && access.canReadFiles;
++  const query = useEnvironmentQuery(
++    ready
++      ? filesystemEnvironment.browse({
++          environmentId,
++          input: { partialPath: joinFolder(folder, "") },
++        })
++      : null,
++  );
++  const entries = (query.data?.entries ?? []).filter((e) => !e.name.startsWith("."));
++  const error =
++    on && environmentId !== null && folder !== null && !access.isPending && !access.canReadFiles
++      ? (access.error ?? "This machine's folders can't be read from here.")
++      : query.error
++        ? "That folder couldn't be read."
++        : null;
++  return { entries, pending: ready ? query.isPending : on && access.isPending, error };
++}
++
 +/**
-+ * The "+" of an area in the thread list, and what it opens. With a folder pinned for the area, the "+" starts a thread
-+ * there at once and a chevron beside it opens the places.
++ * The "+" of an area in the thread list, and what it opens. With the area's folder there, "+" starts a thread in it at
++ * once and the chevron beside it opens the area's projects; until you choose one, "+" asks for it.
 + */
 +export function NewThreadInArea(props: {
 +  area: PlanArea;
 +  links: ReadonlyArray<PlanLink>;
 +  projects: ReadonlyArray<EnvironmentProject>;
++  computers: ReadonlyArray<PlanComputer>;
++  here: string | null;
 +  onLinked: () => void;
 +  className?: string;
 +}) {
-+  const { area, links, projects, onLinked } = props;
++  const { area, onLinked } = props;
++  const machines = useMachines(props.computers, props.here);
++  const places: Places = {
++    links: props.links,
++    projects: props.projects,
++    computers: props.computers,
++    machines,
++  };
 +  const [open, setOpen] = useState(false);
-+  const [adding, setAdding] = useState(false);
-+  const [connecting, setConnecting] = useState<AccountComputer | null>(null);
-+  const primary = usePrimaryEnvironmentId();
-+  const machineLabel = useMachineLabel();
++  const [view, setView] = useState<View>({ at: "places" });
 +  const { start, busy } = useStartInArea(area, onLinked);
-+  const { choices, missing } = threadChoices({ area, links, projects, primary, machineLabel });
-+  const pinned = usePinnedChoice(area, links, projects);
++  const home = areaHome(area, places);
++  const ready =
++    home?.folder && home.machine.environmentId
++      ? { machine: home.machine, environmentId: home.machine.environmentId, folder: home.folder }
++      : null;
 +  // The row's buttons stay shown while its menu is open.
 +  const shown = cn(props.className, open && "opacity-100");
++  const close = () => setOpen(false);
++  const go = (target: Target) =>
++    void start(target).then((started) => {
++      if (started) close();
++    });
++  /** Makes a folder the area's without opening a thread, and says so. */
++  const choose = (target: Target, machine: Machine) =>
++    void start(target, area, async () => {}).then((started) => {
++      if (!started) return;
++      setView({ at: "places" });
++      toastManager.add({
++        type: "success",
++        title: `${area.name}'s threads start in ${lastPart(target.folder)}${machine.here ? "" : ` on ${machine.name}`} now`,
++      });
++    });
++  const browse = (machine: Machine) => {
++    close();
++    pickFolderFor(area, null, places, onLinked, undefined, machine.environmentId, {
++      keep: true,
++      computer: true,
++    });
++  };
++  const connect = (computer: AccountComputer) => setView({ at: "connect", computer });
 +
 +  return (
 +    <Popover
@@ -3236,19 +3579,22 @@ index 0000000000..d1dc62a363
 +      onOpenChange={(next) => {
 +        setOpen(next);
 +        if (next) refreshAccountComputers();
-+        else {
-+          setAdding(false);
-+          setConnecting(null);
-+        }
++        else setView({ at: "places" });
 +      }}
 +    >
-+      {pinned ? (
++      {ready ? (
 +        <>
 +          <SidebarHeaderIconButton
-+            label={`New thread in ${pinned.label}`}
++            label={`New thread in ${area.name}`}
 +            className={shown}
 +            disabled={busy}
-+            onClick={() => void start(pinned.target)}
++            onClick={() =>
++              void start({
++                environmentId: ready.environmentId,
++                folder: ready.folder,
++                planProjectId: null,
++              })
++            }
 +          >
 +            <PlusIcon />
 +          </SidebarHeaderIconButton>
@@ -3256,8 +3602,8 @@ index 0000000000..d1dc62a363
 +            render={
 +              <button
 +                type="button"
-+                aria-label={`Other places in ${area.name}`}
-+                title={`Other places in ${area.name}`}
++                aria-label={`More in ${area.name}`}
++                title={`More in ${area.name}`}
 +                className={cn(
 +                  "-ml-0.5 flex h-7 w-4 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
 +                  shown,
@@ -3284,66 +3630,517 @@ index 0000000000..d1dc62a363
 +        padding="compact"
 +        aria-label={`New thread in ${area.name}`}
 +      >
-+        {connecting ? (
++        {view.at === "connect" ? (
 +          <ConnectComputer
-+            computer={connecting}
-+            onBack={() => setConnecting(null)}
-+            onAdded={() => setConnecting(null)}
++            computer={view.computer}
++            onBack={() => setView({ at: "places" })}
++            onAdded={() => setView({ at: "places" })}
 +          />
-+        ) : adding ? (
-+          <AddComputer onBack={() => setAdding(false)} onAdded={() => setAdding(false)} />
-+        ) : (
-+          <ThreadPlaces
-+            heading={`New thread in ${area.name}`}
-+            choices={choices}
-+            missing={missing}
++        ) : view.at === "project" && ready ? (
++          <ProjectFolder
++            area={area}
++            projectId={view.projectId}
++            places={places}
++            home={home}
 +            busy={busy}
-+            onStart={(target) =>
-+              void start(target).then((started) => {
-+                if (started) setOpen(false);
-+              })
-+            }
-+            onPick={(planProjectId) => {
-+              setOpen(false);
-+              pickFolderFor(area, planProjectId, primary, onLinked);
-+            }}
-+            onAddComputer={() => setAdding(true)}
-+            onConnectComputer={setConnecting}
-+            pinned={pinned?.key ?? null}
-+            onPin={(choice) => {
-+              // The "+" and its chevron swap which one opens this menu, so it closes, and says what changed.
-+              setOpen(false);
-+              setPin(
-+                area.id,
-+                choice
-+                  ? { environmentId: choice.target.environmentId, folder: choice.target.folder }
-+                  : null,
-+              );
-+              toastManager.add({
-+                type: "success",
-+                title: choice
-+                  ? `Pinned ${choice.label}`
-+                  : `Unpinned ${pinned?.label ?? "the folder"}`,
-+                description: choice
-+                  ? `+ next to ${area.name} starts a thread there. The arrow next to it opens the other places.`
-+                  : `+ next to ${area.name} asks where again.`,
++            onBack={() => setView({ at: "places" })}
++            onStart={go}
++            onElsewhere={(env) => {
++              close();
++              pickFolderFor(area, view.projectId, places, onLinked, undefined, env, {
++                keep: true,
 +              });
 +            }}
 +          />
++        ) : view.at === "change" && ready ? (
++          <div className="flex flex-col gap-px">
++            <Heading onBack={() => setView({ at: "places" })}>{`${area.name}'s folder`}</Heading>
++            <ChooseAreaFolder
++              area={area}
++              places={places}
++              home={home}
++              busy={busy}
++              note={`${area.name}'s threads start in this folder, from any of your computers.`}
++              onChoose={choose}
++              onCurrent={() => setView({ at: "places" })}
++              onBrowse={browse}
++              onConnect={connect}
++            />
++          </div>
++        ) : ready ? (
++          <AreaPlaces
++            area={area}
++            places={places}
++            home={ready}
++            busy={busy}
++            onStart={go}
++            onView={setView}
++            onLinked={onLinked}
++            onAnother={() => {
++              close();
++              pickFolderFor(area, null, places, onLinked);
++            }}
++          />
++        ) : (
++          <div className="flex flex-col gap-px">
++            <Heading>{`New thread in ${area.name}`}</Heading>
++            <ChooseAreaFolder
++              area={area}
++              places={places}
++              home={home}
++              busy={busy}
++              note={
++                !home
++                  ? `Choose ${area.name}'s folder. Its threads start there from now on.`
++                  : home.machine.environmentId
++                    ? `${area.name} has no folder on ${home.machine.name} yet. Choose one.`
++                    : `${area.name} runs on ${home.machine.name}, which isn't connected here.`
++              }
++              onChoose={(target) => go(target)}
++              onBrowse={browse}
++              onConnect={connect}
++            />
++          </div>
 +        )}
 +      </PopoverPopup>
 +    </Popover>
 +  );
 +}
++
++/**
++ * The folders an area's could be: its current one (ticked), its folders on your other computers, the folder holding its
++ * projects' folders here and the folders its threads used before (a few of them), then browsing each connected machine,
++ * and connecting the account's computers that share Execute but aren't connected here.
++ */
++function ChooseAreaFolder(props: {
++  area: PlanArea;
++  places: Places;
++  home: { machine: Machine; folder: string | null } | null;
++  busy: boolean;
++  note: string;
++  onChoose: (target: Target, machine: Machine) => void;
++  onCurrent?: () => void;
++  onBrowse: (machine: Machine) => void;
++  onConnect: (computer: AccountComputer) => void;
++}) {
++  const { area, places, home } = props;
++  const account = places.computers.length > 0;
++  const offers = useAccountComputers();
++  const rows: {
++    key: string;
++    machine: Machine;
++    folder: string;
++    current: boolean;
++    target: Target;
++  }[] = [];
++  const seen = new Set<string>();
++  const add = (machine: Machine, folder: string, itsOwn: boolean) => {
++    const env = machine.environmentId;
++    if (!env) return;
++    const key = `${env}\n${folderKey(folder)}`;
++    if (seen.has(key)) return;
++    seen.add(key);
++    const current =
++      !!home?.folder &&
++      home.machine.key === machine.key &&
++      folderKey(home.folder) === folderKey(folder);
++    rows.push({
++      key,
++      machine,
++      folder,
++      current,
++      target: {
++        environmentId: env,
++        folder,
++        planProjectId: null,
++        ...(itsOwn ? {} : { keep: keepOn(machine) }),
++        ...(account && machine.deviceId ? { computer: machine.deviceId } : {}),
++      },
++    });
++  };
++  if (home?.folder) add(home.machine, home.folder, true);
++  // Its folders on your other computers.
++  for (const m of places.machines) {
++    const folder = folderOn(area, null, m, places);
++    if (folder) add(m, folder, true);
++  }
++  // The folder that holds its projects' folders on this computer.
++  const here = places.machines.find((m) => m.here);
++  const parents = area.projects.flatMap((p) =>
++    p.folder ? [p.folder.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]+$/, "")] : [],
++  );
++  const parent = parents[0];
++  if (
++    here &&
++    parent &&
++    parents.length >= 2 &&
++    parents.every((f) => folderKey(f) === folderKey(parent))
++  )
++    add(here, parent, false);
++  // Folders its threads used before.
++  for (const l of places.links) {
++    if (l.areaId !== area.id || l.planProjectId) continue;
++    const m = places.machines.find((x) => x.environmentId === l.environmentId);
++    const root = places.projects.find(
++      (p) => p.environmentId === l.environmentId && p.id === l.projectId,
++    )?.workspaceRoot;
++    if (m && root && !isOwnFolder(root)) add(m, root, false);
++  }
++  const connected = places.machines.filter((m) => m.environmentId);
++  const toConnect = places.machines.flatMap((m) => {
++    if (m.environmentId) return [];
++    const offer = offers.find((o) => m.deviceIds.includes(o.id));
++    return offer?.origins ? [offer] : [];
++  });
++  return (
++    <>
++      <p className="px-2 pb-1 text-[11.5px] text-muted-foreground">{props.note}</p>
++      {rows.slice(0, 5).map((r) => (
++        <Row
++          key={r.key}
++          icon={
++            r.current ? <CheckIcon className="size-3.5" /> : <FolderIcon className="size-3.5" />
++          }
++          label={lastPart(r.folder)}
++          detail={r.machine.name}
++          title={r.folder}
++          disabled={props.busy}
++          onClick={() => (r.current ? props.onCurrent?.() : props.onChoose(r.target, r.machine))}
++        />
++      ))}
++      {connected.map((m) => (
++        <Row
++          key={`browse:${m.key}`}
++          icon={<FolderSearchIcon className="size-3.5" />}
++          label={
++            connected.length > 1
++              ? `Browse ${m.here ? "this computer" : m.name}…`
++              : rows.length > 0
++                ? "Browse…"
++                : `Choose ${area.name}'s folder…`
++          }
++          disabled={props.busy}
++          onClick={() => props.onBrowse(m)}
++        />
++      ))}
++      {toConnect.map((c) => (
++        <Row
++          key={`connect:${c.id}`}
++          icon={<MonitorSmartphoneIcon className="size-3.5" />}
++          label={`Connect ${c.name}`}
++          detail={c.online ? undefined : "Offline"}
++          disabled={props.busy}
++          onClick={() => props.onConnect(c)}
++        />
++      ))}
++    </>
++  );
++}
++
++/**
++ * An area's menu once it has a folder: the area, its projects (each in its folder, or the area's until it has one),
++ * linking its projects to the folders inside the area's that are named like them, a folder for this thread only, and
++ * changing the area's folder or computer.
++ */
++function AreaPlaces(props: {
++  area: PlanArea;
++  places: Places;
++  home: { machine: Machine; environmentId: EnvironmentId; folder: string };
++  busy: boolean;
++  onStart: (target: Target) => void;
++  onView: (view: View) => void;
++  onLinked: () => void;
++  onAnother: () => void;
++}) {
++  const { area, places, home, busy } = props;
++  const { machine, environmentId: env, folder: areaFolder } = home;
++  const projectRows = area.projects.map((p) => ({
++    project: p,
++    folder: folderOn(area, p.id, machine, places),
++  }));
++  const without = projectRows.filter((r) => !r.folder);
++  // The area's subfolders named as its projects without a folder: one click links them all.
++  const { entries } = useSubfolders(env, areaFolder, without.length > 0);
++  const matches = without.flatMap((r) => {
++    const entry = entries.find((e) => squash(e.name) === squash(r.project.name));
++    return entry ? [{ projectId: r.project.id, name: r.project.name, folder: entry.fullPath }] : [];
++  });
++  const [linking, setLinking] = useState(false);
++  const linkAll = async () => {
++    setLinking(true);
++    try {
++      const response = await fetch("/api/execute/folders", {
++        method: "POST",
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify({
++          folders: matches.map(({ projectId, folder }) => ({ projectId, folder })),
++          ...(machine.here ? {} : { deviceId: machine.deviceId }),
++        }),
++      });
++      if (!response.ok) throw new Error(await response.text());
++      const body = (await response.json()) as { asked?: boolean; problems?: string[] };
++      const linked = matches.length - (body.problems?.length ?? 0);
++      toastManager.add({
++        type: "success",
++        title: body.asked
++          ? `Asked ${machine.name} to use ${matches.length === 1 ? "the folder" : `${matches.length} folders`}`
++          : linked === 1
++            ? "Linked 1 project to its folder"
++            : `Linked ${linked} projects to their folders`,
++        description: body.asked
++          ? "Allow it in PacedMind on that computer."
++          : (body.problems?.[0] ?? undefined),
++      });
++      props.onLinked();
++    } catch (error) {
++      toastManager.add({
++        type: "error",
++        title: "Couldn't link the folders",
++        description: error instanceof Error ? error.message : String(error),
++      });
++    } finally {
++      setLinking(false);
++    }
++  };
++
++  return (
++    <div className="flex flex-col gap-px">
++      <Heading>{`New thread in ${area.name}`}</Heading>
++      <Row
++        icon={<FolderIcon className="size-3.5" />}
++        label={area.name}
++        detail={machine.here ? lastPart(areaFolder) : `${machine.name} · ${lastPart(areaFolder)}`}
++        title={areaFolder}
++        disabled={busy}
++        strong
++        onClick={() =>
++          props.onStart({ environmentId: env, folder: areaFolder, planProjectId: null })
++        }
++      />
++      {projectRows.map(({ project, folder }) =>
++        folder ? (
++          <Row
++            key={project.id}
++            icon={<FolderIcon className="size-3.5" />}
++            label={project.name}
++            detail={relativeTo(areaFolder, folder)}
++            title={folder}
++            disabled={busy}
++            onClick={() => props.onStart({ environmentId: env, folder, planProjectId: project.id })}
++          />
++        ) : (
++          // Without a folder of its own, a project's threads start in its area's (and stay the area's there).
++          <Row
++            key={project.id}
++            icon={<FolderIcon className="size-3.5" />}
++            label={project.name}
++            title={areaFolder}
++            disabled={busy}
++            onClick={() =>
++              props.onStart({ environmentId: env, folder: areaFolder, planProjectId: null })
++            }
++            action={{
++              label: "Choose folder",
++              title: `Give ${project.name} a folder of its own, usually one inside ${area.name}'s`,
++              onClick: () => props.onView({ at: "project", projectId: project.id }),
++            }}
++          />
++        ),
++      )}
++      {matches.length > 0 ? (
++        <Row
++          icon={<SparklesIcon className="size-3.5" />}
++          label={
++            matches.length === 1
++              ? `Link ${matches[0]!.name} to ${lastPart(matches[0]!.folder)}`
++              : `Link ${matches.length} projects to their folders`
++          }
++          disabled={busy || linking}
++          onClick={() => void linkAll()}
++        />
++      ) : null}
++      <div className="mt-1 flex flex-col gap-px border-t border-border/60 pt-1">
++        <Row
++          icon={<FolderSearchIcon className="size-3.5" />}
++          label="Another folder…"
++          detail="This thread only"
++          disabled={busy}
++          onClick={props.onAnother}
++        />
++        <Row
++          icon={<MonitorSmartphoneIcon className="size-3.5" />}
++          label="Change folder or computer…"
++          disabled={busy}
++          onClick={() => props.onView({ at: "change" })}
++        />
++      </div>
++    </div>
++  );
++}
++
++/**
++ * A project's folder, picked from its area's subfolders on the area's computer (those named like it first), made there
++ * as a new subfolder, or browsed anywhere; or the area's own folder, which a project without one uses.
++ */
++function ProjectFolder(props: {
++  area: PlanArea;
++  projectId: string;
++  places: Places;
++  home: { machine: Machine; folder: string | null } | null;
++  busy: boolean;
++  onBack: () => void;
++  onStart: (target: Target) => void;
++  onElsewhere: (environmentId: EnvironmentId | null) => void;
++}) {
++  const { area, home, busy } = props;
++  const project = area.projects.find((p) => p.id === props.projectId);
++  const machine = home?.machine ?? props.places.machines.find((m) => m.here) ?? null;
++  const env = machine?.environmentId ?? null;
++  const areaFolder = home?.folder ?? null;
++  const { entries, pending, error } = useSubfolders(env, areaFolder, true);
++  if (!project) return null;
++  const want = squash(project.name);
++  const score = (name: string) => {
++    const s = squash(name);
++    return s === want ? 3 : s.startsWith(want) || want.startsWith(s) ? 2 : s.includes(want) ? 1 : 0;
++  };
++  const ranked = entries
++    .map((e) => ({ ...e, score: score(e.name) }))
++    .toSorted((a, b) => b.score - a.score || a.name.localeCompare(b.name));
++  const slug = slugOf(project.name);
++  const exists = entries.some((e) => e.name.toLowerCase() === slug);
++  const keep = machine ? keepOn(machine) : undefined;
++  const target = (folder: string, create = false): Target => ({
++    environmentId: env!,
++    folder,
++    planProjectId: project.id,
++    ...(keep ? { keep } : {}),
++    ...(create ? { create: true } : {}),
++  });
++
++  return (
++    <div className="flex flex-col gap-px">
++      <Heading onBack={props.onBack}>{`${project.name}'s folder`}</Heading>
++      {areaFolder && env ? (
++        <>
++          <p className="truncate px-2 pb-1 text-[11.5px] text-muted-foreground" title={areaFolder}>
++            {machine && !machine.here
++              ? `Folders in ${lastPart(areaFolder)} on ${machine.name}`
++              : `Folders in ${lastPart(areaFolder)}`}
++          </p>
++          <div className="flex max-h-64 flex-col gap-px overflow-y-auto">
++            {pending ? (
++              <p className="px-2 py-1.5 text-[12px] text-muted-foreground">Reading its folders…</p>
++            ) : error ? (
++              <p className="px-2 py-1.5 text-[12px] text-muted-foreground">{error}</p>
++            ) : (
++              ranked.map((e) => (
++                <Row
++                  key={e.fullPath}
++                  icon={
++                    e.score > 0 ? (
++                      <SparklesIcon className="size-3.5" />
++                    ) : (
++                      <FolderIcon className="size-3.5" />
++                    )
++                  }
++                  label={e.name}
++                  detail={e.score === 3 ? "Same name" : undefined}
++                  title={e.fullPath}
++                  disabled={busy}
++                  onClick={() => props.onStart(target(e.fullPath))}
++                />
++              ))
++            )}
++          </div>
++          {!pending && !error && !exists ? (
++            <Row
++              icon={<FolderPlusIcon className="size-3.5" />}
++              label={`New folder “${slug}”`}
++              detail={`In ${lastPart(areaFolder)}`}
++              disabled={busy}
++              onClick={() => props.onStart(target(joinFolder(areaFolder, slug), true))}
++            />
++          ) : null}
++        </>
++      ) : (
++        <p className="px-2 pb-1 text-[11.5px] text-muted-foreground">
++          {`Choose ${area.name}'s folder first to pick one inside it, or browse for one.`}
++        </p>
++      )}
++      <div className="mt-1 flex flex-col gap-px border-t border-border/60 pt-1">
++        <Row
++          icon={<FolderSearchIcon className="size-3.5" />}
++          label="Elsewhere…"
++          detail={machine && !machine.here ? `On ${machine.name} or another computer` : undefined}
++          disabled={busy}
++          onClick={() => props.onElsewhere(env)}
++        />
++        {areaFolder && env ? (
++          <Row
++            icon={<FolderIcon className="size-3.5" />}
++            label={`Use ${area.name}'s folder`}
++            detail="As it does now"
++            disabled={busy}
++            onClick={() =>
++              props.onStart({ environmentId: env, folder: areaFolder, planProjectId: null })
++            }
++          />
++        ) : null}
++      </div>
++    </div>
++  );
++}
++
++/** An area without threads: one click starts one in its folder, or asks for one. */
++export function EmptyArea(props: {
++  area: PlanArea;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  computers: ReadonlyArray<PlanComputer>;
++  here: string | null;
++  onLinked: () => void;
++}) {
++  const { area, onLinked } = props;
++  const machines = useMachines(props.computers, props.here);
++  const places: Places = {
++    links: props.links,
++    projects: props.projects,
++    computers: props.computers,
++    machines,
++  };
++  const { start, busy } = useStartInArea(area, onLinked);
++  const home = areaHome(area, places);
++  const env = home?.machine.environmentId ?? null;
++  return (
++    <button
++      type="button"
++      disabled={busy}
++      onClick={() => {
++        if (home?.folder && env)
++          void start({ environmentId: env, folder: home.folder, planProjectId: null });
++        else
++          pickFolderFor(area, null, places, onLinked, undefined, env, {
++            keep: true,
++            computer: true,
++          });
++      }}
++      className="flex h-[30px] min-w-0 items-center truncate rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover disabled:hover:bg-transparent"
++    >
++      {busy ? "Starting…" : home?.folder ? "No threads" : "No threads · Choose a folder"}
++    </button>
++  );
++}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..6fcd09c17e
+index 0000000000..976783915b
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,649 @@
+@@ -0,0 +1,701 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
-+// threads under it, pinned ones first, then newest first: no working or settled shelves. A thread's menu (right-click,
-+// or its "…") is T3's own (pin, rename, mark unread, copy, archive, delete…); renaming happens in the row. A thread belongs to the area its T3 project
++// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
++// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
++// unread mark show (NOT_SHOWN_HERE); renaming happens in the row. A thread belongs to the area its T3 project
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
 +// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project. A thread's sub-threads
 +// (delegate_task's, its agent's own subagents, tasks a thread on another computer delegated here) fold under it, and a
@@ -3352,7 +4149,10 @@ index 0000000000..6fcd09c17e
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-+import { isAtomCommandInterrupted, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
++import {
++  isAtomCommandInterrupted,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import {
 +  resolveEnvironmentMachineKind,
@@ -3369,6 +4169,7 @@ index 0000000000..6fcd09c17e
 +import { useScratchProject } from "../../hooks/useScratchProject";
 +import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
 +import { useThreadActionMenu } from "../../hooks/useThreadActionMenu";
++import type { ThreadActionMenuId } from "../threadActionMenu.logic";
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { threadEnvironment, threadFamilies } from "../../state/threads";
 +import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -3391,49 +4192,27 @@ index 0000000000..6fcd09c17e
 +import { SidebarThreadHeader } from "./SidebarThreadHeader";
 +import { usePendingPairing } from "./PacedMindAddComputer";
 +import { useNetworkPairing } from "./PacedMindNetwork";
-+import {
-+  NewThreadInArea,
-+  useMachineLabel,
-+  usePinnedChoice,
-+  useStartInArea,
-+  type PlanArea,
-+  type PlanLink,
-+} from "./PacedMindNewThread";
++import { EmptyArea, NewThreadInArea, useMachineLabel, type PlanArea } from "./PacedMindNewThread";
 +import { AreaMark, makeAreaOf, publishThreadAreas, usePlan } from "./pacedmindPlan";
 +import { PacedMindModeSwitch } from "./PacedMindModeSwitch";
 +import { PacedMindTaskStart } from "./PacedMindTaskStart";
 +import { isElectron } from "../../env";
 +
 +const COLLAPSED_KEY = "pacedmind:execute:collapsed";
++/**
++ * T3's thread actions whose effect only its own sidebar shows (its settled and snoozed shelves, its unread mark), so
++ * in this list they'd seem to do nothing: the menu leaves them out.
++ */
++const NOT_SHOWN_HERE: ReadonlyArray<ThreadActionMenuId> = [
++  "settle",
++  "unsettle",
++  "snooze",
++  "unsnooze",
++  "auto-settle",
++  "mark-unread",
++];
 +/** Threads an area shows before "Show more". */
 +const FIRST_ROWS = 8;
-+
-+/** An area without threads: one click starts one in its pinned folder, else its folder on this computer. */
-+function EmptyArea(props: {
-+  area: PlanArea;
-+  links: ReadonlyArray<PlanLink>;
-+  projects: ReadonlyArray<EnvironmentProject>;
-+  onLinked: () => void;
-+}) {
-+  const { area, onLinked } = props;
-+  const primary = usePrimaryEnvironmentId();
-+  const { start, busy } = useStartInArea(area, onLinked);
-+  const pinned = usePinnedChoice(area, props.links, props.projects);
-+  return (
-+    <button
-+      type="button"
-+      disabled={(!primary && !pinned) || busy}
-+      onClick={() => {
-+        if (pinned) void start(pinned.target);
-+        else if (primary)
-+          void start({ environmentId: primary, folder: area.folder, planProjectId: null });
-+      }}
-+      className="flex h-[30px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover disabled:hover:bg-transparent"
-+    >
-+      {busy ? "Starting…" : "No threads"}
-+    </button>
-+  );
-+}
 +
 +function useCollapsed(): [Record<string, boolean>, (id: string) => void] {
 +  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -3495,6 +4274,13 @@ index 0000000000..6fcd09c17e
 +  toggle: () => void;
 +}
 +
++/**
++ * The sub-thread count at the end of a row, in the "…" button's place. The row reserves its width with an invisible
++ * copy, so the title's ellipsis keeps its gap from the number whatever its digits.
++ */
++const KIDS_COUNT =
++  "flex h-5 min-w-5 shrink-0 items-center justify-center px-1 text-[11px] leading-none tabular-nums";
++
 +/** The computer a thread runs on when it isn't this one. */
 +interface Remote {
 +  label: string;
@@ -3548,19 +4334,41 @@ index 0000000000..6fcd09c17e
 +    const rect = event.currentTarget.getBoundingClientRect();
 +    onMenu({ x: rect.left, y: rect.bottom + 4 });
 +  };
++  const kidsLabel = kids ? `${kids.count} sub-thread${kids.count === 1 ? "" : "s"}` : "";
++  const more = (
++    <button
++      type="button"
++      data-thread-more=""
++      aria-label={`More for ${thread.title || "this thread"}`}
++      title="More"
++      onClick={openMenuHere}
++      className={cn(
++        "flex items-center justify-center rounded text-sidebar-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none",
++        // Over a count of any width it keeps the place it has in a row without sub-threads.
++        kids ? "absolute inset-y-0 right-0 w-5" : "absolute top-[5px] right-1 size-5",
++      )}
++    >
++      <EllipsisIcon className="size-3.5" />
++    </button>
++  );
 +  return (
-+    <div className="group/thread relative">
++    // A thread with sub-threads ends with its chevron and their count, at the row's right edge. On hover (or with "…"
++    // focused) the count fades into "…", in the same place, while the chevron stays: it always opens and closes them.
++    <div
++      className="group/thread relative"
++      onContextMenu={(event) => {
++        event.preventDefault();
++        onMenu({ x: event.clientX, y: event.clientY });
++      }}
++    >
 +      <button
 +        type="button"
 +        onClick={onOpen}
-+        onContextMenu={(event) => {
-+          event.preventDefault();
-+          onMenu({ x: event.clientX, y: event.clientY });
-+        }}
 +        title={remote ? `${thread.title}\nRuns on ${remote.label}` : thread.title}
 +        className={cn(
-+          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 pr-7 text-left text-[13px] text-sidebar-foreground/80 hover:bg-sidebar-row-hover",
-+          kids && "pr-14",
++          // The whole row lights up, also over its chevron and "…".
++          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 group-hover/thread:bg-sidebar-row-hover",
++          kids ? "pr-1" : "pr-7",
 +          active && "bg-sidebar-row-active text-sidebar-foreground",
 +        )}
 +      >
@@ -3577,33 +4385,47 @@ index 0000000000..6fcd09c17e
 +          />
 +        ) : null}
 +        <ThreadDot thread={thread} />
++        {kids ? (
++          // Keeps the title clear of the chevron and the count, however many digits it has.
++          <span aria-hidden="true" className="invisible flex shrink-0 items-center">
++            <span className="w-5" />
++            <span className={KIDS_COUNT}>{kids.count}</span>
++          </span>
++        ) : null}
 +      </button>
 +      {kids ? (
-+        <button
-+          type="button"
-+          aria-expanded={kids.open}
-+          aria-label={`${kids.open ? "Hide" : "Show"} ${kids.count} sub-thread${kids.count === 1 ? "" : "s"}`}
-+          title={`${kids.count} sub-thread${kids.count === 1 ? "" : "s"}`}
-+          onClick={kids.toggle}
-+          className="absolute top-[5px] right-7 flex h-5 items-center gap-0.5 rounded px-1 text-[11px] tabular-nums text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-+        >
-+          {kids.count}
-+          {kids.open ? (
-+            <ChevronDownIcon className="size-3" />
-+          ) : (
-+            <ChevronRightIcon className="size-3" />
-+          )}
-+        </button>
-+      ) : null}
-+      <button
-+        type="button"
-+        aria-label={`More for ${thread.title || "this thread"}`}
-+        title="More"
-+        onClick={openMenuHere}
-+        className="absolute top-[5px] right-1 flex size-5 items-center justify-center rounded text-sidebar-muted-foreground opacity-0 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100"
-+      >
-+        <EllipsisIcon className="size-3.5" />
-+      </button>
++        <div className="absolute top-[5px] right-1 flex items-center">
++          <button
++            type="button"
++            aria-expanded={kids.open}
++            aria-label={`${kids.open ? "Hide" : "Show"} ${kidsLabel}`}
++            title={kidsLabel}
++            onClick={kids.toggle}
++            className="flex h-5 w-5 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++          >
++            {kids.open ? (
++              <ChevronDownIcon className="size-3" />
++            ) : (
++              <ChevronRightIcon className="size-3" />
++            )}
++          </button>
++          <span className="relative">
++            <span
++              aria-hidden="true"
++              title={kidsLabel}
++              className={cn(
++                KIDS_COUNT,
++                "text-sidebar-muted-foreground transition-opacity duration-150 group-hover/thread:opacity-0 group-has-[[data-thread-more]:focus-visible]/thread:opacity-0 motion-reduce:transition-none",
++              )}
++            >
++              {kids.count}
++            </span>
++            {more}
++          </span>
++        </div>
++      ) : (
++        more
++      )}
 +    </div>
 +  );
 +}
@@ -3616,6 +4438,8 @@ index 0000000000..6fcd09c17e
 +  useNetworkPairing();
 +  const areas = plan?.areas ?? null;
 +  const links = plan?.links ?? [];
++  const computers = plan?.computers ?? [];
++  const here = plan?.here ?? null;
 +  const projects = useProjects();
 +  const threads = useQuietThreadShells();
 +  const delegatedUnderParent = useDelegatedUnderParent();
@@ -3652,12 +4476,15 @@ index 0000000000..6fcd09c17e
 +  const childrenOf = useMemo(() => {
 +    const out = new Map<string, EnvironmentThreadShell[]>();
 +    for (const thread of threads) {
-+      if (thread.archivedAt !== null || thread.deletedAt !== null || thread.lineage.sideChat) continue;
++      if (thread.archivedAt !== null || thread.deletedAt !== null || thread.lineage.sideChat)
++        continue;
 +      const parent =
 +        thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId
 +          ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
 +          : thread.delegatedFrom &&
-+              delegatedUnderParent.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))
++              delegatedUnderParent.has(
++                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
++              )
 +            ? scopeThreadRef(thread.delegatedFrom.environmentId, thread.delegatedFrom.threadId)
 +            : null;
 +      if (!parent) continue;
@@ -3757,9 +4584,11 @@ index 0000000000..6fcd09c17e
 +    at: { x: number; y: number };
 +    seq: number;
 +  } | null>(null);
-+  const [renaming, setRenaming] = useState<{ key: string; ref: ScopedThreadRef; title: string } | null>(
-+    null,
-+  );
++  const [renaming, setRenaming] = useState<{
++    key: string;
++    ref: ScopedThreadRef;
++    title: string;
++  } | null>(null);
 +  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
 +    reportFailure: false,
 +  });
@@ -3775,6 +4604,7 @@ index 0000000000..6fcd09c17e
 +      });
 +    },
 +    canShareWithGuest: false,
++    omit: NOT_SHOWN_HERE,
 +  });
 +  useEffect(() => {
 +    if (menuFor) openMenu(menuFor.at);
@@ -3822,7 +4652,14 @@ index 0000000000..6fcd09c17e
 +
 +  return (
 +    <>
-+      <PacedMindTaskStart areas={areas} links={links} projects={projects} onLinked={reload} />
++      <PacedMindTaskStart
++        areas={areas}
++        links={links}
++        projects={projects}
++        computers={computers}
++        here={here}
++        onLinked={reload}
++      />
 +      <SidebarChromeHeader isElectron={isElectron} />
 +      <SidebarContent
 +        className="min-h-full"
@@ -3897,6 +4734,8 @@ index 0000000000..6fcd09c17e
 +                        area={group.area}
 +                        links={links}
 +                        projects={projects}
++                        computers={computers}
++                        here={here}
 +                        onLinked={reload}
 +                        className="opacity-0 group-hover/area:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-100"
 +                      />
@@ -3910,6 +4749,8 @@ index 0000000000..6fcd09c17e
 +                            area={group.area}
 +                            links={links}
 +                            projects={projects}
++                            computers={computers}
++                            here={here}
 +                            onLinked={reload}
 +                          />
 +                        ) : null
@@ -3935,10 +4776,15 @@ index 0000000000..6fcd09c17e
 +                            ? {
 +                                count: kids.length,
 +                                open,
-+                                toggle: () => setKidsOpen((current) => ({ ...current, [key]: !open })),
++                                toggle: () =>
++                                  setKidsOpen((current) => ({ ...current, [key]: !open })),
 +                              }
 +                            : undefined;
-+                          const row = (child: EnvironmentThreadShell, childKey: string, sub?: Kids) => (
++                          const row = (
++                            child: EnvironmentThreadShell,
++                            childKey: string,
++                            sub?: Kids,
++                          ) => (
 +                            <ThreadRow
 +                              key={childKey}
 +                              thread={child}
@@ -3951,13 +4797,15 @@ index 0000000000..6fcd09c17e
 +                              onRenamed={commitRename}
 +                            />
 +                          );
-+                          if (!kidsProp || !open) return row(thread, key, kidsProp);
++                          // The same element whether its sub-threads show or not, so the chevron keeps the focus.
 +                          return (
 +                            <div key={key} className="flex flex-col gap-px">
 +                              {row(thread, key, kidsProp)}
-+                              <div className="ml-3 flex flex-col gap-px border-l border-sidebar-border pl-2">
-+                                {kids.map((k, i) => row(k, kidKeys[i]!))}
-+                              </div>
++                              {kidsProp && open ? (
++                                <div className="ml-3 flex flex-col gap-px border-l border-sidebar-border pl-2">
++                                  {kids.map((k, i) => row(k, kidKeys[i]!))}
++                                </div>
++                              ) : null}
 +                            </div>
 +                          );
 +                        })
@@ -3992,15 +4840,15 @@ index 0000000000..6fcd09c17e
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindTaskStart.tsx b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
 new file mode 100644
-index 0000000000..3d6368532c
+index 0000000000..1c1b2e6a6d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindTaskStart.tsx
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,219 @@
 +// PacedMind: a task's Execute button (task-detail.tsx there) leaves the task in sessionStorage and switches to
 +// Execute (useExecuteTask in mode-switch.tsx); this frame shares the tab's sessionStorage, so it takes the task at
 +// once when it's loaded (a storage event) or when it opens. The thread starts in the task's folder: its own on this
-+// computer, its project's (here or one used for it on another machine), else its area's. When more than one
-+// computer is connected, or nothing tells where, it asks first (the same places as an area's "+").
++// computer, its project's on the area's computer (or another machine), else its area's. When more than one computer is
++// connected, or nothing tells where, it asks first (the same places as an area's "+").
 +
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import { useEffect, useState } from "react";
@@ -4014,10 +4862,12 @@ index 0000000000..3d6368532c
 +  pickFolderFor,
 +  threadChoices,
 +  ThreadPlaces,
-+  useMachineLabel,
++  useMachines,
 +  useStartInArea,
 +  type PlanArea,
++  type PlanComputer,
 +  type PlanLink,
++  type Places,
 +} from "./PacedMindNewThread";
 +
 +const EXECUTE_TASK = "pacedmind:execute-task";
@@ -4079,6 +4929,8 @@ index 0000000000..3d6368532c
 +  areas: ReadonlyArray<PlanArea> | null;
 +  links: ReadonlyArray<PlanLink>;
 +  projects: ReadonlyArray<EnvironmentProject>;
++  computers: ReadonlyArray<PlanComputer>;
++  here: string | null;
 +  onLinked: () => void;
 +}) {
 +  const [taskId, done] = useTaskToStart();
@@ -4118,6 +4970,8 @@ index 0000000000..3d6368532c
 +      area={props.areas.find((a) => a.id === brief.start.areaId) ?? null}
 +      links={props.links}
 +      projects={props.projects}
++      computers={props.computers}
++      here={props.here}
 +      onLinked={props.onLinked}
 +      onDone={() => {
 +        setBrief(null);
@@ -4132,22 +4986,23 @@ index 0000000000..3d6368532c
 +  area: PlanArea | null;
 +  links: ReadonlyArray<PlanLink>;
 +  projects: ReadonlyArray<EnvironmentProject>;
++  computers: ReadonlyArray<PlanComputer>;
++  here: string | null;
 +  onLinked: () => void;
 +  onDone: () => void;
 +}) {
-+  const { brief, area, links, projects, onLinked } = props;
++  const { brief, area, links, projects, computers, onLinked } = props;
 +  const primary = usePrimaryEnvironmentId();
 +  const { environments } = useEnvironments();
-+  const machineLabel = useMachineLabel();
++  const machines = useMachines(computers, props.here);
++  const places: Places = { links, projects, computers, machines };
 +  const { start, busy } = useStartInArea(area, onLinked);
 +  const [adding, setAdding] = useState(false);
 +  const [connecting, setConnecting] = useState<AccountComputer | null>(null);
 +  const { choices, missing } = threadChoices({
 +    area,
-+    links,
-+    projects,
++    places,
 +    primary,
-+    machineLabel,
 +    planProjectId: brief.start.planProjectId,
 +    taskFolder: brief.start.folder
 +      ? { label: `${brief.key} folder`, folder: brief.start.folder }
@@ -4155,7 +5010,8 @@ index 0000000000..3d6368532c
 +  });
 +  const prompt = brief.start.prompt;
 +  // Asks where when another computer could take it too, or when nothing says where; else starts at once.
-+  const [asking] = useState(environments.length > 1 || choices.length === 0);
++  // A folder only used before isn't where it starts by itself.
++  const [asking] = useState(environments.length > 1 || !choices[0] || choices[0].kind === "used");
 +
 +  useEffect(() => {
 +    if (asking) return;
@@ -4196,7 +5052,7 @@ index 0000000000..3d6368532c
 +              }
 +              onPick={(planProjectId) => {
 +                props.onDone();
-+                pickFolderFor(area, planProjectId, primary, onLinked, prompt);
++                pickFolderFor(area, planProjectId, places, onLinked, prompt);
 +              }}
 +              onAddComputer={() => setAdding(true)}
 +              onConnectComputer={setConnecting}
@@ -4581,10 +5437,10 @@ index 0000000000..b27ff5d33d
 +}
 diff --git a/apps/web/src/components/sidebar/pacedmindPlan.tsx b/apps/web/src/components/sidebar/pacedmindPlan.tsx
 new file mode 100644
-index 0000000000..489046f839
+index 0000000000..35ce6f96ef
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/pacedmindPlan.tsx
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,219 @@
 +// PacedMind: the plan's areas as Execute shows them, shared by the thread list (PacedMindSidebar.tsx) and the thread's
 +// header (ChatHeader.tsx): which area a T3 project belongs to, and the area's mark (its picture, its icon or its dot,
 +// as AreaMark draws it in PacedMind's own sidebar).
@@ -4595,11 +5451,14 @@ index 0000000000..489046f839
 +
 +import { cn } from "~/lib/utils";
 +import { usePrimaryEnvironmentId } from "../../state/environments";
-+import { folderKey, type PlanArea, type PlanLink } from "./PacedMindNewThread";
++import { folderKey, type PlanArea, type PlanComputer, type PlanLink } from "./PacedMindNewThread";
 +
 +export interface Plan {
 +  areas: PlanArea[];
 +  links: PlanLink[];
++  /** The account's computers (none without an account), and this one's device id among them. */
++  computers: PlanComputer[];
++  here: string | null;
 +}
 +
 +// One copy for the whole page, read while anything shows it: at first, every half minute, when the window comes back
@@ -4615,13 +5474,18 @@ index 0000000000..489046f839
 +function load(): void {
 +  // Without a plan at all (the first read failed), T3's own home stands in: an empty one, until a later read works.
 +  const none = () => {
-+    if (shared === null) publish({ areas: [], links: [] });
++    if (shared === null) publish({ areas: [], links: [], computers: [], here: null });
 +  };
 +  fetch("/api/execute/plan", { cache: "no-store" })
 +    .then((response) => (response.ok ? response.json() : null))
 +    .then((body: Partial<Plan> | null) => {
 +      if (!body?.areas) return none();
-+      publish({ areas: body.areas, links: body.links ?? [] });
++      publish({
++        areas: body.areas,
++        links: body.links ?? [],
++        computers: body.computers ?? [],
++        here: body.here ?? null,
++      });
 +    })
 +    .catch(none);
 +}
@@ -4675,7 +5539,8 @@ index 0000000000..489046f839
 +          .filter((p) => p.folder && inside(root, folderKey(p.folder)))
 +          .sort((a, b) => (b.folder ?? "").length - (a.folder ?? "").length)[0]
 +      : undefined;
-+    const planProjectId = link && link.areaId === area.id ? link.planProjectId : (byFolder?.id ?? null);
++    const planProjectId =
++      link && link.areaId === area.id ? link.planProjectId : (byFolder?.id ?? null);
 +    return [{ projectId: String(project.id), areaId: area.id, planProjectId }];
 +  });
 +  out.sort((a, b) => a.projectId.localeCompare(b.projectId));
@@ -4954,6 +5819,53 @@ index 2467d89091..1b35a03766 100644
        mq?.removeEventListener("change", handleSystemAppearanceChange);
        window.removeEventListener("storage", handleStorageChange);
      };
+diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
+index f96baf908b..d7c9018fc5 100644
+--- a/apps/web/src/hooks/useThreadActionMenu.ts
++++ b/apps/web/src/hooks/useThreadActionMenu.ts
+@@ -65,8 +65,10 @@ export function useThreadActionMenu(input: {
+   readonly onStartRename: () => void;
+   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
+   readonly canShareWithGuest: boolean;
++  /** PacedMind: actions a thread list leaves out of the menu, since it shows nothing of what they change. */
++  readonly omit?: ReadonlyArray<ThreadActionMenuId> | undefined;
+ }) {
+-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
++  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, omit } = input;
+   const router = useRouter();
+   const projects = useProjects();
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
+@@ -128,7 +130,7 @@ export function useThreadActionMenu(input: {
+       };
+       const isRegeneratingTitle = thread.titleRegeneration != null;
+       const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+-      const items = buildThreadActionMenuItems({
++      const built = buildThreadActionMenuItems({
+         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+         canFind: onFind !== undefined,
+         branch: thread.branch ?? null,
+@@ -145,6 +147,21 @@ export function useThreadActionMenu(input: {
+         canShareWithGuest,
+         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+       });
++      // A left-out item hands its separator on to the next one shown.
++      const items: Array<(typeof built)[number]> = [];
++      let separator = false;
++      for (const item of built) {
++        if (omit?.includes(item.id)) {
++          separator ||= item.separatorBefore === true;
++          continue;
++        }
++        items.push(
++          separator && items.length > 0 && !item.separatorBefore
++            ? { ...item, separatorBefore: true }
++            : item,
++        );
++        separator = false;
++      }
+       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
+       if (clicked._tag === "Failure" || clicked.value === null) return;
+       const action: ThreadActionMenuId = clicked.value;
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
 index 771c714b1f..0065084c1e 100644
 --- a/apps/web/src/index.css
@@ -5143,12 +6055,16 @@ index 771c714b1f..0065084c1e 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..9801116205
+index 0000000000..c43a9d16f8
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,319 @@
+@@ -0,0 +1,347 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows.
++
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++
++import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 +
 +export const pacedmindHost = typeof window !== "undefined" ? (window.__PACEDMIND__ ?? null) : null;
 +
@@ -5254,6 +6170,28 @@ index 0000000000..9801116205
 +  if (width === null) return;
 +  try {
 +    window.localStorage.setItem(THREAD_SIDEBAR_WIDTH_KEY, JSON.stringify(width));
++  } catch {}
++}
++
++// Set once T3's stored 0 ms (its old default) has become PacedMind's panel animation, so a later choice of 0 stays.
++const PANEL_ANIMATIONS_KEY = "pacedmind:panel-animations";
++
++/**
++ * Settings saved while T3's default was 0 ms keep panels from sliding (Ctrl+B opens and closes the thread list at
++ * once); inside PacedMind they take its default once, as Plan's sidebar slides.
++ */
++export function adoptPacedMindPanelAnimations(): void {
++  if (!isPacedMind) return;
++  try {
++    if (window.localStorage.getItem(PANEL_ANIMATIONS_KEY)) return;
++    window.localStorage.setItem(PANEL_ANIMATIONS_KEY, "1");
++    const stored = readBrowserClientSettings();
++    if (stored?.panelAnimationDurationMs === 0) {
++      writeBrowserClientSettings({
++        ...stored,
++        panelAnimationDurationMs: DEFAULT_CLIENT_SETTINGS.panelAnimationDurationMs,
++      });
++    }
 +  } catch {}
 +}
 +
@@ -5415,7 +6353,8 @@ index 0000000000..9801116205
 +    if (!raw) return null;
 +    window.sessionStorage.removeItem(EXECUTE_OPEN);
 +    const left = JSON.parse(raw) as { path?: unknown; at?: unknown };
-+    if (typeof left.path !== "string" || !left.path.startsWith("/") || left.path.length > 2000) return null;
++    if (typeof left.path !== "string" || !left.path.startsWith("/") || left.path.length > 2000)
++      return null;
 +    if (isSettingsPath(left.path.split(/[?#]/)[0] ?? "")) return null;
 +    if (typeof left.at !== "number" || Date.now() - left.at > OPEN_FRESH_MS) return null;
 +    return left.path;
@@ -5463,7 +6402,8 @@ index 0000000000..9801116205
 +  };
 +  open();
 +  window.addEventListener("storage", (event) => {
-+    if (event.storageArea === window.sessionStorage && event.key === EXECUTE_OPEN && event.newValue) open();
++    if (event.storageArea === window.sessionStorage && event.key === EXECUTE_OPEN && event.newValue)
++      open();
 +  });
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
@@ -5719,3 +6659,17 @@ index b9b4d46411..dfe3658786 100644
          : payload?.type === "dynamic_tool"
            ? dynamicToolSurface(
                typeof payload.toolName === "string" ? payload.toolName : undefined,
+diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
+index 0013e28898..f0427174b4 100644
+--- a/packages/contracts/src/settings.ts
++++ b/packages/contracts/src/settings.ts
+@@ -163,7 +163,8 @@ export const PanelAnimationDurationMs = Schema.Int.check(
+   }),
+ );
+ export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
+-const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 0;
++// PacedMind: panels slide in and out as PacedMind's own sidebar does (200 ms), rather than T3's instant default.
++const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 200;
+ 
+ export const MIN_INTERFACE_FONT_SIZE = 12;
+ export const MAX_INTERFACE_FONT_SIZE = 20;

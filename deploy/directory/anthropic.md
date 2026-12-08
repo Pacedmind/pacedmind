@@ -3,7 +3,7 @@
 Two submissions in Claude's developer portal, [claude.ai/directory/manage](https://claude.ai/directory/manage), from an account on a paid Claude plan:
 
 1. **MCP connector**: PacedMind Cloud's remote MCP server, for Claude on the web, desktop and mobile (and Claude Code). Guide: [Submit a connector](https://claude.com/docs/connectors/building/submission), [review criteria](https://claude.com/docs/connectors/building/review-criteria), [authentication](https://claude.com/docs/connectors/building/authentication).
-2. **Plugin bundle**: `plugins/pacedmind` in the GitHub repository, the server plus PacedMind's six skills, for Claude Code and Cowork. Guide: [Submit your plugin](https://claude.com/docs/plugins/submit), [pre-submission checklist](https://claude.com/docs/plugins/pre-submission-checklist). Claude asks for the connector too when a plugin points at your own server, so do both.
+2. **Plugin bundle**: `plugins/pacedmind` in the GitHub repository, the server plus PacedMind's seven skills, for Claude Code and Cowork. Guide: [Submit your plugin](https://claude.com/docs/plugins/submit), [pre-submission checklist](https://claude.com/docs/plugins/pre-submission-checklist). Claude asks for the connector too when a plugin points at your own server, so do both.
 
 MCP Bundles (`.mcpb`) aren't needed: the directory no longer takes local servers that way, and PacedMind's server is remote. Checked on 7 October 2026.
 

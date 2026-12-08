@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   labels TEXT NOT NULL DEFAULT '[]', reminder TEXT, agent TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
   flow_x REAL, flow_y REAL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT,
   run_in TEXT, device_id TEXT, folder TEXT, done_when TEXT NOT NULL DEFAULT '[]', needs TEXT NOT NULL DEFAULT '[]', model_settings TEXT,
-  assignee_id TEXT CHECK (assignee_id IS NULL OR assignee_id = 'me')
+  assignee_id TEXT CHECK (assignee_id IS NULL OR assignee_id = 'me'), recovery TEXT
 );
 CREATE TABLE IF NOT EXISTS subtasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, agent TEXT NOT NULL,
   folder TEXT, branch TEXT, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, ended_at TEXT,
   note TEXT, cli_session_id TEXT, continues_session_id TEXT,
-  surface TEXT NOT NULL DEFAULT 'terminal', device_id TEXT, url TEXT, usage TEXT
+  surface TEXT NOT NULL DEFAULT 'terminal', device_id TEXT, url TEXT, usage TEXT, requested_by TEXT
 );
 CREATE TABLE IF NOT EXISTS session_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS attachments (
 CREATE TABLE IF NOT EXISTS session_asks (
   id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, kind TEXT NOT NULL, tool TEXT,
   text TEXT NOT NULL, asked_at TEXT NOT NULL, expires_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', answer TEXT,
-  answered_at TEXT
+  answered_at TEXT, answered_via TEXT
 );
 CREATE INDEX IF NOT EXISTS session_asks_session ON session_asks(session_id);
 CREATE INDEX IF NOT EXISTS reports_task ON reports(task_id);
@@ -156,9 +156,10 @@ function migrate(conn: DatabaseSync) {
   const added: Record<string, [string, string][]> = {
     areas: [["icon", "TEXT"], ["picture", "TEXT"], ["repo", "TEXT"], ["hidden", "INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))"]],
     projects: [["color", "TEXT"], ["device_id", "TEXT"], ["codex_env", "TEXT"], ["repo", "TEXT"], ["hidden", "INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1))"]],
-    tasks: [["run_in", "TEXT"], ["device_id", "TEXT"], ["folder", "TEXT"], ["done_when", "TEXT NOT NULL DEFAULT '[]'"], ["needs", "TEXT NOT NULL DEFAULT '[]'"], ["model_settings", "TEXT"], ["planned_time", "TEXT"], ["related_project_id", "TEXT"], ["repeat", "TEXT"], ["assignee_id", "TEXT CHECK (assignee_id IS NULL OR assignee_id = 'me')"]],
-    sessions: [["surface", "TEXT NOT NULL DEFAULT 'terminal'"], ["device_id", "TEXT"], ["url", "TEXT"], ["usage", "TEXT"]],
+    tasks: [["run_in", "TEXT"], ["device_id", "TEXT"], ["folder", "TEXT"], ["done_when", "TEXT NOT NULL DEFAULT '[]'"], ["needs", "TEXT NOT NULL DEFAULT '[]'"], ["model_settings", "TEXT"], ["planned_time", "TEXT"], ["related_project_id", "TEXT"], ["repeat", "TEXT"], ["assignee_id", "TEXT CHECK (assignee_id IS NULL OR assignee_id = 'me')"], ["recovery", "TEXT"]],
+    sessions: [["surface", "TEXT NOT NULL DEFAULT 'terminal'"], ["device_id", "TEXT"], ["url", "TEXT"], ["usage", "TEXT"], ["requested_by", "TEXT"]],
     reports: [["changes", "TEXT"], ["changes_at", "TEXT"], ["diff", "TEXT"]],
+    session_asks: [["answered_via", "TEXT"]],
     events: [["done_on", "TEXT NOT NULL DEFAULT '[]'"], ["calendar_data", "TEXT"]],
   };
   for (const [table, columns] of Object.entries(added)) {

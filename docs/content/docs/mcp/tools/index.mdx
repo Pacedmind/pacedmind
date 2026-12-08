@@ -1,6 +1,6 @@
 ---
 title: Tool reference
-description: Conventions shared by all 56 tools of PacedMind's MCP server (references, dates, statuses, clearing values, errors) and an index of every tool.
+description: Conventions shared by all 63 tools of PacedMind's MCP server (references, dates, statuses, clearing values, errors) and an index of every tool.
 ---
 
 The pages in this section describe every tool of the `pacedmind` MCP server with its parameters and what it returns. Agents see the same descriptions and parameter schemas in their MCP client; this reference is for the people who use and configure them.
@@ -59,9 +59,9 @@ Each tool is marked for the client as one of:
 * **read-only**: never changes anything;
 * **changes data**: creates or updates;
 * **deletes**: removes something;
-* **starts an agent**: `start_session`, which starts an agent on one of the user's computers or in its cloud, and `request_changes`, which reopens an agent's session in a new terminal on the user's computer.
+* **starts an agent**: `start_session`, which starts an agent on one of the user's computers or in its cloud, `request_changes`, which sends an agent's session back to work on the user's computer, in its Execute thread or a new terminal, `continue_session` and `stop_session`, which have a session in an Execute thread go on or stop, and `move_session`, which starts a session's task again elsewhere.
 
-Sessions that PacedMind starts get 24 of the tools, marked **Allowed without asking** on the tool pages. Claude Code runs them without asking; Codex follows its own approval settings. A session's token doesn't list the other tools, and they refuse it: *Sessions that PacedMind started can't use delete_task. Ask the user to do it in PacedMind.* See [What agents may do without asking](/agents/start-and-manage#what-agents-may-do-without-asking).
+Sessions that PacedMind starts get 26 of the tools, marked **Allowed without asking** on the tool pages. Claude Code runs them without asking; Codex follows its own approval settings. A session's token doesn't list the other tools, and they refuse it: *Sessions that PacedMind started can't use delete_task. Ask the user to do it in PacedMind.* See [What agents may do without asking](/agents/start-and-manage#what-agents-may-do-without-asking).
 
 ## All tools
 
@@ -86,7 +86,7 @@ Sessions that PacedMind starts get 24 of the tools, marked **Allowed without ask
 | [`get_task`](/mcp/tools/tasks#get_task) | Everything about one task. |
 | [`create_task`](/mcp/tools/tasks#create_task) | Add a task. |
 | [`create_tasks`](/mcp/tools/tasks#create_tasks) | Add up to 50 tasks at once. |
-| [`update_task`](/mcp/tools/tasks#update_task) | Change anything about a task, including its sub-tasks, its folder and where its sessions run. |
+| [`update_task`](/mcp/tools/tasks#update_task) | Change anything about a task, including its sub-tasks, its folder, where and on which computer its sessions run, and their model. |
 | [`bulk_update_tasks`](/mcp/tools/tasks#bulk_update_tasks) | Apply one change to up to 100 tasks. |
 | [`connect_tasks`](/mcp/tools/tasks#connect_tasks) | Make a task wait for another in its project. |
 | [`disconnect_tasks`](/mcp/tools/tasks#disconnect_tasks) | Remove a dependency. |
@@ -109,12 +109,19 @@ Sessions that PacedMind starts get 24 of the tools, marked **Allowed without ask
 | [`list_webhooks`](/mcp/tools/team-workspaces#list_webhooks) | The user's webhooks in their team workspaces. |
 | [`set_webhook`](/mcp/tools/team-workspaces#set_webhook) | Add or change one of the user's webhooks. |
 | [`delete_webhook`](/mcp/tools/team-workspaces#delete_webhook) | Delete one of the user's webhooks. |
-| [`list_computers`](/mcp/tools/computers#list_computers) | The user's computers, what their agents have, and what each does with a session you ask for. |
+| [`list_computers`](/mcp/tools/computers#list_computers) | The user's computers, what their agents have, the models they run, and what each does with a session you ask for. |
+| [`get_usage`](/mcp/tools/computers#get_usage) | Each computer's usage limits for Claude Code and Codex, how fast they fill, and what PacedMind's sessions used per day. |
 | [`set_folder`](/mcp/tools/computers#set_folder) | Ask a computer to use a folder for a project, an area or a task. |
 | [`list_task_note_displays`](/mcp/tools/computers#list_task_note_displays) | Connected displays, remembered choice and recent note delivery results. |
 | [`show_task_note`](/mcp/tools/computers#show_task_note) | Show one task in its own floating window and arrange notes on the chosen display. |
-| [`list_sessions`](/mcp/tools/sessions#list_sessions) | Agent sessions, newest first. |
-| [`start_session`](/mcp/tools/sessions#start_session) | Ask to start an agent on a task, on this computer or another: in a terminal, its desktop app or its cloud. |
+| [`list_sessions`](/mcp/tools/sessions#list_sessions) | Agent sessions, newest first, with what the running ones do now. |
+| [`get_session`](/mcp/tools/sessions#get_session) | One session in detail: its history, the questions waiting for an answer and its latest report. |
+| [`wait_for_session`](/mcp/tools/sessions#wait_for_session) | Wait until a session changes: a question, a usage limit, progress or a hand-back. |
+| [`start_session`](/mcp/tools/sessions#start_session) | Start an agent on a task, on this computer or another, with the model it names: in a terminal or Execute, its desktop app or its cloud. |
+| [`continue_session`](/mcp/tools/sessions#continue_session) | Have a session in an Execute thread go on, after a usage limit, a stop or a turn that ended early. |
+| [`stop_session`](/mcp/tools/sessions#stop_session) | Stop a session's current turn in its Execute thread. |
+| [`move_session`](/mcp/tools/sessions#move_session) | Start a session's task again on another computer, agent or model, with a handover. |
+| [`answer_question`](/mcp/tools/sessions#answer_question) | Answer a session's question for the user, where its computer lets agents answer. |
 | [`close_session`](/mcp/tools/sessions#close_session) | Mark a stuck session closed. |
 | [`request_changes`](/mcp/tools/sessions#request_changes) | Send an agent's work back to it with the changes the user wants. |
 | [`get_next_task`](/mcp/tools/sessions#get_next_task) | The next ready task in a project. |

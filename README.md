@@ -79,6 +79,7 @@ Dates can be written as `YYYY-MM-DD` or as phrases like "friday 10:00". In sessi
 - `pacedmind-projects`: break a project down, order its tasks.
 - `pacedmind-review`: Inbox triage, the weekly review.
 - `pacedmind-intake`: add work with only the questions that matter, from your preferences, and save new ones.
+- `pacedmind-dispatch`: run and look after several agent sessions across your computers, paced by the usage limits.
 - `pacedmind-agent-session`: the start_task / finish_task protocol for agents working on a task, including the report and screenshots.
 
 ```bash

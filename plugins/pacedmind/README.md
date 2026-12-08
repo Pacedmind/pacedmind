@@ -7,12 +7,13 @@
 ## What it adds
 
 - **The PacedMind MCP server** (`pacedmind`), PacedMind Cloud's remote server at `https://app.pacedmind.com/api/mcp`, over streamable HTTP. Its tools read and change your areas, projects, tasks, calendar events and planning preferences, and report on agent sessions. The [tool reference](https://pacedmind.com/docs/mcp/tools) describes each one.
-- **Six skills** that teach the assistant to use those tools well:
+- **Seven skills** that teach the assistant to use those tools well:
   - `pacedmind`: how the planner is organized and how to write tasks you can act on later;
   - `pacedmind-intake`: adding a task with only the questions that matter, following your saved preferences;
   - `pacedmind-planning`: planning a day or week and moving things around;
   - `pacedmind-projects`: setting up a project and breaking it down into tasks;
   - `pacedmind-review`: Inbox triage and the weekly review;
+  - `pacedmind-dispatch`: running and looking after several agent sessions across your computers, paced by the usage limits;
   - `pacedmind-agent-session`: working as an agent on a task PacedMind started.
 
 The plugin has no hooks, commands or local programs. It runs nothing on your computer.

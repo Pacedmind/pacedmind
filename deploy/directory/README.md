@@ -4,7 +4,7 @@ PacedMind Cloud's MCP server (`https://app.pacedmind.com/api/mcp`) and PacedMind
 
 | Where | What | Sheet |
 | --- | --- | --- |
-| OpenAI's plugin directory (ChatGPT and Codex) | A ZIP: the remote server and the six skills | [openai.md](openai.md) |
+| OpenAI's plugin directory (ChatGPT and Codex) | A ZIP: the remote server and the seven skills | [openai.md](openai.md) |
 | Claude's Connectors Directory | The remote server | [anthropic.md](anthropic.md#1-mcp-connector) |
 | Claude's plugin directory (Claude Code, Cowork) | `plugins/pacedmind` on GitHub: the server and the skills | [anthropic.md](anthropic.md#2-plugin-bundle) |
 

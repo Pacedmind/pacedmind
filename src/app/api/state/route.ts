@@ -81,8 +81,7 @@ function snapshot(scope: string, version: number): Promise<Snapshot> {
  * since the epoch) a request may skip asking for a two-factor code because one was entered in this session (a hint:
  * the database decides); `plan`, the account's PacedMind Cloud plan once billing is on (its state, whether it may still
  * write, when its trial ends), else null; `browserAsk` (desktop, with Execute), an agent waiting for your yes to work
- * in your own browser (computer use), else null; `executeTasks` (desktop, with Execute), tasks a request started that
- * the main process opens in Execute (execute/handoff.ts), each id once.
+ * in your own browser (computer use), else null.
  */
 export async function GET() {
   const noStore = { headers: { "Cache-Control": "no-store" } };
@@ -128,7 +127,6 @@ export async function GET() {
   }));
   const approvals = MODE === "desktop" ? approvalItems(tasks, new Set(projects.map((p) => p.id)), new Set(areas.map((a) => a.id))) : [];
   const browserAsk = executeHere() ? (await import("@/server/execute/computer")).pendingBrowserAsk() : null;
-  const executeTasks = executeHere() ? (await import("@/server/execute/handoff")).pendingHandoffs() : [];
   const approvalKey = [...approvals.map((a) => a.id), browserAsk?.id ?? ""].join(",");
   return Response.json(
     {
@@ -138,7 +136,6 @@ export async function GET() {
       asks,
       approvals: approvals.map((a) => ({ id: a.id, kind: a.kind, key: a.key, title: a.title, agent: a.agent, from: a.from, ...(a.kind === "folder" ? { folder: a.folder } : {}) })),
       browserAsk,
-      executeTasks,
       requests,
       codeFreshUntil: state ? codeFreshUntil(state) : null,
       signedIn: !!state,

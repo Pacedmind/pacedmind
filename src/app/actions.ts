@@ -288,8 +288,14 @@ async function stepUp(code: string | null | undefined): Promise<Requested | null
 /** What the computer does with a request, as its setting last said, for the message after sending it. */
 function sentMessage(device: Device, kind: LaunchRequestKind, asks: boolean): string {
   const now = asks
-    ? { start: "allow it there to start", resume: "allow it there to resume the session", changes: "allow it there to send the changes" }[kind]
-    : { start: "it starts within seconds", resume: "it opens within seconds", changes: "the agent gets your changes within seconds" }[kind];
+    ? {
+      start: "allow it there to start", resume: "allow it there to resume the session", changes: "allow it there to send the changes",
+      continue: "allow it there for the session to go on", stop: "it stops within seconds",
+    }[kind]
+    : {
+      start: "it starts within seconds", resume: "it opens within seconds", changes: "the agent gets your changes within seconds",
+      continue: "the session goes on within seconds", stop: "it stops within seconds",
+    }[kind];
   const away = deviceOnline(device) ? "" : ` It hasn't been online in the last few minutes; the request waits there for 10 minutes.`;
   return `Sent to ${device.name}: ${now}.${away}`;
 }
@@ -905,7 +911,7 @@ const TERMINAL_IDS = new Set<TerminalId>(["wt", "cmd", "terminal", "iterm"]);
  */
 export async function updateDeviceSettingsAction(patch: {
   name?: string; terminal?: TerminalId; claudeCommand?: string; codexCommand?: string; remoteStart?: RemoteStart; remoteCode?: boolean;
-  trustFolders?: boolean; remoteAnswers?: boolean;
+  trustFolders?: boolean; remoteAnswers?: boolean; agentAnswers?: boolean; agentStart?: RemoteStart;
 }): Promise<Result> {
   await guard();
   const access = await computerAccessProblem();
@@ -917,6 +923,7 @@ export async function updateDeviceSettingsAction(patch: {
   }
   if (patch.terminal && !TERMINAL_IDS.has(patch.terminal)) return { ok: false, error: "Unknown terminal" };
   if (patch.remoteStart && !["off", "ask", "auto"].includes(patch.remoteStart)) return { ok: false, error: "Unknown setting" };
+  if (patch.agentStart && !["off", "ask", "auto"].includes(patch.agentStart)) return { ok: false, error: "Unknown setting" };
   if (patch.remoteCode !== undefined && typeof patch.remoteCode !== "boolean") return { ok: false, error: "Unknown setting" };
   const name = patch.name === undefined ? undefined : repo.cleanDeviceName(patch.name);
   updateDevice({
@@ -928,6 +935,8 @@ export async function updateDeviceSettingsAction(patch: {
     ...(typeof patch.remoteCode === "boolean" ? { remoteCode: patch.remoteCode } : {}),
     ...(typeof patch.trustFolders === "boolean" ? { trustFolders: patch.trustFolders } : {}),
     ...(typeof patch.remoteAnswers === "boolean" ? { remoteAnswers: patch.remoteAnswers } : {}),
+    ...(typeof patch.agentAnswers === "boolean" ? { agentAnswers: patch.agentAnswers } : {}),
+    ...(patch.agentStart ? { agentStart: patch.agentStart } : {}),
   });
   const id = deviceConfig().deviceId;
   // The account's copy, for Settings elsewhere and, for the code, the database. What counts here is saved above already:

@@ -8,15 +8,22 @@ import type { Principal } from "../device";
  * inside runAs, so tools can ask without passing it around.
  */
 
-const store = new AsyncLocalStorage<Principal>();
+const store = new AsyncLocalStorage<{ who: Principal; name: string | null }>();
 
-export const runAs = <T>(who: Principal, fn: () => T): T => store.run(who, fn);
+/** Runs a request for `who`; `name` is what the calling agent calls itself (agent-names.ts), when it says. */
+export const runAs = <T>(who: Principal, fn: () => T, name: string | null = null): T => store.run({ who, name }, fn);
 
 export function caller(): Principal {
-  const who = store.getStore();
-  if (!who) throw new Error("MCP tool called outside a request");
-  return who;
+  const at = store.getStore();
+  if (!at) throw new Error("MCP tool called outside a request");
+  return at.who;
 }
+
+/**
+ * The calling agent's name, for the marker on the sessions it asks for ("Claude Code", "ChatGPT", "Execute"); "An
+ * agent" when it didn't say. Agents signed in to PacedMind Cloud are named by the database from their sign-in instead.
+ */
+export const callerName = (): string => store.getStore()?.name ?? "An agent";
 
 /** The session a session token belongs to, or null for your own agents. */
 export function callerSession(): { sessionId: string; taskId: number } | null {

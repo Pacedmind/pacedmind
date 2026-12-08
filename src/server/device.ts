@@ -66,6 +66,19 @@ export interface DeviceConfig {
    */
   remoteAnswers: boolean;
   /**
+   * Whether your agents (over MCP: this computer's, or signed in to PacedMind Cloud with two-factor) may answer the
+   * questions this computer's sessions ask with ask_user (answer_question). Never a permission. Off by default; asks.ts
+   * checks it for each answer, and each question records it for the database (`agent_ok`).
+   */
+  agentAnswers?: boolean;
+  /**
+   * What this computer does with the sessions your agents ask for over its own MCP server (start_session, and
+   * request_changes for a session that ran here): `ask` (the default) waits for you in the window, `auto` starts them
+   * right away (except in the agent's cloud, which always waits for you), `off` refuses them. Agents elsewhere go by
+   * remoteStart and remoteCode instead.
+   */
+  agentStart: RemoteStart;
+  /**
    * By agent: the MCP servers its sessions here get from the account its CLI is signed in to (Claude Code's claude.ai
    * connectors), which no config file names, as the last session PacedMind started here without a project's pick
    * reported them (start_task), and when. Each computer's CLI can be signed in to another account, with others.
@@ -150,6 +163,7 @@ function defaults(userId: string | null, keep?: DeviceConfig): DeviceConfig {
     remoteCode: true,
     trustFolders: keep?.trustFolders ?? true,
     remoteAnswers: keep?.remoteAnswers ?? false,
+    agentStart: "ask",
     ownerToken: newOwnerToken(),
     sessionTokens: {},
     importOffered: false,
@@ -379,7 +393,8 @@ export function setProjectServers(projectId: string, names: string[] | null) {
 /* ---------- MCP tokens ---------- */
 
 /** Who an MCP request acts for: you (your own agents) or one session PacedMind started. */
-export type Principal = { kind: "owner" } | { kind: "session"; sessionId: string; taskId: number };
+/** Who an MCP request acts for: you (your own agents; `via` "execute" for Execute's threads), or one session's agent. */
+export type Principal = { kind: "owner"; via?: "execute" } | { kind: "session"; sessionId: string; taskId: number };
 
 function sameToken(a: string, b: string): boolean {
   const x = Buffer.from(hash(a), "hex");
@@ -401,7 +416,7 @@ export function principalFor(token: string): Principal | null {
   if (!token || token.length > 200) return null;
   const d = deviceConfig();
   if (d.ownerToken && sameToken(token, d.ownerToken)) return { kind: "owner" };
-  if (x.__pacedmindExecuteToken && sameToken(token, x.__pacedmindExecuteToken)) return { kind: "owner" };
+  if (x.__pacedmindExecuteToken && sameToken(token, x.__pacedmindExecuteToken)) return { kind: "owner", via: "execute" };
   const s = d.sessionTokens[hash(token)];
   if (!s) return null;
   if (!s.expires || s.expires <= Date.now()) {

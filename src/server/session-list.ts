@@ -96,6 +96,7 @@ export async function sessionList(selected: string | null): Promise<{
       status: s.status,
       agent: s.agent,
       surface: s.surface,
+      requestedBy: s.requestedBy ?? null,
       device: s.deviceId ? devices.get(s.deviceId) ?? null : null,
       url: s.url,
       folder: s.folder,

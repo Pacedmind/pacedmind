@@ -7,6 +7,8 @@ import {
   type ExecuteNetworkMember, type ExecutePairRequest, type ExecutePairStatus, type ExecuteShareReport, type ExecuteThreadAreas,
 } from "@/lib/execute";
 import { checkedModelSelection, modelSelectionOf, modelCatalogOf } from "@/lib/agent-models";
+import { recoveryOf } from "@/lib/recovery";
+import { usageLimitsOf } from "@/lib/usage-limits";
 import crypto from "node:crypto";
 import type { PostgrestError } from "@supabase/supabase-js";
 import { MODE, NotSignedIn, authState, currentUser, supabase } from "../supabase";
@@ -22,7 +24,7 @@ import {
   deriveKey, doneDaysOf, expandOccurrences, withDoneDay, extrasOf, linksOf, loginOf, otherSessionsOf, pictureHash, renamedKey, repoOf, strings,
   type AskInput, type FolderRequestFilter, type FolderRequestInput, type LaunchRequestFilter, type LaunchRequestInput, type PreferenceInput,
   type PreferencePatch, type PushSubscriptionRow,
-  type ReportInput, type SessionFilter, type TaskFilter, type TaskInput, type TaskPatch, preferenceOf, usageOf, diffOf, Refused,
+  type ReportInput, type SessionFilter, type TaskFilter, type TaskInput, type TaskPatch, preferenceOf, usageOf, diffOf, Refused, agentNameOf,
 } from "./shared";
 import { areaIconOf, type AreaIcon } from "@/lib/area-icons";
 import { CloudReadOnly } from "@/lib/billing";
@@ -156,7 +158,7 @@ const toArea = (r: Row): Area => ({
   hidden: r.hidden === true,
   id: String(r.id), name: String(r.name), key: String(r.key), color: String(r.color), icon: areaIconOf(r.icon),
   picture: pictureHash(r.picture), sort: Number(r.sort), folder: MODE === "desktop" ? areaFolder(String(r.id)) : null, repo: repoOf(r.repo),
-  workspaceId: s(r.workspace_id),
+  workspaceId: s(r.workspace_id), deviceId: s(r.device_id),
 });
 
 export async function listAreas(): Promise<Area[]> {
@@ -195,9 +197,13 @@ export async function createArea(input: { name: string; color: string; icon?: Ar
  * the other; `picture` is base64 PNG (area-picture.ts), and one that isn't stays out. A new name can give the area a
  * new key (`renamedKey`), which only its new tasks get.
  */
-export async function updateArea(id: string, patch: { name?: string; color?: string; icon?: AreaIcon | null; picture?: string | null; sort?: number; hidden?: boolean }) {
+export async function updateArea(id: string, patch: { name?: string; color?: string; icon?: AreaIcon | null; picture?: string | null; sort?: number; hidden?: boolean; deviceId?: string | null }) {
   if (!isUuid(id)) return;
   const values: Row = {};
+  if (patch.deviceId !== undefined) {
+    if (patch.deviceId !== null && !isUuid(patch.deviceId)) throw new Error("That isn't one of your computers.");
+    values.device_id = patch.deviceId;
+  }
   if (patch.hidden !== undefined) {
     if (typeof patch.hidden !== "boolean") throw new Error("Choose whether to hide the area.");
     values.hidden = patch.hidden;
@@ -372,6 +378,7 @@ const toTask = (r: Row): Task => ({
   doneWhen: (r.done_when as string[] | null) ?? [], needs: cleanNeeds(strings(r.needs)), reminder: s(r.reminder), agent: s(r.agent) as Doer | null,
   runIn: s(r.run_in) as Surface | null, deviceId: s(r.device_id), folder: MODE === "desktop" ? taskFolder("cloud", Number(r.id)) : null,
   modelSettings: modelSelectionOf(r.model_settings),
+  recovery: recoveryOf(r.recovery),
   sortOrder: Number(r.sort_order),
   createdAt: String(r.created_at), updatedAt: String(r.updated_at), completedAt: s(r.completed_at),
   subtasks: ((r.subtasks as Row[] | undefined) ?? []).map(toSubtask).sort((a, b) => a.sort - b.sort || a.id - b.id),
@@ -436,6 +443,8 @@ export async function createTask(input: TaskInput): Promise<Task> {
     agent: input.agent ?? project?.agent ?? null, sort_order: Number(last[0]?.sort_order ?? 0) + 1, created_at: stamp, updated_at: stamp,
     run_in: input.agent === "human" ? null : input.runIn ?? null,
     model_settings: checkedModelSelection(input.modelSettings),
+    // Only when set, so an account's database from before recovery still takes new tasks.
+    ...(input.agent !== "human" && recoveryOf(input.recovery) ? { recovery: recoveryOf(input.recovery) } : {}),
     device_id: input.agent === "human" ? null : input.deviceId ?? null,
     ...(input.assigneeId ? { assignee_id: input.assigneeId } : {}),
   }).select(TASK_SELECT).single());
@@ -462,6 +471,7 @@ export async function updateTask(id: number, patch: TaskPatch) {
   if (patch.assigneeId != null && !isUuid(patch.assigneeId)) throw new Error("Assign the task to a member of its workspace.");
   const values = columns(patch, TASK_COLS);
   if (patch.modelSettings !== undefined) values.model_settings = checkedModelSelection(patch.modelSettings);
+  if (patch.recovery !== undefined) values.recovery = recoveryOf(patch.recovery);
   if (patch.plannedDate === null) values.planned_time = null;
   if (patch.doneWhen) values.done_when = cleanDoneWhen(patch.doneWhen);
   if (patch.needs) values.needs = cleanNeeds(patch.needs);
@@ -594,7 +604,7 @@ const toSession = (r: Row): Session => ({
   id: String(r.id), taskId: Number(r.task_id), agent: String(r.agent) as AgentId, surface: (s(r.surface) ?? "terminal") as Surface,
   deviceId: s(r.device_id), folder: s(r.folder), branch: s(r.branch), url: s(r.url),
   status: String(r.status) as SessionStatus, startedAt: String(r.started_at), finishedAt: s(r.finished_at), endedAt: s(r.ended_at),
-  note: s(r.note), cliSessionId: s(r.cli_session_id), usage: usageOf(r.usage),
+  note: s(r.note), cliSessionId: s(r.cli_session_id), usage: usageOf(r.usage), requestedBy: agentNameOf(r.requested_by),
 });
 
 
@@ -629,14 +639,17 @@ export async function latestSession(taskId: number): Promise<Session | null> {
 
 export async function createSession(input: {
   taskId: number; agent: AgentId; folder: string | null; deviceId?: string | null; branch?: string | null; status?: SessionStatus;
-  surface?: Surface; cliSessionId?: string | null; startedAt?: string; finishedAt?: string | null;
+  surface?: Surface; cliSessionId?: string | null; startedAt?: string; finishedAt?: string | null; requestedBy?: string | null;
 }): Promise<Session> {
   const db = await accountDb();
+  const by = agentNameOf(input.requestedBy);
   const r = one(await db.from("sessions").insert({
     id: crypto.randomBytes(8).toString("hex"), task_id: input.taskId, agent: input.agent, surface: input.surface ?? "terminal",
     device_id: input.deviceId ?? null, folder: input.folder, branch: input.branch ?? null, status: input.status ?? "starting",
     started_at: input.startedAt ?? nowStamp(), finished_at: input.finishedAt ?? null,
     cli_session_id: input.cliSessionId ?? null,
+    // Only when an agent asked, so an account's database from before requested_by still takes the rest.
+    ...(by ? { requested_by: by } : {}),
   }).select().single());
   return toSession(r!);
 }
@@ -991,7 +1004,12 @@ function toolsOf(v: unknown): AgentTools {
   const app = t.app && typeof t.app === "object" ? { version: s((t.app as Row).version) } : null;
   const mcp = t.mcp === "connected" || t.mcp === "old" || t.mcp === "cloud" || t.mcp === "elsewhere" ? t.mcp : "missing";
   const extras = extrasOf(t.extras);
-  return { cli, app, mcp, login: loginOf(t.login), models: modelCatalogOf(t.models), ...(extras ? { extras } : {}) };
+  const execute = modelCatalogOf(t.execute);
+  const limits = usageLimitsOf(t.limits);
+  return {
+    cli, app, mcp, login: loginOf(t.login), models: modelCatalogOf(t.models), ...(extras ? { extras } : {}),
+    ...(execute ? { execute } : {}), ...(limits ? { limits } : {}),
+  };
 }
 
 const toDevice = (r: Row): Device => {
@@ -1018,8 +1036,11 @@ export async function saveDeviceTools(id: string, agents: Device["agents"]) {
   const shape = (max: number, includeModels = true) => Object.fromEntries(Object.entries(agents).map(([agent, t]) => {
     const extras = max > 0 ? extrasOf(t.extras, max) : undefined;
     const models = modelCatalogOf(t.models);
+    const execute = includeModels ? modelCatalogOf(t.execute) : undefined;
+    const limits = usageLimitsOf(t.limits);
     return [agent, { cli: t.cli ? { version: t.cli.version } : null, app: t.app, mcp: t.mcp, login: loginOf(t.login),
-      models: includeModels ? models : models ? { ...models, available: false, models: [] } : undefined, ...(extras ? { extras } : {}) }];
+      models: includeModels ? models : models ? { ...models, available: false, models: [] } : undefined, ...(extras ? { extras } : {}),
+      ...(execute ? { execute } : {}), ...(limits ? { limits } : {}) }];
   }));
   const plain = [12, 6, 3, 0].map((max) => shape(max)).find((p) => Buffer.byteLength(JSON.stringify(p)) <= 60_000) ?? shape(0, false);
   const db = await accountDb();
@@ -1104,7 +1125,7 @@ export async function updateDeviceRow(id: string, patch: {
   check(await db.from("devices").update(values).eq("id", id));
 }
 
-const KINDS = new Set<string>(["start", "resume", "changes"]);
+const KINDS = new Set<string>(["start", "resume", "changes", "continue", "stop"]);
 const SURFACES = new Set<string>(["terminal", "desktop", "cloud"]);
 
 const toRequest = (r: Row): LaunchRequest => ({
@@ -1114,7 +1135,7 @@ const toRequest = (r: Row): LaunchRequest => ({
   targetSessionId: s(r.target_session_id), changes: s(r.changes),
   // Set by the database. One without the column (before the remote_code migration) took requests only with a fresh code.
   freshCode: r.fresh_code !== false,
-  requestedVia: String(r.requested_via), requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
+  requestedVia: String(r.requested_via), agentName: agentNameOf(r.agent_name), requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
   status: String(r.status) as LaunchRequestStatus, decidedAt: s(r.decided_at), sessionId: s(r.session_id), note: s(r.note),
 });
 
@@ -1140,6 +1161,8 @@ export async function createLaunchRequest(input: LaunchRequestInput): Promise<La
   const r = one(await db.from("launch_requests").insert({
     device_id: input.deviceId, task_id: input.taskId, agent: input.agent, requested_via: input.via, kind: input.kind ?? "start",
     surface: input.surface ?? null, target_session_id: input.targetSessionId ?? null, changes: input.changes ?? null,
+    // Only when there's one, so an account's database from before agent_name still takes the rest.
+    ...(input.via === "agent" && agentNameOf(input.agentName) ? { agent_name: agentNameOf(input.agentName) } : {}),
   }).select().single());
   return toRequest(r!);
 }
@@ -1331,7 +1354,7 @@ const toAsk = (r: Row): SessionAsk => ({
   id: String(r.id), sessionId: String(r.session_id), deviceId: s(r.device_id), kind: r.kind === "permission" ? "permission" : "question",
   tool: s(r.tool), text: String(r.text), remoteOk: r.remote_ok === true, askedAt: String(r.asked_at), expiresAt: String(r.expires_at),
   status: String(r.status) as AskStatus, answer: s(r.answer), answeredAt: s(r.answered_at),
-  answeredVia: r.answered_via === "computer" || r.answered_via === "elsewhere" ? r.answered_via : null,
+  answeredVia: r.answered_via === "computer" || r.answered_via === "elsewhere" || r.answered_via === "agent" ? r.answered_via : null,
 });
 
 /** Asks for this computer's own session (the database takes it only from the session's computer). */
@@ -1340,6 +1363,8 @@ export async function createAsk(input: AskInput): Promise<SessionAsk> {
   const r = one(await db.from("session_asks").insert({
     session_id: input.sessionId, device_id: input.deviceId, kind: input.kind, tool: input.tool, text: input.text,
     remote_ok: input.remoteOk, expires_at: input.expiresAt,
+    // Only when on, so an account's database from before agent_ok still takes the rest.
+    ...(input.agentOk && input.kind === "question" ? { agent_ok: true } : {}),
   }).select(ASK_COLS).single());
   return toAsk(r!);
 }
@@ -1368,7 +1393,9 @@ export async function listAsks(filter: { sessionIds?: string[]; status?: AskStat
  * Answers an ask. The database takes it once, before the agent stops waiting: from the session's computer, or from
  * elsewhere with a two-factor code from the last five minutes.
  */
-export async function answerAsk(id: string, answer: string): Promise<SessionAsk> {
+export async function answerAsk(id: string, answer: string, _via?: "agent"): Promise<SessionAsk> {
+  // Where the answer came from is the database's to say (answered_via).
+  void _via;
   const db = await accountDb();
   const r = one(await db.from("session_asks").update({ status: "answered", answer }).eq("id", id).select(ASK_COLS).single());
   return toAsk(r!);

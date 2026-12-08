@@ -173,6 +173,18 @@ See [How you work](/concepts/preferences) for the topics, the limits and what ag
 
 **Name** is the computer's name, the system's own at first, such as *DESKTOP-1*. PacedMind uses it wherever it names the computer, such as *The Codex CLI isn't installed on DESKTOP-1*. It's saved when the field loses focus.
 
+**Your agents** decides what this computer does with the sessions your agents ask for over its own MCP server: your own Claude Code and Codex, and Execute's threads. It covers `start_session`, `move_session`, `request_changes` and `continue_session`, with or without an account (`stop_session` stops a session here at once, unless this is **Refuse**):
+
+| Choice | Meaning |
+| --- | --- |
+| **Refuse** | Such sessions are refused, and the agent is told so. |
+| **Ask me** (the default) | They wait here until you allow them, as a card in the window and a notification. |
+| **Start** | They start right away, with the model and thinking level the agent picks, except a session in the agent's cloud, which still waits for you. Changes an agent sends back to a session go to it at once too. |
+
+The line under it says the same, such as *Sessions your agents ask for over this computer's MCP server (your own Claude Code and Codex, and Execute's threads) wait here until you allow them.* With **Start**, it adds *Keep that for a computer whose project folders you'd let an agent work in alone.* See [When an agent asks](/agents/start-and-manage#when-an-agent-asks).
+
+**Agents answer questions** (off by default, *Only you answer*) lets an agent that looks after your sessions answer the questions sessions running here ask with `ask_user`: an agent on this computer's MCP server, or one signed in to PacedMind Cloud with two-factor, through `answer_question`. Never a permission request: those stay yours. On, it says *Your agents may answer*, and the line under it *An agent that looks after your sessions (here over MCP, or signed in to PacedMind Cloud with two-factor) can answer the questions sessions running here ask with ask_user. Never a permission: those stay yours. Applies to questions asked from now on.* See [`answer_question`](/mcp/tools/sessions#answer_question).
+
 The note says what stays on the computer: *What runs here is decided here. Agent commands, project and task folders and access tokens stay on this computer, encrypted with a key from the operating system's keychain.*
 
 Signed in, two rows decide what happens to sessions asked for from the web app, another computer, such as your phone, or your agents. They're this computer's own settings: only this computer's PacedMind changes them, here or on its card in **Computers**.
@@ -188,7 +200,7 @@ An agent never has a two-factor code, even one it verified itself. Only while th
 
 **Switching the code off lets your agents ask this computer too.** With **Start** as well, their sessions start at once, in a folder of this computer's, on a task whose text the agent may have written, and anyone signed in to your account can start an agent here without a code and without you there. Keep the code on for any computer where you wouldn't let an agent start another agent without you, and keep **Start** with the code off for a computer whose projects you'd let an agent work on alone.
 
-Agents on this computer's own MCP server always wait for you, whatever these settings say, and so does every folder an agent asks this computer for.
+Agents on this computer's own MCP server go by **Your agents** instead, whatever these two rows say. Every folder an agent asks this computer for waits for you.
 
 ### Agents found here
 

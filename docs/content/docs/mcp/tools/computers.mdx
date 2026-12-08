@@ -1,6 +1,6 @@
 ---
 title: Computers
-description: "Computer tools: inspect computers and displays, show floating task notes, and ask a computer to use a folder."
+description: "Computer tools: inspect computers, their agents' usage limits and displays, show floating task notes, and ask a computer to use a folder."
 ---
 
 Agent sessions run on the user's computers, the ones with the PacedMind desktop app, and each computer keeps its own folders and settings. These tools show an agent the computers, display floating task notes and let it ask a computer for a folder. Starting a session on one is [`start_session`](/mcp/tools/sessions#start_session) with `computer`.
@@ -36,27 +36,30 @@ The reply says **queued**, with a request id. Check `list_task_note_displays` fo
 
 **Read-only. Allowed without asking.**
 
-The user's computers: for each, whether it's online or when it was last seen, which one is the default and which one is this computer, what it has of Claude Code and Codex, and what it does with a session an agent asks it for. The user changes these in PacedMind on each computer.
+The user's computers: for each, whether it's online or when it was last seen, which one is the default and which one is this computer, what it has of Claude Code and Codex, the models each agent can run there with their thinking levels and speeds, each agent's usage limits there, and what it does with a session an agent asks it for. The user changes these in PacedMind on each computer.
 
 No parameters.
 
 Each computer starts with a line of its name and id, its system, *this computer* or whether it's online (*last seen 3 h ago* when not), *default* for the default one, and its PacedMind version. Below it:
 
 * what it does with a session the agent asks for:
-  * this computer: *Sessions you ask for here wait for the user to allow them in PacedMind on this computer.*
+  * this computer, by its **Your agents** setting: **Ask me**, the default, *Sessions you ask for here wait for the user to allow them in PacedMind on this computer (to let them start right away, the user sets Your agents to Start in Settings → This computer → General).*; **Start**, *Starts the sessions you ask for here right away, with the model you pick; one in the agent's cloud waits for the user.*; **Refuse**, *Refuses the sessions agents ask for here (the user changes that in Settings → This computer → General → Your agents).* Where Execute runs, the first two add *They run as threads in Execute here, in the task's folder.* Each ends with whether agents may answer its sessions' questions: *You may answer its sessions' questions (answer_question).* with **Agents answer questions** on, else *Its sessions' questions are the user's to answer.*
   * **From elsewhere** set to **Refuse**: *Refuses sessions asked for from elsewhere.*
   * **Two-factor code** on: *Takes sessions from elsewhere only with the user's two-factor code, so you can't ask it: the user starts them there, or switches its Two-factor code off in PacedMind on that computer (Settings → General).*
   * **Two-factor code** off, with **Start**: *Starts the sessions you ask for right away (one in the agent's cloud waits for the user there).*
   * **Two-factor code** off, with **Ask me**: *Asks the user there before a session you ask for starts.*
 * for another computer, its settings in a few words, such as *From elsewhere: Ask me, with a two-factor code.*;
-* for Claude Code and Codex, what it found: the command-line tool's version and whether it's signed in, the desktop app, its MCP servers, the claude.ai connectors, plugins and skills, or *not found*.
+* for Claude Code and Codex, what it found: the command-line tool's version and whether it's signed in, the desktop app, its MCP servers, the claude.ai connectors, plugins and skills, or *not found*;
+* below each agent, its models, when the computer has a list: each model's id, then its name, *default* for the one a session gets without a model, its thinking levels (*thinking low/medium/high*) and its speeds (*speed standard/fast*). These are the values `start_session`, `create_task` and `update_task` take for `model`, `effort` and `speed`. On this computer where Execute runs, the list is Execute's own, marked *(in Execute)*, since Execute runs the sessions there; while Execute isn't running yet, it's the command-line tool's, marked as such. For another computer, it's the list that computer last reported.
+* below each agent's models, its usage limits, where Execute runs and reports them: each window with how full it is, when it resets, and how fast it filled lately, such as *Claude Code usage limits: Session 72% used (resets 17:00), +9%/h lately: used up around 16:10 at that pace · Weekly 41% used (resets Thu 1 Oct 09:00), +0.4%/h lately: lasts until it resets at that pace*. Limits older than half an hour say how old they are (*(as of 2 h ago)*). See [`get_usage`](#get_usage).
 
 For example:
 
 ```text
 DESKTOP-1 (id 2f6c1d0e-8a57-4b1e-9f3a-0c4d2e6b8a91) · Windows · this computer · default · PacedMind 0.1.0
-- Sessions you ask for here wait for the user to allow them in PacedMind on this computer.
+- Sessions you ask for here wait for the user to allow them in PacedMind on this computer (to let them start right away, the user sets Your agents to Start in Settings → This computer → General). They run as threads in Execute here, in the task's folder.
 - Claude Code: CLI 2.1.282, signed in (claude.ai, max) · Claude app 1.4 · MCP servers: github, playwright · claude.ai connectors: Gmail
+- Claude Code models (in Execute): claude-opus-5-5 (Claude Opus 5.5; default; thinking low/medium/high/xhigh/max; speed standard/fast) · claude-haiku-5-5 (Claude Haiku 5.5; thinking low/medium/high)
 - Codex: CLI 0.150.0, signed in (chatgpt) · no other MCP servers
 
 Studio Mac (id 9b3e7f21-5c0a-4d68-a1e2-7f8d9c0b1a24) · macOS · last seen 3 h ago · PacedMind 0.1.0
@@ -67,6 +70,30 @@ Studio Mac (id 9b3e7f21-5c0a-4d68-a1e2-7f8d9c0b1a24) · macOS · last seen 3 h a
 ```
 
 Without an account, there's only this computer, and the result starts with *Without an account there's only this computer.* With none signed in: *None of the user's computers is signed in to PacedMind yet. Sessions run on a computer with the PacedMind desktop app.*
+
+## `get_usage`
+
+**Read-only. Allowed without asking.**
+
+How much the user's agents can still do, so an agent can pace its work: start several sessions while there's room, spread them over agents and computers, or wait for a reset. Each computer's usage limits for Claude Code and Codex now, as in `list_computers`; for this computer, how they moved day by day (the last look each day); and what PacedMind's sessions used per day: how many, their tokens and working time.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `days` | number | no | How many days of history, 1 to 30. Default 7. |
+| `computer` | string | no | Only this computer, by its name or id from `list_computers`. |
+
+```text
+DESKTOP-1 (this computer):
+- Claude Code usage limits: Session 72% used (resets 17:00), +9%/h lately: used up around 16:10 at that pace · Weekly 41% used (resets Thu 1 Oct 09:00)
+- Codex usage limits: Session 8% used (resets 19:30) · Weekly 12% used (resets Mon 28 Sep 07:00)
+- Claude Code by day (last look each day): 09-23 Session 35%, Weekly 30% · 09-24 Session 60%, Weekly 36% · 09-25 Session 72%, Weekly 41%
+Studio Mac:
+- usage limits not known (Execute reports them while it runs there)
+PacedMind's sessions since 2026-09-19:
+- 2026-09-25: Claude Code 3 sessions, 1.2M tokens · 48 min working · Codex 1 session, 180k tokens · 6 min working
+```
+
+The limits come from Execute, which each computer reads while it runs, about once a minute; the pace (*+9%/h lately*) from how a window filled over up to the last 24 hours of the same window. A computer reports them to the account when they move. [`start_session`](/mcp/tools/sessions#usage-limits) uses them too.
 
 ## `set_folder`
 

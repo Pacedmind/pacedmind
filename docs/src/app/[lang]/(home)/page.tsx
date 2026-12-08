@@ -76,7 +76,7 @@ const sections: Record<Lang, Tile[]> = {
     },
     {
       title: 'Agent skills',
-      description: 'Six skills that teach Claude Code and Codex to add work your way, plan, review and run projects in PacedMind.',
+      description: 'Seven skills that teach Claude Code and Codex to add work your way, plan, review, run projects and dispatch agent sessions in PacedMind.',
       href: '/skills',
       icon: 'box',
     },

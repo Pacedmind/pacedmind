@@ -140,7 +140,6 @@ export function useOpenExecute() {
   }, [router]);
 }
 
-// Also sent by the desktop app's main process when a request starts a task here (openInExecute in desktop/main.mjs).
 const OPEN_EXECUTE = "pacedmind:open-execute";
 
 /**

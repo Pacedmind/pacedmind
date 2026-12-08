@@ -26,6 +26,7 @@ import {
 } from "@/lib/types";
 import { DateField } from "./date-field";
 import { AgentIcon, AreaMark, Icon, PriorityIcon, StatusIcon, SurfaceIcon, VerdictIcon } from "./icons";
+import { RequestedBy } from "./requested-by";
 import { InlineMarkdown } from "./markdown";
 import { MarkdownEditor } from "./markdown-editor";
 import { AnswerForm, Gallery, ReportBody, RequestChangesForm, SessionPlan, SessionReport, sameText } from "./report";
@@ -530,6 +531,7 @@ export function TaskDetail({ task, ctx, onClose }: { task: Task; ctx: TaskContex
               <a href={`/sessions?s=${session.id}`} className={pv}>
                 <AgentIcon agent={session.agent} size={13} /><span className="shrink-0 whitespace-nowrap">{tx(AGENT_LABEL[session.agent])}</span>
                 <span className="min-w-0 truncate text-mut2">{tx(session.status)} {placeOf(session.agent, session.surface, tx)}</span>
+                {session.requestedBy && <RequestedBy name={session.requestedBy} />}
               </a>
             ) : !agent ? (
               <span className="px-2 text-mut2">{tx("None, this one is yours")}</span>

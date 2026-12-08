@@ -42,3 +42,20 @@ export function fromElsewhereText(start: RemoteStart, code: boolean, where: "her
     ? `${does} Asking takes no code: any browser or computer signed in to your account, and the agents you connected, can ask.`
     : `${does} Asking takes no code, so any browser or computer signed in to your account, and the agents you connected, can start an agent here without you. Keep that for a computer whose project folders you'd let an agent work in alone.`;
 }
+
+/**
+ * What a computer does with the sessions your agents ask for over its own MCP server (device.ts `agentStart`): your own
+ * Claude Code and Codex with its token, and Execute's threads. Said on that computer itself.
+ */
+export function agentStartText(start: RemoteStart, language: Language = "en"): string {
+  if (language === "pl") {
+    const what = "Sesje, o które Twoje agenty proszą przez serwer MCP tego komputera (Twój Claude Code i Codex oraz wątki Execute),";
+    if (start === "off") return `${what} są odrzucane.`;
+    if (start === "ask") return `${what} czekają tutaj na Twoją zgodę.`;
+    return `${what} ruszają tutaj od razu, z modelem i poziomem myślenia, które wybiorą; sesje w chmurze agenta zawsze czekają na zgodę. Używaj tego tylko na komputerze, na którym pozwalasz agentom pracować samodzielnie w folderach projektów.`;
+  }
+  const what = "Sessions your agents ask for over this computer's MCP server (your own Claude Code and Codex, and Execute's threads)";
+  if (start === "off") return `${what} are refused.`;
+  if (start === "ask") return `${what} wait here until you allow them.`;
+  return `${what} start here right away, with the model and thinking level they pick, except those in the agent's cloud, which wait for you. Keep that for a computer whose project folders you'd let an agent work in alone.`;
+}

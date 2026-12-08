@@ -21,7 +21,6 @@ import { noteStart } from "./diff";
 import { desktopStartText } from "@/lib/session-health";
 import { plannedFolder, resolveFolder } from "./task-folder";
 import { executeHere } from "./execute/here";
-import { handToExecute } from "./execute/handoff";
 export { plannedFolder } from "./task-folder";
 import { TELEMETRY_VAR, claudeServers, claudeTelemetrySet, codexServersOff, codexTelemetrySet } from "./extras";
 import { HOST_SESSION_VARS, agentEnv, execLine, openUrl } from "./shell";
@@ -29,7 +28,7 @@ import { nowStamp } from "@/lib/dates";
 import { terminalFor } from "@/lib/terminals";
 import {
   AGENT_LABEL, APP_LABEL, CLOUD_LABEL, LIVE_STATUSES, MCP_NAME, OLD_MCP_NAME, TRUST_FIRST, agentOf, canRun, surfaceOf,
-  type AgentId, type Session, type Surface, type Task, type TerminalId,
+  type AgentId, type Project, type Session, type Surface, type Task, type TerminalId,
 } from "@/lib/types";
 
 /*
@@ -41,8 +40,9 @@ import {
  * tools and stops working when the session ends. The desktop apps use your own connection (Settings → Connect),
  * and cloud sessions can't reach PacedMind at all.
  *
- * Only the desktop app's own window and requests you allowed call startSession
- * (see the callers): the hosted web app and agents over MCP can only ask (requests.ts).
+ * Only the desktop app's own window, requests you allowed and requests this computer's settings allow call
+ * startSession (see the callers): the hosted web app and agents can only ask (requests.ts), and an agent's request over
+ * this computer's MCP server starts at once only where its setting for your agents says so (device.ts `agentStart`).
  */
 
 export interface LaunchResult {
@@ -52,8 +52,8 @@ export interface LaunchResult {
   /** What happened, for a toast. */
   message?: string;
   /**
-   * It starts as a thread in Execute instead (no session here): the window that asked opens Execute with the task
-   * itself (`reason` "you"), else the desktop app's main process does (execute/handoff.ts).
+   * Your own Start, with Execute here: no session yet, the window that asked opens Execute with the task itself. (A
+   * request starts its thread right away instead, as a session: startInExecute.)
    */
   execute?: boolean;
 }
@@ -649,7 +649,7 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Why the session was started, for its history. */
-export type LaunchReason = "you" | "approved" | "remote" | "remoteNoCode" | "agent";
+export type LaunchReason = "you" | "approved" | "remote" | "remoteNoCode" | "agent" | "agentHere";
 
 const REASON_TEXT: Record<LaunchReason, string> = {
   you: "you started it here",
@@ -657,6 +657,7 @@ const REASON_TEXT: Record<LaunchReason, string> = {
   remote: "a request with a fresh 2FA code",
   remoteNoCode: "a request without a 2FA code, as this computer allows",
   agent: "an agent's request from elsewhere, as this computer allows",
+  agentHere: "an agent asked over this computer's MCP server, as this computer allows",
 };
 
 /**
@@ -667,7 +668,11 @@ const REASON_TEXT: Record<LaunchReason, string> = {
  */
 export function startSession(
   taskId: number,
-  options: { agent?: AgentId; surface?: Surface; reason: LaunchReason; expect?: { key: string; agent: AgentId; folder: string; surface: Surface; modelSettings: ModelSelection | null } },
+  options: {
+    agent?: AgentId; surface?: Surface; reason: LaunchReason; expect?: { key: string; agent: AgentId; folder: string; surface: Surface; modelSettings: ModelSelection | null };
+    /** The agent that asked for it ("ChatGPT", "Claude Code"), for the marker next to the session. A label only. */
+    requestedBy?: string | null;
+  },
 ): Promise<LaunchResult> {
   return exclusive(async () => {
     if (MODE !== "desktop") return { ok: false, error: "Sessions start in the PacedMind desktop app." };
@@ -692,14 +697,16 @@ export function startSession(
     }
     const surface = options.surface ?? plannedSurface(task, agent);
     const e = options.expect;
-    // With Execute here, its threads run the agents on this computer: Execute picks the folder, agent and model (or
-    // asks), as its button does. Only the agent's own cloud, which Execute doesn't reach, still starts from here.
+    // With Execute here, its threads run the agents on this computer. Your own Start opens Execute with the task, which
+    // picks the folder, agent and model (or asks), as its button does. A request (an agent's, one from elsewhere, or
+    // one you allowed) starts its thread right away from here, with the task's model settings, so it runs while nobody
+    // is at the window. Only the agent's own cloud, which Execute doesn't reach, still starts from the launcher.
     if (surface !== "cloud" && executeHere()) {
-      if (e && (e.key !== task.key || e.agent !== agent || e.folder !== plannedFolder(task))) {
-        return { ok: false, error: `${task.key} changed after you allowed it (its task, agent or folder). Ask for the session again.` };
+      if (e && (e.key !== task.key || e.agent !== agent || e.folder !== plannedFolder(task) || JSON.stringify(e.modelSettings) !== JSON.stringify(task.modelSettings))) {
+        return { ok: false, error: `${task.key} changed after you allowed it (its task, agent, folder or model settings). Ask for the session again.` };
       }
-      if (options.reason !== "you") handToExecute(task.id);
-      return { ok: true, execute: true, message: `Opened ${task.key} in Execute` };
+      if (options.reason === "you") return { ok: true, execute: true, message: `Opened ${task.key} in Execute` };
+      return startInExecute(task, project, agent, options.reason, device.deviceId, options.requestedBy ?? null);
     }
     const problem = surfaceProblem(agent, surface);
     if (problem) return { ok: false, error: problem };
@@ -723,11 +730,39 @@ export function startSession(
 
     const session = await repo.createSession({
       taskId: task.id, agent, surface, folder, deviceId: device.deviceId, branch: `agent/${task.key.toLowerCase()}`,
-      cliSessionId: agent === "claude" && surface === "terminal" ? crypto.randomUUID() : null,
+      cliSessionId: agent === "claude" && surface === "terminal" ? crypto.randomUUID() : null, requestedBy: options.requestedBy ?? null,
     });
     if (task.agent !== agent) await repo.updateTask(task.id, { agent });
     return launch(session, task, folder, env, options.reason, device.terminal);
   });
+}
+
+/**
+ * A task's session as a new thread of this computer's Execute (execute/launch.ts), started now with the task's model
+ * settings, in the task's folder here. The session is PacedMind's like a terminal one: its agent checks in with
+ * start_task and hands back with finish_task.
+ */
+async function startInExecute(
+  task: Task, project: Project | null, agent: AgentId, reason: LaunchReason, deviceId: string | null, requestedBy: string | null,
+): Promise<LaunchResult> {
+  const { folder, error } = resolveFolder(task);
+  if (!folder) return { ok: false, error };
+  const session = await repo.createSession({ taskId: task.id, agent, surface: "terminal", folder, deviceId, status: "starting", requestedBy });
+  if (task.agent !== agent) await repo.updateTask(task.id, { agent });
+  const { startTaskThread } = await import("./execute/launch");
+  // Where its folder stands, for the changes its report shows (diff.ts).
+  await noteStart(session.id, folder);
+  const r = await startTaskThread(session, task, project, folder);
+  if (!r.ok) {
+    await repo.updateSession(session.id, { status: "failed", endedAt: session.startedAt, note: r.error.slice(0, 2000) });
+    await repo.addSessionEvent(session.id, "failed", r.error.slice(0, 2000));
+    return { ok: false, error: r.error };
+  }
+  const here = safe(deviceConfig().name, 80) || "this computer";
+  const asked = requestedBy ? ` ${safe(requestedBy, 60)} asked for it.` : "";
+  await repo.addSessionEvent(session.id, "started",
+    `Started ${AGENT_LABEL[agent]} (${r.label}) in Execute on ${here}: ${REASON_TEXT[reason]}.${asked} Waiting for the agent to check in.`);
+  return { ok: true, session: (await repo.getSession(session.id)) ?? session, message: `Started ${task.key} in Execute (${r.label})` };
 }
 
 /** Opens a session that was just created, on this computer. */
@@ -921,6 +956,15 @@ export function reopenForChanges(sessionId: string): Promise<LaunchResult> {
     if (bad) return { ok: false, error: bad };
     const elsewhere = reopenProblem(session);
     if (elsewhere) return { ok: false, error: elsewhere };
+    // A session that ran in an Execute thread here goes back to that thread, whose agent reads the changes with start_task.
+    const execute = await import("./execute/launch");
+    if (execute.threadOfSession(session.id)) {
+      if (await execute.messageTaskThread(session, task)) {
+        await repo.addSessionEvent(session.id, "resumed", `Sent back to its Execute thread`);
+        return { ok: true, session, message: `Sent ${task.key} back to its thread in Execute` };
+      }
+      if (executeHere()) return { ok: false, error: "That session's Execute thread is gone. Start a new session for the task." };
+    }
     const modelProblem = await checkModelSettings(task, session.agent, "terminal");
     if (modelProblem) return { ok: false, error: modelProblem };
     const { folder, error, own } = resumeFolder(session, task);

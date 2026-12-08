@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -464,6 +465,13 @@ export async function engineAccess(): Promise<AuthAccessSnapshot | null> {
   return event?.type === "snapshot" ? event.payload : null;
 }
 
+/** A time from T3 in ms, NaN if none: its RPC client decodes times to Effect DateTimes, its routes send text. */
+export function t3Millis(value: unknown): number {
+  if (DateTime.isDateTime(value)) return DateTime.toEpochMillis(value);
+  if (typeof value === "string") return Date.parse(value);
+  return typeof value === "number" ? value : NaN;
+}
+
 /** POSTs to one of T3's auth routes with PacedMind's session. */
 async function authPost<T>(route: string, body: unknown): Promise<T> {
   const conn = engineConnection();
@@ -527,6 +535,86 @@ export async function messageThread(threadId: string, text: string, key: string)
     type: "message.dispatch", commandId: id as never, messageId: id as never, threadId: threadId as never,
     text, attachments: [], dispatchMode: { type: "queue_after_active" }, createdBy: "user", creationSource: "server",
   }));
+}
+
+/**
+ * Goes on with a thread from its latest run, which was interrupted or failed at a usage limit that has reset, as T3's own
+ * Resume does: `text` starts a new run at once, in the same conversation.
+ */
+export async function resumeThreadRun(threadId: string, runId: string, text: string, key: string): Promise<void> {
+  const client = engine.client;
+  if (!client) throw new Error("T3's server isn't ready yet.");
+  const id = `pacedmind:${key}`;
+  await run(client[V2.dispatchCommand]({
+    type: "message.dispatch", commandId: id as never, messageId: id as never, threadId: threadId as never,
+    manualContinuationOfRunId: runId as never, text, attachments: [], dispatchMode: { type: "start_immediately" },
+    createdBy: "user", creationSource: "server",
+  }));
+  // Messages that waited behind the stopped run go on after it.
+  await run(client[V2.dispatchCommand]({ type: "queue.resume", commandId: `${id}:queue` as never, threadId: threadId as never })).catch(() => {});
+}
+
+/** Stops a thread's run, as its Stop button does. */
+export async function interruptThreadRun(threadId: string, runId: string, key: string): Promise<void> {
+  const client = engine.client;
+  if (!client) throw new Error("T3's server isn't ready yet.");
+  await run(client[V2.dispatchCommand]({
+    type: "run.interrupt", commandId: `pacedmind:${key}` as never, threadId: threadId as never, runId: runId as never,
+    reason: "Stopped from PacedMind",
+  }));
+}
+
+/**
+ * Has T3 go on with a thread by itself once its usage limit resets ("Continue where you left off.", T3's own recovery,
+ * UsageLimitRecoveryWorker), for the run that hit it.
+ */
+export async function resumeAfterLimit(threadId: string, runId: string, resetAt: string, key: string): Promise<void> {
+  const client = engine.client;
+  if (!client) throw new Error("T3's server isn't ready yet.");
+  await run(client[V2.dispatchCommand]({
+    type: "thread.metadata.update", commandId: `pacedmind:${key}` as never, threadId: threadId as never,
+    limitRecovery: { runId: runId as never, resetAt: resetAt as never, autoResume: true },
+  }));
+}
+
+/** T3's settings and agents (providers, with their models) as T3 has them now. */
+export async function engineConfigNow(): Promise<ServerConfig> {
+  const client = engine.client;
+  if (!client) throw new Error("T3's server isn't ready yet.");
+  engine.config = await run(client[WS_METHODS.serverGetConfig]({}));
+  return engine.config;
+}
+
+/** One of this engine's threads as T3's shell has it, or null (not there, or the engine isn't running). */
+export const engineThread = (threadId: string) => engine.shell?.threads.find((t) => t.id === threadId) ?? null;
+
+/** Whether the engine follows T3's threads, so a thread missing from engineThread is really gone. */
+export const engineFollowsThreads = () => !!engine.client && !!engine.shell;
+
+/**
+ * Starts a thread in one of T3's projects with its first message, as T3's own launcher does (orchestration.launchThread):
+ * the thread and its first run start together, with the model, thinking level and permissions given. Returns its id.
+ * `key` makes it once only: T3 takes a command id it already has as that command again.
+ */
+export async function launchThread(input: {
+  key: string; projectId: string; title: string; text: string;
+  modelSelection: { instanceId: string; model: string; options?: { id: string; value: string | boolean }[] };
+  runtimeMode: string;
+}): Promise<string> {
+  const client = engine.client;
+  if (!client) throw new Error("T3's server isn't ready yet.");
+  const result = await run(client[V2.launchThread]({
+    commandId: `pacedmind:${input.key}` as never, creationSource: "server", projectId: input.projectId as ProjectId,
+    title: input.title, modelSelection: input.modelSelection as never, runtimeMode: input.runtimeMode as never,
+    interactionMode: "default", workspaceStrategy: { type: "root" }, initialMessage: { text: input.text, attachments: [] },
+  }));
+  return String(result.threadId);
+}
+
+/** T3's project for a folder here, when it has one (not archived); null otherwise, or while its projects aren't known. */
+export function engineProjectOf(folder: string): string | null {
+  const same = (a: string) => path.resolve(a).toLowerCase() === path.resolve(folder).toLowerCase();
+  return engine.shell?.projects.find((p) => same(p.workspaceRoot) && !p.archivedAt)?.id ?? null;
 }
 
 /** T3's project for a folder, made the first time it's needed. */

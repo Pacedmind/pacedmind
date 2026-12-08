@@ -1002,6 +1002,7 @@
   "Check again": "Sprawdź ponownie",
   "Make default": "Ustaw jako domyślny",
   "From elsewhere": "Z innych urządzeń",
+  "Your agents": "Twoje agenty",
   "Sessions asked for from the web app or another computer. Each computer sets this itself, in its desktop app.": "Sesje zgłaszane z aplikacji webowej lub innego komputera. Każdy komputer ustawia to we własnej aplikacji.",
   "more in Sessions": "więcej w Sesjach",
   "Nothing running or waiting": "Brak aktywnych i oczekujących sesji",
@@ -2608,5 +2609,18 @@
   "The build failed (exit code {0}), so it may still run the version from before: {1}": "Budowanie nie powiodło się (kod wyjścia {0}), więc może tam nadal działać poprzednia wersja: {1}",
   "The build failed (exit code {0}), so it may still run the version from before.": "Budowanie nie powiodło się (kod wyjścia {0}), więc może tam nadal działać poprzednia wersja.",
   "The build didn't report back in time, so it may have stopped halfway; its log is on that computer.": "Budowanie nie zgłosiło wyniku na czas, więc mogło zatrzymać się w połowie; log jest na tamtym komputerze.",
-  "The build couldn't start there: {0}": "Budowanie nie mogło się tam rozpocząć: {0}"
+  "The build couldn't start there: {0}": "Budowanie nie mogło się tam rozpocząć: {0}",
+  "Agents answer questions": "Agenty odpowiadają na pytania",
+  "Your agents may answer": "Twoje agenty mogą odpowiadać",
+  "Only you answer": "Odpowiadasz tylko Ty",
+  "Let your agents answer sessions' questions": "Pozwól agentom odpowiadać na pytania sesji",
+  "An agent that looks after your sessions (here over MCP, or signed in to PacedMind Cloud with two-factor) can answer the questions sessions running here ask with ask_user. Never a permission: those stay yours. Applies to questions asked from now on.": "Agent, który pilnuje Twoich sesji (tutaj przez MCP albo zalogowany do PacedMind Cloud z weryfikacją dwuetapową), może odpowiadać na pytania, które sesje działające tutaj zadają przez ask_user. Nigdy na prośby o uprawnienia: te zostają dla Ciebie. Dotyczy pytań zadanych od teraz.",
+  "Only you answer the questions sessions running here ask. Turn this on to let an agent that looks after your sessions answer them too.": "Na pytania sesji działających tutaj odpowiadasz tylko Ty. Włącz, żeby agent, który pilnuje Twoich sesji, też mógł na nie odpowiadać.",
+  "Let a session go on?": "Pozwolić sesji działać dalej?",
+  "The message it goes on with, as sent:": "Wiadomość, z którą sesja działa dalej, tak jak przyszła:",
+  " to let it go on": " o dalszą pracę sesji",
+  " to stop it": " o zatrzymanie sesji",
+  "Went on on {0}": "Wznowiono na {0}",
+  "Stopped on {0}": "Zatrzymano na {0}",
+  "Started at {0}'s request": "Uruchomiona na prośbę: {0}"
 }

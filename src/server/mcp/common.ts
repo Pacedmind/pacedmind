@@ -8,6 +8,7 @@ import { noteAgentActivity } from "../signals";
 import { computerAccessProblem } from "../computer-access";
 import { MODE } from "../supabase";
 import { SESSION_TOOLS } from "./agent-tools";
+import { recoveryWords } from "@/lib/recovery";
 import { caller } from "./principal";
 import { rememberHostedTool, toolMetadata, type ToolKind } from "./metadata";
 import { findAreaIcons, isAreaIcon, type AreaIcon } from "@/lib/area-icons";
@@ -67,7 +68,7 @@ export function tool<S extends z.ZodObject>(
         if (ownerOnly && who.kind === "session") {
           fail(`Sessions that PacedMind started can't use ${name}. Ask the user to do it in PacedMind.`);
         }
-        if (spec.kind === "launch" || name === "set_folder" || name === "show_task_note") {
+        if (spec.kind === "launch" || name === "set_folder" || name === "show_task_note" || name === "answer_question") {
           const problem = await computerAccessProblem();
           if (problem) fail(problem);
         }
@@ -303,6 +304,12 @@ export function taskLine(t: Task, n: Names): string {
   return parts.join(" · ");
 }
 
+/** A computer's name from the account's list, for the computer a task's sessions run on. */
+async function computerName(id: string): Promise<string> {
+  const d = (await repo.listDevices().catch(() => [])).find((x) => x.id === id);
+  return d ? (d.revokedAt ? `${d.name} (signed out)` : d.name) : "a computer that isn't signed in any more";
+}
+
 export async function describeTask(t: Task, given?: Names): Promise<string> {
   const [n, edges, tasks, session, report, sessions] = await Promise.all([
     given ?? names(), repo.listEdges(), repo.listTasks(), repo.latestSession(t.id), repo.latestReport(t.id), repo.listSessions({ taskId: t.id }),
@@ -328,7 +335,10 @@ export async function describeTask(t: Task, given?: Names): Promise<string> {
     t.labels.length ? `Labels: ${t.labels.join(", ")}` : null,
     t.folder ? `Folder: ${t.folder} (its own)` : project?.folder ? `Folder: ${project.folder}` : null,
     t.runIn ? `Sessions run in: ${t.runIn === "desktop" ? "the agent's desktop app" : t.runIn === "cloud" ? "the agent's cloud" : "a terminal"}` : null,
+    t.deviceId || project?.deviceId ? `Sessions run on: ${await computerName((t.deviceId ?? project?.deviceId)!)}${t.deviceId ? "" : " (its project's computer)"}` : null,
+    t.modelSettings ? `Sessions run with: ${AGENT_LABEL[t.modelSettings.agent]} ${[t.modelSettings.model, t.modelSettings.effort ? `thinking ${t.modelSettings.effort}` : null, t.modelSettings.speed].filter(Boolean).join(" · ")}` : null,
     t.needs.length ? `Needs on its computer: ${t.needs.join(", ")}` : null,
+    recoveryWords(t.recovery) ? `When stuck in Execute, its sessions: ${recoveryWords(t.recovery)}` : null,
     hasUse(use) ? `Agents used: ${agentUseLine(use)}` : null,
     t.description ? `\nDescription:\n${t.description}` : "\nDescription: none",
     t.doneWhen.length ? `\nDone when:\n${t.doneWhen.map((c, i) => `${i + 1}. ${c}`).join("\n")}` : null,
