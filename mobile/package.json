@@ -18,6 +18,7 @@
     "@noble/curves": "~1.9.7",
     "@noble/hashes": "~1.8.0",
     "expo": "57.0.26",
+    "expo-blur": "~57.0.3",
     "expo-build-properties": "~57.0.22",
     "expo-constants": "~57.0.20",
     "expo-crypto": "~57.0.4",

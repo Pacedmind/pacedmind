@@ -38,7 +38,7 @@ module.exports = {
       allowBackup: false,
       adaptiveIcon: { foregroundImage: "./assets/adaptive-icon.png", backgroundColor: "#000000" },
     },
-    plugins: [["expo-build-properties", {
+    plugins: ["./plugins/dark-launch", ["expo-build-properties", {
       // Cleartext for Execute on your own computers only: T3's server there speaks plain HTTP on a private address.
       // Every view's navigation policy (navigation.cjs) still blocks plain HTTP anywhere else.
       android: { compileSdkVersion: 36, targetSdkVersion: 36, usesCleartextTraffic: true },

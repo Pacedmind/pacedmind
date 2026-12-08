@@ -30,7 +30,8 @@ export function createApi(origin) {
       const data = res.status === 204 ? {} : await res.json().catch(() => null);
       if (!res.ok) {
         const message = data?.error ?? `PacedMind answered ${res.status}. Try again.`;
-        throw data?.needCode ? new NeedsCode(message) : new Error(message);
+        // needAgent: a task you do yourself, which the phone hands to an agent only once you pick one.
+        throw data?.needCode ? new NeedsCode(message) : Object.assign(new Error(message), { status: res.status, needAgent: !!data?.needAgent });
       }
       return data;
     } catch (e) {
@@ -46,6 +47,17 @@ export function createApi(origin) {
     add: (text) => call("/api/mobile/tasks", { method: "POST", body: { text } }),
     done: (id, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { done } }),
     list: (which) => call(`/api/mobile/list?which=${encodeURIComponent(which)}`),
+    task: (id) => call(`/api/mobile/tasks/${id}`),
+    tomorrow: (id) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { tomorrow: true } }),
+    // Where a task's session runs and with what: the computers, their agents, models and thinking levels.
+    runOptions: (id) => call(`/api/mobile/tasks/${id}/start`),
+    start: (id, { agent, deviceId, model, effort, code } = {}) => call(`/api/mobile/tasks/${id}/start`, {
+      method: "POST",
+      body: Object.fromEntries(Object.entries({ agent, deviceId, model, effort, code }).filter(([, v]) => v)),
+    }),
+    subtask: (id, subtask, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { subtask, done } }),
+    days: (from, count = 7) => call(`/api/mobile/list?which=days&from=${encodeURIComponent(from)}&count=${count}`),
+    timeline: () => call("/api/mobile/list?which=timeline"),
     answer: (id, answer, code) => call("/api/mobile/answer", { method: "POST", body: { id, answer, ...(code ? { code } : {}) } }),
     computers: () => call("/api/mobile/computers"),
     askToPair: (body) => call("/api/mobile/pair", { method: "POST", body }),

@@ -12,6 +12,16 @@ export const COLOR = {
   accent: "#95abd9", accentStrong: "#2e4b91", accentFg: "#bbcbeb", danger: "#d9776e", lineStrong: "#3a3a3f", ink: "#ffffff",
 };
 
+/** The tab bar's height above the system's bottom inset: screens leave this much room under their last row. */
+export const TAB_H = 64;
+
+/**
+ * Motion: springs that settle without a wobble, as the system's own sheets and pages do. `SPRING` for pages and
+ * sheets coming in, `SNAP` for small things (a tab, a row) answering a tap.
+ */
+export const SPRING = { stiffness: 300, damping: 33, mass: 1, useNativeDriver: true };
+export const SNAP = { stiffness: 420, damping: 36, mass: 0.8, useNativeDriver: true };
+
 /** Type sizes, the planner's on a phone: one clear size for rows, smaller grey for what's around them. */
 export const TYPE = { title: 26, heading: 17, body: 16, row: 16, meta: 13, section: 13, small: 12.5 };
 
@@ -108,6 +118,15 @@ export const ICON = {
   shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
   plus: "M12 5v14 M5 12h14",
   key: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z M16.5 7.5h.01",
+  external: "M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+  down: "M6 9l6 6 6-6",
+  diamond: "M12 2.5l9.5 9.5-9.5 9.5L2.5 12z",
+  spark: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z",
+  repeat: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3",
+  play: "M7 4.5v15l12.5-7.5z",
+  list: "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
+  cards: "M6 3.5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2z M7 21h10",
+  later: "M4 12h13 M13 7l5 5-5 5 M21 5v14",
   pin: "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z",
 };
 

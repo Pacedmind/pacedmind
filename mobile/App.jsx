@@ -7,22 +7,29 @@ import * as SecureStore from "expo-secure-store";
 import { WebView } from "react-native-webview";
 import { devOrigin, nativeCallbackUrl, navigationDecision, validateOrigin } from "./navigation.cjs";
 import { SignedOut, cacheHome, cachedHome, createApi, forgetAll } from "./api";
-import { COLOR, ICON, Icon, useReducedMotion } from "./theme";
+import { BlurTargetView, BlurView } from "expo-blur";
+import { COLOR, ICON, Icon, SPRING, TAB_H, useReducedMotion } from "./theme";
 import { Home } from "./home";
 import { MAX_PINS, More, PAGES } from "./more";
 import { HARDENED, WebPage } from "./web";
 import { ListScreen } from "./lists";
 import { ExecuteView } from "./execute";
 import { SheetProvider, useSheet } from "./sheet";
+import { ExecuteProvider } from "./handoff";
 import { Opening } from "./opening";
+import { TaskScreen } from "./task";
+import { CalendarScreen } from "./calendar";
+import { TimelineScreen } from "./timeline";
 
 // A development build (Metro) may use the hosted app running on the developer's computer, over USB (adb reverse).
 const origin = (__DEV__ && devOrigin(process.env.EXPO_PUBLIC_PACEDMIND_DEV_ORIGIN)) || validateOrigin(Constants.expoConfig.extra.origin);
 const api = createApi(origin);
 /** The pages pinned to the tab bar (ids from PAGES). */
 const PINS_KEY = "pacedmind.pins";
-/** The planner's pages the phone shows as its own screens (lists.jsx), by path. */
-const NATIVE = { "/inbox": "inbox", "/upcoming": "upcoming" };
+/** The planner's pages the phone shows as its own screens (lists.jsx, calendar.jsx, timeline.jsx), by path. */
+const NATIVE = { "/inbox": "inbox", "/upcoming": "upcoming", "/calendar": "calendar", "/timeline": "timeline" };
+/** How far the page underneath moves back while another slides over it, as a share of the width. */
+const BEHIND = 0.28;
 
 /**
  * The app: native screens first, like a chat app. Home (today, what the agents wait for you about, a box to add a
@@ -41,7 +48,10 @@ function Companion() {
   const [tab, setTab] = useState("home");
   // Tabs stay loaded once opened, so switching back is instant and Agents keeps streaming.
   const [opened, setOpened] = useState(() => new Set(["home"]));
-  const [page, setPage] = useState(null);
+  // Pages opened over the tabs, each sliding in over the one before: { key, kind, url, title, task, progress }.
+  const [stack, setStack] = useState([]);
+  const page = stack.length > 0;
+  const blurTarget = useRef(null);
   const [pins, setPins] = useState([]);
   const [reloads, setReloads] = useState({});
   // A hidden view that loads one page of the planner after start, so the first page you open finds the web engine
@@ -54,7 +64,6 @@ function Companion() {
   const { ask } = useSheet();
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
-  const [slide] = useState(() => new Animated.Value(0));
   const [fade] = useState(() => new Animated.Value(1));
   const [opening, setOpening] = useState(true);
   const endOpening = useCallback(() => setOpening(false), []);
@@ -126,7 +135,7 @@ function Companion() {
   // Android's back: out of a tab to Home, then out of the app. Registered once, so the pages' own handlers (WebPage,
   // ListScreen, registered after it) go back in their page first; Agents' page goes back through its controls.
   const now = useRef({});
-  useEffect(() => { now.current = { signedOut, page, tab }; });
+  useEffect(() => { now.current = { signedOut, page, tab, stack }; });
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       const { signedOut: out, page: over, tab: current } = now.current;
@@ -143,18 +152,24 @@ function Companion() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function open(path, title) {
-    setPage({ url: `${origin}${path}`, list: NATIVE[path] ?? null, title, key: Date.now() });
-    slide.setValue(0);
-    Animated.timing(slide, { toValue: 1, duration: reduced ? 1 : 220, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  /** Opens a page over what's there: a task (`task`, a row from a list) or one of the planner's pages by path. */
+  function open(path, title, task) {
+    const progress = new Animated.Value(reduced ? 1 : 0);
+    const entry = { key: `${Date.now()}`, kind: task ? "task" : (NATIVE[path] ?? "web"), url: `${origin}${path}`, title, task, progress };
+    setStack((s) => [...s, entry]);
+    if (!reduced) Animated.spring(progress, { toValue: 1, ...SPRING }).start();
   }
 
   function closePage() {
-    Animated.timing(slide, { toValue: 0, duration: reduced ? 1 : 170, easing: Easing.in(Easing.cubic), useNativeDriver: true }).start(() => {
-      setPage(null);
-      // What you did there may have changed today.
-      refresh();
-    });
+    const top = now.current.stack?.at(-1);
+    if (!top || top.closing) return;
+    top.closing = true;
+    Animated.spring(top.progress, { toValue: 0, ...SPRING, overshootClamping: true, restDisplacementThreshold: 0.02, restSpeedThreshold: 0.2 })
+      .start(() => {
+        setStack((s) => s.filter((e) => e !== top));
+        // What you did there may have changed today.
+        refresh();
+      });
   }
 
   function select(id) {
@@ -169,7 +184,7 @@ function Companion() {
     setOpened((set) => (set.has(id) ? set : new Set(set).add(id)));
     setTab(id);
     fade.setValue(reduced ? 1 : 0);
-    Animated.timing(fade, { toValue: 1, duration: 130, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+    Animated.timing(fade, { toValue: 1, duration: 240, easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: true }).start();
   }
 
   function hold(p) {
@@ -192,7 +207,7 @@ function Companion() {
     const { reload, switchComputer, forget, host } = execute.current;
     if (!reload) return;
     ask({
-      title: "Agents",
+      title: "Execute",
       message: `Using ${host}`,
       actions: [
         { text: "Reload", primary: true, onPress: reload },
@@ -218,56 +233,81 @@ function Companion() {
   const pinned = pins.map((id) => PAGES.find((p) => p.id === id)).filter(Boolean);
   const tabs = [
     { id: "home", label: "Home", icon: ICON.home },
-    { id: "agents", label: "Agents", icon: ICON.terminal },
+    { id: "agents", label: "Execute", icon: ICON.terminal },
     ...pinned.map((p) => ({ id: p.id, label: p.label, icon: p.icon })),
     { id: "more", label: "More", icon: ICON.grid },
   ];
-  const shown = (id) => [styles.content, tab !== id && styles.hidden, tab === id && { opacity: fade }];
+  const shown = (id) => [styles.content, tab !== id && styles.hidden, tab === id && {
+    opacity: fade, transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }],
+  }];
+  // The page under the one at `i` moves back and darkens as it slides in.
+  const behind = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, -width * BEHIND] });
+  const shade = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] });
+  const screen = (kind, { title, url, key, task, active, reload = 0, onClose }) => {
+    const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload, onClose };
+    if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={(path, name) => open(path, name)} onChanged={refresh} />;
+    if (kind === "calendar") return <CalendarScreen {...common} />;
+    if (kind === "timeline") return <TimelineScreen {...common} />;
+    if (kind !== "web") return <ListScreen which={kind} title={title} {...common} />;
+    return <WebPage key={key} origin={origin} url={url} title={title} onClose={onClose} active={active} />;
+  };
 
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar style="light" />
+      {/* Inside the safe area's padding: an absolute child of the SafeAreaView itself would start under the camera. */}
       <View style={styles.content}>
-        <Animated.View style={shown("home")}>
-          <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} scroll={scroll} />
+        <Animated.View style={[styles.content, page && { transform: [{ translateX: behind(0) }] }]}>
+          <BlurTargetView ref={blurTarget} style={styles.content}>
+            <Animated.View style={shown("home")}>
+              <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll} />
+            </Animated.View>
+            {opened.has("agents") && <Animated.View style={[shown("agents"), styles.aboveTabs]}>
+              <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} active={tab === "agents" && !page} />
+            </Animated.View>}
+            {pinned.filter((p) => opened.has(p.id)).map((p) => {
+              const kind = NATIVE[p.path] ?? "web";
+              return (
+                <Animated.View key={p.id} style={[shown(p.id), kind === "web" && styles.aboveTabs]}>
+                  {screen(kind, { title: p.label, url: `${origin}${p.path}`, key: reloads[p.id] ?? 0, reload: reloads[p.id] ?? 0, active: tab === p.id && !page })}
+                </Animated.View>
+              );
+            })}
+            {opened.has("more") && <Animated.View style={shown("more")}>
+              <More inbox={home?.inbox ?? 0} pins={pins} onOpen={open} onHold={hold} />
+            </Animated.View>}
+          </BlurTargetView>
+          {/* Frosted glass: what scrolls under the tab bar shows through it, blurred. */}
+          <View style={styles.tabBar} accessibilityRole="tablist">
+            <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
+            <View style={styles.tabTint} />
+            {tabs.map(({ id, label, icon }) => {
+              const selected = tab === id;
+              const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
+              return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
+                onPress={() => select(id)} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
+                android_ripple={{ color: COLOR.ctl, borderless: true, radius: 32 }} style={styles.tab}>
+                <View>
+                  <Icon d={icon} size={23} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2.1 : 1.8} />
+                  {count > 0 && <View style={styles.badge} />}
+                </View>
+                <Text numberOfLines={1} style={[styles.tabLabel, selected && styles.tabLabelOn]}>{label}</Text>
+              </Pressable>;
+            })}
+          </View>
+          {page && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade(0) }]} />}
         </Animated.View>
-        {opened.has("agents") && <Animated.View style={shown("agents")}>
-          <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} active={tab === "agents" && !page} />
-        </Animated.View>}
-        {pinned.filter((p) => opened.has(p.id)).map((p) => (
-          <Animated.View key={p.id} style={shown(p.id)}>
-            {NATIVE[p.path]
-              ? <ListScreen which={NATIVE[p.path]} title={p.label} origin={origin} api={api} onOpen={open} onSignedOut={signOut}
-                reload={reloads[p.id] ?? 0} active={tab === p.id && !page} />
-              : <WebPage key={reloads[p.id] ?? 0} origin={origin} url={`${origin}${p.path}`} title={p.label} active={tab === p.id && !page} />}
-          </Animated.View>
-        ))}
-        {opened.has("more") && <Animated.View style={shown("more")}>
-          <More inbox={home?.inbox ?? 0} pins={pins} onOpen={open} onHold={hold} />
-        </Animated.View>}
-        <View style={styles.tabs} accessibilityRole="tablist">
-          {tabs.map(({ id, label, icon }) => {
-            const selected = tab === id;
-            const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
-            return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
-              onPress={() => select(id)} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
-              android_ripple={{ color: COLOR.ctl, borderless: true, radius: 32 }} style={styles.tab}>
-              <View>
-                <Icon d={icon} size={23} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2.1 : 1.8} />
-                {count > 0 && <View style={styles.badge} />}
-              </View>
-              <Text numberOfLines={1} style={[styles.tabLabel, selected && styles.tabLabelOn]}>{label}</Text>
-            </Pressable>;
-          })}
-        </View>
-        {/* Inside the safe area's padding: an absolute child of the SafeAreaView itself would start under the camera. */}
-        {page && <Animated.View style={[StyleSheet.absoluteFill, styles.page, {
-          transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [width, 0] }) }],
-        }]}>
-          {page.list
-            ? <ListScreen which={page.list} title={page.title} origin={origin} api={api} onOpen={open} onClose={closePage} onSignedOut={signOut} />
-            : <WebPage key={page.key} origin={origin} url={page.url} title={page.title} onClose={closePage} />}
-        </Animated.View>}
+        {stack.map((entry, i) => {
+          const top = i === stack.length - 1;
+          const x = entry.progress.interpolate({ inputRange: [0, 1], outputRange: [width, 0] });
+          return (
+            <Animated.View key={entry.key} pointerEvents={top && !entry.closing ? "auto" : "none"}
+              style={[StyleSheet.absoluteFill, styles.page, { transform: [{ translateX: top ? x : Animated.add(x, behind(i + 1)) }] }]}>
+              {screen(entry.kind, { ...entry, active: top, onClose: closePage })}
+              {!top && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade(i + 1) }]} />}
+            </Animated.View>
+          );
+        })}
       </View>
       {warm && <View pointerEvents="none" style={styles.warm} importantForAccessibility="no-hide-descendants">
         <WebView {...HARDENED} source={{ uri: `${origin}/today` }} style={styles.warmView}
@@ -280,16 +320,20 @@ function Companion() {
 }
 
 export default function App() {
-  return <SafeAreaProvider><SheetProvider><Companion /></SheetProvider></SafeAreaProvider>;
+  return <SafeAreaProvider><SheetProvider><ExecuteProvider api={api}><Companion /></ExecuteProvider></SheetProvider></SafeAreaProvider>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
   content: { flex: 1 },
   hidden: { display: "none" },
-  page: { backgroundColor: COLOR.bg },
-  tabs: { flexDirection: "row", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLOR.line2, backgroundColor: COLOR.bg },
-  tab: { flex: 1, height: 60, alignItems: "center", justifyContent: "center", gap: 3 },
+  page: { backgroundColor: COLOR.bg, elevation: 24, shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: -4, height: 0 } },
+  shade: { backgroundColor: "#000" },
+  // A view that can't scroll under the glass (a web page) stops above it.
+  aboveTabs: { paddingBottom: TAB_H },
+  tabBar: { position: "absolute", left: 0, right: 0, bottom: 0, height: TAB_H, flexDirection: "row", overflow: "hidden", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.07)" },
+  tabTint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(1,1,1,0.58)" },
+  tab: { flex: 1, height: TAB_H, alignItems: "center", justifyContent: "center", gap: 3 },
   tabLabel: { color: COLOR.mut2, fontSize: 11.5, fontWeight: "500" },
   tabLabelOn: { color: COLOR.strong },
   badge: { position: "absolute", top: -2, right: -4, width: 9, height: 9, borderRadius: 5, backgroundColor: COLOR.accent, borderWidth: 1.5, borderColor: COLOR.bg },

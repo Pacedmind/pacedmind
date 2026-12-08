@@ -1,5 +1,5 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { COLOR, ICON, Icon } from "./theme";
+import { COLOR, ICON, Icon, TAB_H } from "./theme";
 
 /** The planner's pages, as tiles. Up to two can be pinned to the tab bar. */
 export const PAGES = [
@@ -43,7 +43,7 @@ export function More({ inbox, pins, onOpen, onHold }) {
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 28, paddingBottom: 24 },
+  scroll: { paddingHorizontal: 16, paddingTop: 28, paddingBottom: TAB_H + 24 },
   heading: { color: COLOR.strong, fontSize: 30, fontWeight: "600", letterSpacing: -0.3, marginBottom: 20, marginLeft: 4 },
   grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12 },
   tile: { width: "48.5%", height: 104, borderRadius: 18, backgroundColor: COLOR.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.line2, padding: 14, justifyContent: "space-between", overflow: "hidden" },

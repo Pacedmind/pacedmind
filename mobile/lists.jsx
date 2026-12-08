@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TYPE } from "./theme";
+import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TAB_H, TYPE } from "./theme";
 import { EventRow, Section, TaskRow, dayTitle, markDone } from "./tasks";
 import { useSheet } from "./sheet";
 import { styles as web } from "./web";
@@ -94,7 +94,7 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
             <Section key={s.id} first={i === 0} title={s.title ? dayTitle(s.title, today) : null} count={s.title ? s.tasks.filter((t) => !t.done).length : 0}>
               {s.events.map((e, j) => <EventRow key={e.id} event={e} last={!s.tasks.length && j === s.events.length - 1} />)}
               {s.tasks.map((t, j) => <TaskRow key={t.id} task={t} last={j === s.tasks.length - 1}
-                onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key)} />)}
+                onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />)}
             </Section>
           );
           return stagger ? <FadeIn key={s.id} delay={Math.min(i, 6) * 45}>{body}</FadeIn> : body;
@@ -109,7 +109,7 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 32 },
+  scroll: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: TAB_H + 32 },
   heading: { color: COLOR.strong, fontSize: TYPE.title, fontWeight: "700", letterSpacing: -0.4, marginLeft: 4 },
   summary: { color: COLOR.mut, fontSize: 16, marginTop: 6, marginLeft: 4 },
   stale: { color: COLOR.mut2, fontSize: TYPE.small, marginTop: 10, marginLeft: 4 },

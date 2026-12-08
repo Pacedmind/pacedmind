@@ -1,12 +1,16 @@
 import "server-only";
 import * as repo from "./repo";
 import { guardAction } from "./guard";
-import { MODE, readAuthState } from "./supabase";
-import { codeFreshUntil } from "./step-up";
+import { MODE, readAuthState, supabase } from "./supabase";
+import { STEP_UP_REFUSED, codeFreshUntil, refusedStepUp, verifyCode } from "./step-up";
+import { usesCloud } from "./scope";
+import { computerAccessProblem } from "./computer-access";
+import { offeredDevice } from "./devices";
 import { isOpen } from "./views";
 import { projectColor } from "@/lib/colors";
-import { attentionOf, attentionWords, dateOnly, todayStr } from "@/lib/dates";
-import { LIVE_STATUSES, isLiveSession, taskHref, type Area, type Project, type Session, type Task } from "@/lib/types";
+import { attentionOf, attentionWords, dateOnly, parseLocal, timeOf, todayStr } from "@/lib/dates";
+import { AGENT_LABEL, LIVE_STATUSES, agentOf, deviceOnline, isLiveSession, taskHref, type AgentId, type Area, type Device, type Project, type Session, type Task } from "@/lib/types";
+import { modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
 
 /**
  * The mobile app's native screens (mobile/): a few small JSON answers instead of the planner's pages. The phone's
@@ -28,6 +32,7 @@ export interface MobileTask {
   project: string | null;
   color: string | null;
   agent: Task["agent"];
+  doer: AgentId | "human";
   /** The planner page that opens its details (taskHref). */
   href: string;
 }
@@ -38,6 +43,8 @@ export function mobileTask(t: Task, projects: Map<string, Project>, areas: Area[
   return {
     id: t.id, key: t.key, title: t.title, done: t.status === "done", priority: t.priority, due: t.dueDate, planned: t.plannedDate,
     plannedTime: t.plannedTime, project: p?.name ?? area?.name ?? null, color: p ? projectColor(p, areas) : (area?.color ?? null), agent: t.agent,
+    // Who does it, the project's default resolved: "claude", "codex" or "human".
+    doer: agentOf(t, p?.agent) ?? "human",
     href: taskHref(t),
   };
 }
@@ -74,7 +81,9 @@ export async function mobileHome(marks: [string, number][] = []) {
   const overdue = tasks.filter((t) => isOpen(t) && t.dueDate && dateOnly(t.dueDate) < today).sort((a, b) => a.dueDate!.localeCompare(b.dueDate!));
   const due = tasks.filter((t) => t.dueDate && dateOnly(t.dueDate) === today && (isOpen(t) || (t.completedAt && dateOnly(t.completedAt) === today))).sort(urgency);
   const planned = tasks.filter((t) => isOpen(t) && t.plannedDate === today && !overdue.includes(t) && !due.includes(t)).sort(urgency);
-  const view = (list: Task[]) => list.map((t) => mobileTask(t, byProject, areas));
+  // A task an agent is at (a running session) is out of your cards until it hands back.
+  const busy = new Set(live.map((s) => s.taskId));
+  const view = (list: Task[]) => list.map((t) => ({ ...mobileTask(t, byProject, areas), running: busy.has(t.id) }));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
   const about = (s: Session) => {
@@ -148,6 +157,254 @@ export async function mobileList(which: string) {
     if (list.length || events.length) sections.push({ id: day, title: day, tasks: list.map((t) => mobileTask(t, byProject, areas)), events });
   }
   return { id: "upcoming", title: "Upcoming", sections };
+}
+
+/**
+ * A task's details as the phone shows them: what it's about for you (notes, sub-tasks, when, where), with what's
+ * there for its agent (done-when items, what it needs, its latest session) kept apart for the phone to fold away.
+ * Null for a task that doesn't exist or is hidden (its area or project put aside), as the planner's pages do.
+ */
+export async function mobileTaskDetail(id: number) {
+  const [task, projects, areas] = await Promise.all([repo.getTask(id), repo.listProjects(), repo.listAreas()]);
+  if (!task) return null;
+  const byProject = new Map(projects.map((p) => [p.id, p]));
+  const project = task.projectId ? byProject.get(task.projectId) : undefined;
+  if (task.projectId && !project) return null;
+  if (task.areaId && !areas.some((a) => a.id === task.areaId)) return null;
+  const sessions = await repo.listSessions({ taskId: id });
+  const latest = sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+  return {
+    ...mobileTask(task, byProject, areas),
+    description: task.description,
+    estimateMin: task.estimateMin,
+    repeat: task.repeat,
+    labels: task.labels,
+    subtasks: [...task.subtasks].sort((a, b) => a.sort - b.sort).map((s) => ({ id: s.id, title: s.title, done: s.done })),
+    forAgent: {
+      // Who does it: null for your own task.
+      agent: agentOf(task, project?.agent),
+      doneWhen: task.doneWhen,
+      needs: task.needs,
+      session: latest
+        ? { status: latest.status, agent: latest.agent, startedAt: latest.startedAt, finishedAt: latest.finishedAt, href: `/sessions?s=${encodeURIComponent(latest.id)}` }
+        : null,
+    },
+  };
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Calendar on the phone: `count` days from `from` ("YYYY-MM-DD"), each with its calendar and the tasks planned or due
+ * then (open ones, and those done that day), days without either included, for a week strip and a day's agenda.
+ */
+export async function mobileDays(from: string, count: number) {
+  if (!DATE.test(from) || !Number.isInteger(count) || count < 1 || count > 42) return null;
+  const to = plusDays(from, count - 1);
+  const [tasks, projects, areas, schedule] = await Promise.all([repo.listTasks(), repo.listProjects(), repo.listAreas(), repo.occurrences(from, to)]);
+  const byProject = new Map(projects.map((p) => [p.id, p]));
+  const days = [];
+  for (let i = 0; i < count; i++) {
+    const day = plusDays(from, i);
+    const on = (t: Task) => (t.dueDate && dateOnly(t.dueDate) === day) || t.plannedDate === day;
+    const list = tasks.filter((t) => on(t) && (isOpen(t) || (t.completedAt && dateOnly(t.completedAt) === day)))
+      .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")
+        || (a.plannedTime ?? timeOf(a.dueDate ?? "") ?? "99").localeCompare(b.plannedTime ?? timeOf(b.dueDate ?? "") ?? "99")
+        || (a.priority || 5) - (b.priority || 5));
+    const events = schedule.filter((e) => e.start.slice(0, 10) === day)
+      .map((e) => ({ id: `${e.eventId}-${e.start}`, title: e.title, start: e.start, end: e.end, done: e.done }));
+    days.push({ date: day, tasks: list.map((t) => mobileTask(t, byProject, areas)), events });
+  }
+  return { from, today: todayStr(), days };
+}
+
+const TIMELINE_WEEKS = 8;
+
+/**
+ * Timeline on the phone: the next eight weeks from this week's Monday, read top to bottom. Each week has the
+ * projects due to land then (their target date) and the dated tasks (planned or due); before them, what's overdue,
+ * and the projects under way with how far along they are.
+ */
+export async function mobileTimeline() {
+  const today = todayStr();
+  const weekday = (parseLocal(today).getDay() + 6) % 7;
+  const monday = plusDays(today, -weekday);
+  const end = plusDays(monday, TIMELINE_WEEKS * 7 - 1);
+  const [tasks, projects, areas] = await Promise.all([repo.listTasks(), repo.listProjects(), repo.listAreas()]);
+  const byProject = new Map(projects.map((p) => [p.id, p]));
+  const when = (t: Task) => t.plannedDate ?? (t.dueDate ? dateOnly(t.dueDate) : null);
+  const open = tasks.filter(isOpen);
+  const project = (p: Project) => {
+    const own = tasks.filter((t) => t.projectId === p.id);
+    return { id: p.id, name: p.name, color: projectColor(p, areas), target: p.targetDate, done: own.filter((t) => t.status === "done").length, total: own.length };
+  };
+  const weeks = [];
+  for (let w = 0; w < TIMELINE_WEEKS; w++) {
+    const start = plusDays(monday, w * 7);
+    const last = plusDays(start, 6);
+    const inWeek = (d: string | null) => !!d && d >= start && d <= last && d >= today;
+    weeks.push({
+      start,
+      projects: projects.filter((p) => p.targetDate && inWeek(dateOnly(p.targetDate))).map(project),
+      tasks: open.filter((t) => inWeek(when(t)))
+        .sort((a, b) => when(a)!.localeCompare(when(b)!) || (a.plannedTime ?? "").localeCompare(b.plannedTime ?? ""))
+        .map((t) => mobileTask(t, byProject, areas)),
+    });
+  }
+  const dated = (p: Project) => p.targetDate && dateOnly(p.targetDate) <= end;
+  return {
+    today,
+    overdue: open.filter((t) => t.dueDate && dateOnly(t.dueDate) < today).length,
+    underway: projects.filter((p) => open.some((t) => t.projectId === p.id) && (dated(p) || tasks.some((t) => t.projectId === p.id && t.status === "done")))
+      .map(project).sort((a, b) => (a.target ?? "9999").localeCompare(b.target ?? "9999")).slice(0, 8),
+    weeks,
+  };
+}
+
+/**
+ * Puts a task off to tomorrow from the phone (Home's left swipe): the dates that put it on today's list move a day past
+ * today, a due date passed or today (keeping its time) and a planned day passed or today. Other dates stay.
+ */
+export async function mobileTomorrow(id: number): Promise<{ ok: true; tomorrow: string } | null> {
+  const task = await repo.getTask(id);
+  if (!task || !isOpen(task)) return null;
+  const today = todayStr();
+  const tomorrow = plusDays(today, 1);
+  const time = task.dueDate ? timeOf(task.dueDate) : null;
+  const patch: Parameters<typeof repo.updateTask>[1] = {};
+  if (task.dueDate && dateOnly(task.dueDate) <= today) patch.dueDate = time ? `${tomorrow}T${time}` : tomorrow;
+  if (!task.plannedDate || task.plannedDate <= today) patch.plannedDate = tomorrow;
+  await repo.updateTask(id, patch);
+  return { ok: true, tomorrow };
+}
+
+export type MobileStart =
+  | { ok: true; message: string }
+  | { ok: false; error: string; needCode?: boolean; needAgent?: boolean };
+
+/** The models a computer's agent runs with there: Execute's where Execute runs its sessions, else its CLI's. */
+const modelsOn = (d: Device, agent: AgentId) => {
+  const tools = d.agents[agent];
+  const catalog = tools?.execute?.available ? tools.execute : tools?.models;
+  return catalog?.available ? catalog.models : null;
+};
+
+/** The account's computers a session can be asked of: signed in, one entry per computer (its latest sign-in). */
+function computersOf(devices: Device[]) {
+  const latest = new Map<string, Device>();
+  for (const d of devices) {
+    if (d.revokedAt) continue;
+    const key = `${d.name}\u0000${d.platform}`;
+    const seen = latest.get(key);
+    if (!seen || (d.lastSeenAt ?? "") > (seen.lastSeenAt ?? "")) latest.set(key, d);
+  }
+  return [...latest.values()];
+}
+
+/**
+ * What the phone's Execute sheet offers for a task: your computers (online first) with each one's agents and their
+ * models and thinking levels, and what it would pick (the task's or project's computer, else one whose agent has what
+ * the task needs, else the account's default; the task's own model settings, else the agent's default). A task or
+ * project pinned to a computer offers only that one.
+ */
+export async function mobileRunOptions(id: number) {
+  const task = await repo.getTask(id);
+  if (!task || !isOpen(task)) return null;
+  const project = task.projectId ? await repo.getProject(task.projectId) : null;
+  const all = await repo.listDevices();
+  const agent = task.modelSettings?.agent ?? agentOf(task, project?.agent) ?? "claude";
+  const { deviceId, pinned } = offeredDevice(task, project, all, agent);
+  const computers = computersOf(all).filter((d) => !pinned || d.id === deviceId)
+    .sort((a, b) => Number(deviceOnline(b)) - Number(deviceOnline(a)) || Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+  return {
+    task: { id: task.id, key: task.key, title: task.title },
+    pinned,
+    chosen: {
+      deviceId: computers.some((d) => d.id === deviceId) ? deviceId : computers[0]?.id ?? null,
+      agent,
+      model: task.modelSettings?.agent === agent ? task.modelSettings.model : null,
+      effort: task.modelSettings?.agent === agent ? task.modelSettings.effort : null,
+    },
+    computers: computers.map((d) => ({
+      id: d.id, name: d.name, platform: d.platform, online: deviceOnline(d), takes: d.remoteStart !== "off",
+      // Whether it starts at once or asks you there first, and whether it wants a current two-factor code.
+      starts: d.remoteStart === "auto", code: !!d.remoteCode,
+      agents: Object.fromEntries((["claude", "codex"] as const).map((a) => {
+        const tools = d.agents[a];
+        const models = modelsOn(d, a);
+        return [a, {
+          has: !!(tools?.cli || tools?.app || tools?.execute?.available),
+          models: models?.map((m) => ({ id: m.id, name: m.name, efforts: m.efforts })) ?? [],
+        }];
+      })),
+    })),
+  };
+}
+
+export interface MobileRun { agent: AgentId | null; deviceId: string | null; model: string | null; effort: string | null }
+
+/**
+ * Hands a task to an agent on one of your computers, from the phone (Home's swipe up, the task's Execute): a launch
+ * request of kind `start`, as the web app's Run on a computer sends (requestSessionAction in src/app/actions.ts), to the
+ * computer the phone picked (else the one it would offer, mobileRunOptions), with the agent, model and thinking level
+ * picked there, which the task keeps (its agent and model settings, as start_session saves them). Needs a current
+ * two-factor code unless that computer takes requests without one: `code`, or one entered in this sign-in in the last
+ * four minutes.
+ */
+export async function mobileStart(id: number, run: MobileRun, code: string): Promise<MobileStart> {
+  if (!(await usesCloud())) return { ok: false, error: "Sign in to PacedMind Cloud to use your computers." };
+  const access = await computerAccessProblem();
+  if (access) return { ok: false, error: access };
+  const task = await repo.getTask(id);
+  if (!task || !isOpen(task)) return { ok: false, error: "That task isn't open anymore." };
+  const project = task.projectId ? await repo.getProject(task.projectId) : null;
+  const own = agentOf(task, project?.agent);
+  const agent = run.agent ?? own;
+  const wanted = run.agent;
+  if (!agent) return { ok: false, needAgent: true, error: `${task.key} is yours. Pick the agent that does it.` };
+  if ((await repo.listSessions({ taskId: id, status: LIVE_STATUSES })).length) return { ok: false, error: `${task.key} already has a running session.` };
+  const devices = computersOf(await repo.listDevices());
+  const offered = offeredDevice(task, project, devices, agent);
+  if (offered.pinned && run.deviceId && run.deviceId !== offered.deviceId) {
+    return { ok: false, error: `${task.key} runs only on its own computer. Change that in its details on the computer.` };
+  }
+  const device = devices.find((d) => d.id === (run.deviceId ?? offered.deviceId));
+  if (!device) return { ok: false, error: "No computer to send it to. Sign in to PacedMind on one, and make it the default in Settings → Computers." };
+  if (device.remoteStart === "off") return { ok: false, error: `${device.name} doesn't take sessions from elsewhere. Change that in its Settings.` };
+  // The model and thinking level, checked against what that computer said its agent has (left out: the agent's default).
+  let settings: ModelSelection | null = null;
+  if (run.model) {
+    const models = modelsOn(device, agent);
+    const m = models?.find((x) => x.id === run.model);
+    if (models && !m) return { ok: false, error: `${AGENT_LABEL[agent]} on ${device.name} has no model ${run.model}.` };
+    const effort = run.effort && (!m || m.efforts.includes(run.effort)) ? run.effort : null;
+    settings = modelSelectionOf({ agent, model: run.model, effort, speed: null });
+    if (!settings) return { ok: false, error: "That model's name can't be used. Pick it again." };
+  }
+  const given = !!code.trim();
+  if (device.remoteCode || given) {
+    if (given) {
+      const wrong = await verifyCode(await supabase(), code);
+      if (wrong) return { ok: false, error: wrong, needCode: true };
+    } else {
+      const until = codeFreshUntil(await readAuthState());
+      if (!until || until <= Date.now()) return { ok: false, error: "Enter a current two-factor code.", needCode: true };
+    }
+  }
+  if (wanted && own !== wanted) await repo.updateTask(id, { agent: wanted });
+  if (JSON.stringify(settings) !== JSON.stringify(task.modelSettings ?? null)) await repo.updateTask(id, { modelSettings: settings });
+  try {
+    await repo.createLaunchRequest({ deviceId: device.id, taskId: id, agent, via: "web", kind: "start", surface: null });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!refusedStepUp(message)) return { ok: false, error: message };
+    return { ok: false, needCode: true, error: given ? STEP_UP_REFUSED : `${device.name} asks for a two-factor code now. Enter a current one.` };
+  }
+  // A session in the agent's cloud always waits for you there, whatever the computer's setting.
+  const asks = device.remoteStart !== "auto" || task.runIn === "cloud";
+  const away = deviceOnline(device) ? "" : " It hasn't been online lately; the request waits there for 10 minutes.";
+  const who = AGENT_LABEL[agent];
+  return { ok: true, message: `Sent to ${who} on ${device.name}: ${asks ? "allow it there to start" : "it starts within seconds"}.${away}` };
 }
 
 /**
