@@ -1,6 +1,6 @@
 # OpenAI: the plugin directory (ChatGPT and Codex)
 
-One submission puts PacedMind in the plugin directory that ChatGPT and Codex share: the remote MCP server and the six skills, as a ZIP. Guide: [Upload and submit your plugin](https://developers.openai.com/plugins/deploy/submission); rules: [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) and [submission errors](https://developers.openai.com/plugins/deploy/submission-errors). Checked on 7 October 2026.
+One submission puts PacedMind in the plugin directory that ChatGPT and Codex share: the remote MCP server and the seven skills, as a ZIP. Guide: [Upload and submit your plugin](https://developers.openai.com/plugins/deploy/submission); rules: [plugin guidelines](https://developers.openai.com/plugins/plugin-guidelines) and [submission errors](https://developers.openai.com/plugins/deploy/submission-errors). Checked on 7 October 2026.
 
 ## What's ready
 

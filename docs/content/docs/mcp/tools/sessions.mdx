@@ -1,6 +1,6 @@
 ---
 title: Sessions
-description: "Reference for the session tools: list_sessions, start_session, close_session and request_changes, and the protocol agents follow on a task: get_next_task, start_task, attach_image, report_progress, ask_user and finish_task."
+description: "Reference for the session tools: list_sessions, get_session, wait_for_session, start_session, continue_session, stop_session, move_session, answer_question, close_session and request_changes, and the protocol agents follow on a task: get_next_task, start_task, attach_image, report_progress, ask_user and finish_task."
 ---
 
 ## `list_sessions`
@@ -9,9 +9,12 @@ description: "Reference for the session tools: list_sessions, start_session, clo
 
 Agent sessions, newest first. Each line shows the session id, the task, the agent and where it runs, the state, the time and the session's note. For an agent's hand-back, the note is the report's summary; the line also says *handed back partial* or *handed back blocked* when the report does, and ends with counts from the report: the **Done when** items met and not answered, the images and the questions. A session whose agent reported what it used ends with it, such as *used 262k tokens · 1 min working*. See [What it used](/agents/lifecycle#what-it-used).
 
+A session that is starting or running ends with what it does now, after *now:*: what it waits for the user about, such as *waits for you (asks your permission):* and the event that says so, else its latest event, after *latest:*. For a session in an Execute thread on this computer, it adds what the thread does: *Execute thread …:* and *the agent is at work*, *waits for your answer in Execute*, *paused at the usage limit*, *failed:* and the error, *its turn ended* or *the thread is gone*. Such a session runs *in Execute on DESKTOP-1* where a terminal session says *in a terminal on DESKTOP-1*. See [Sessions in Execute](/agents/start-and-manage#sessions-in-execute).
+
 ```text
 Session 3f2a9c1b · DEV-21 MCP server skeleton · Claude Code in a terminal on DESKTOP-1 · finished, waiting for the user's review · 2026-09-24 13:53:07 · MCP endpoint added at /api/mcp. Tests pass. (2 of 3 Done when items met · 1 question)
 Session 9c0d1e2f · DEV-22 Start sessions from the app · Claude Code in a terminal on DESKTOP-1 · finished, waiting for the user's review · 2026-09-25 10:12:40 · handed back partial · The terminal opens in the project folder; the task doesn't show the running session yet. (1 of 3 Done when items met · 1 not answered)
+Session 7c4e2b9a · DEV-23 Session tracking over MCP · Claude Code in Execute on DESKTOP-1 · running · 2026-09-25 10:40:12 · now: latest: Claude Code read the task over MCP · Execute thread 5b0f3e7d-2a61-4c8e-9d13-6f2b8a4c0e57: the agent is at work
 ```
 
 | Parameter | Type | Description |
@@ -23,30 +26,98 @@ Session 9c0d1e2f · DEV-22 Start sessions from the app · Claude Code in a termi
 
 The states read: *starting*, *running*, *finished, waiting for the user's review*, *reviewed and done*, *closed* and *failed*.
 
+## `get_session`
+
+**Read-only. Allowed without asking.**
+
+One agent session in detail: its line from `list_sessions`, the folder it works in (*Folder:*), the model its agent said it runs as when it checked in (*Model:*), the questions and permission requests waiting for the user's answer (*Waiting for the user's answer:*), its history, one event per line with its time and kind, the latest last, and its latest report, laid out as in [`get_task`](/mcp/tools/tasks#get_task).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `session` | string | yes | The session id, from `list_sessions` or `start_session`. |
+| `events` | number | no | How many of its latest events to show, 1 to 100. Default 25. |
+
+A longer history says how much of it shows, such as *History (latest 25 of 31):*. For example:
+
+```text
+Session 7c4e2b9a · DEV-23 Session tracking over MCP · Claude Code in Execute on DESKTOP-1 · running · 2026-09-25 10:40:12 · now: waits for you (has a question): Claude Code asks you: Should a closed session keep its usage? · Execute thread 5b0f3e7d-2a61-4c8e-9d13-6f2b8a4c0e57: the agent is at work
+Folder: C:\code\app
+Model: Claude Code says it runs as claude-opus-5-5, with the MCP servers github, playwright
+
+Waiting for the user's answer:
+- question: Should a closed session keep its usage?
+
+History:
+2026-09-25 10:40 · started · Started Claude Code (Claude Opus 5.5 · thinking high) in Execute on DESKTOP-1: an agent asked over this computer's MCP server, as this computer allows. Waiting for the agent to check in.
+2026-09-25 10:41 · environment · Claude Code says it runs as claude-opus-5-5, with the MCP servers github, playwright
+2026-09-25 10:41 · picked_up · Claude Code read the task over MCP
+2026-09-25 10:52 · question · Claude Code asks you: Should a closed session keep its usage?
+```
+
 ## `start_session`
 
 **Starts an agent on one of the user's computers or in its cloud. Agents ask the user first.**
 
-Asks to start Claude Code or Codex working on a task, in the task's folder, the same way as **Start with Claude Code** in the app: where the task runs, unless `where` says otherwise. See [Start, resume and close sessions](/agents/start-and-manage#where-a-session-runs). Nothing starts without the user's say: on this computer they allow it in PacedMind, and another computer does what its own settings say.
+Starts Claude Code or Codex working on a task, in the task's folder, where the task runs unless `where` says otherwise. See [Start, resume and close sessions](/agents/start-and-manage#where-a-session-runs). On this computer, its **Your agents** setting decides: the session starts right away, waits for the user to allow it in PacedMind, or is refused. Another computer does what its own settings say.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `task` | string | yes | The task key. |
 | `agent` | `claude` or `codex` | no | Defaults to the task's agent, else the project's, else Claude Code. |
-| `where` | `terminal`, `desktop` or `cloud` | no | A terminal, the agent's desktop app (the first message is written there, and the user sends it), or the agent's cloud (Claude Code on the web, Codex cloud). |
+| `where` | `terminal`, `desktop` or `cloud` | no | A terminal (on a computer where Execute runs, a thread in Execute), the agent's desktop app (the first message is written there, and the user sends it), or the agent's cloud (Claude Code on the web, Codex cloud). |
 | `computer` | string | no | One of the user's computers, by its name or id from [`list_computers`](/mcp/tools/computers#list_computers). |
+| `model` | string | no | The model's id, as `list_computers` lists it for that computer and agent, or `default` for the agent's default. |
+| `effort` | string | no | The thinking level, one the model lists, such as `low`, `medium`, `high`, `xhigh` or `max`. |
+| `speed` | string | no | The speed, one the model lists, such as `standard` or `fast`. |
+| `on_limit` | `wait` or `tell` | no | What the session does when it stops at its agent's usage limit in Execute: `wait` goes on by itself once the limit resets; `tell`, the default, only tells the user. Saved on the task. See [When a session gets stuck](#when-a-session-gets-stuck). |
+| `on_stall` | `nudge` or `tell` | no | What happens when its turn in Execute ends without handing the task back: `nudge` reminds its agent once to go on; `tell`, the default, only tells the user. Saved on the task. |
+| `anyway` | boolean | no | Start even though the agent's usage limit on that computer is used up. |
 
 Refused when the task is the user's own (*DEV-22 is marked as the user's own task (human), so it never gets an agent session. Ask the user before changing that with update_task.*) or already has a running session (*DEV-22 already has a running session.*).
 
+The server's instructions ask agents to propose the computer, the agent, the model, the thinking level and the speed, fitted to the work, and to let the user confirm or change them before starting a session, unless the user's preferences or the conversation already settle them. Then they follow the session with `list_sessions` and `get_session`, and tell the user when it needs them.
+
+### Usage limits
+
+Before it starts or asks for a session, the tool looks at the agent's usage limits on that computer, as [`get_usage`](/mcp/tools/computers#get_usage) shows them. When a window is used up, it refuses, since the session would stop at once: *Claude Code's Weekly 100% used (resets Mon 28 Sep 09:00) on DESKTOP-1: a session would stop at its limit right away. Use another agent or computer with room (list_computers, get_usage), wait for the reset, or pass anyway (with on_limit wait it goes on by itself after the reset).* When a window is at least 90% used, or would run out within six hours at the pace it filled lately, the answer ends with a heads-up, such as *Heads-up: Claude Code on DESKTOP-1: Session 92% used (resets 13:00).*
+
+A computer that hasn't reported its limits isn't checked.
+
+### Who asked for it
+
+A session started at an agent's request shows that agent in PacedMind: a mark with its name next to the session in **Sessions** and in the task's details, and *Asked by* in the session's details. The name comes from the agent's MCP client: what it calls itself when it connects (such as *Claude Code*, *Codex* or *ChatGPT*), or, through PacedMind Cloud's server, the name it signed in with. An agent in Execute is *Execute*.
+
+### Model, thinking level and speed
+
+`model`, `effort` and `speed` are checked against the models of the agent where the session starts, and saved on the task, as its **Model** with **Thinking** and **Speed** in its details. Its sessions run with them wherever they start. Left out, the session runs with the task's own settings, else the agent's default; settings the task has for the other agent are dropped.
+
+| Where it starts | The models it's checked against |
+| --- | --- |
+| This computer, with Execute | Execute's own list. When Execute isn't running: *Execute isn't running on this computer, so Claude Code's models there can't be checked. Ask the user to open Execute once, or leave model, effort and speed out.* |
+| This computer, without Execute | The list the agent's command-line tool gives now. When it can't: *Couldn't read Claude Code's models on this computer (is its CLI installed and signed in?). Leave model, effort and speed out for its default.* |
+| Another computer | The list it last reported. When it hasn't reported one, the settings are saved unchecked, and that computer checks them when the session starts: the answer says *(not checked: Studio Mac hasn't reported its models; it checks them when the session starts)*. |
+
+`effort` and `speed` go with a model: without one, and without a model on the task, the tool asks for it (*Name the model too (list_computers lists each computer's models), or leave effort and speed out for the agent's defaults.*). A new `model` doesn't keep the task's earlier thinking level and speed. `default` alone clears the task's model settings. A choice that isn't on the list is refused with what is:
+
+* *Claude Code on this computer has no model claude-opus-9. Its models: claude-opus-5-5, claude-haiku-5-5.*
+* *Claude Opus 5.5 takes the thinking levels low, medium, high, xhigh, max, not extreme.*, or *… has no thinking levels to pick on this computer. Leave effort out.*
+* *Claude Opus 5.5 runs at the speeds standard, fast, not turbo.*, or *… has no speeds to pick on this computer. Leave speed out.*
+
+The agent's desktop app and its cloud pick their own model, so a model for them is refused: *In the Claude app the app picks the model. Leave model, effort and speed out, or use where terminal.* or *A session in Claude Code on the web runs with the model its cloud picks. Leave model, effort and speed out, or start it on a computer.* On a computer where Execute runs, a session in the desktop app runs in Execute too, so it takes a model.
+
 ### On this computer
 
-On the desktop app's server, the session goes to this computer unless `computer` names another one or the task runs on another computer (its **Computer**, or its project's). The request waits in PacedMind's window: a card, *Start a session on this computer?*, with the task, the agent and where it runs, and the folder, with **Refuse** and **Allow**, and a notification such as *Start DEV-22 with Claude Code · Terminal?*. Nothing starts until the user allows it, within 10 minutes. The tool returns:
+On the desktop app's server, the session goes to this computer unless `computer` names another one or the task runs on another computer (its **Computer**, or its project's). This computer's **Your agents** setting (**Settings → This computer → General**) decides what happens:
 
-```text
-Asked the user to allow DEV-22 with Claude Code (terminal): PacedMind shows the request in its window and a notification. It starts once they allow it (within 10 minutes). Tell the user to look at PacedMind; don't ask again.
-```
+| **Your agents** | What happens | The tool returns |
+| --- | --- | --- |
+| **Refuse** | Nothing starts. | *This computer refuses sessions agents ask for (Settings → This computer → General → Your agents). Tell the user; don't ask again.* |
+| **Ask me**, the default | The request waits in PacedMind's window: a card, *Start a session on this computer?*, with the task, the agent and where it runs, and the folder, with **Refuse** and **Allow**, and a notification such as *Start DEV-22 with Claude Code · Terminal?*. Nothing starts until the user allows it, within 10 minutes. | *Asked the user to allow DEV-22 with Claude Code (terminal): PacedMind shows the request in its window and a notification. It starts once they allow it (within 10 minutes). Tell the user to look at PacedMind; don't ask again.* |
+| **Start** | The session starts right away, except one in the agent's cloud, which waits for the user as with **Ask me**. | *Started DEV-22 in Execute (Claude Opus 5.5 · thinking high): session 3f2a9c1b. Its agent checks in with start_task and reports here; follow it with get_session 3f2a9c1b or list_sessions.* |
 
-For the cloud it adds *Cloud sessions can't report back to PacedMind; the user marks the task finished or done.* A task that can't run on this computer at all is refused: *DEV-22 can't run on this computer.* Once the user allows it, the start can still fail, for example when the computer lacks the agent's tool or app, or the folder can't be used; PacedMind's message says why. See [Start a session](/agents/start-and-manage#start-a-session).
+With **Ask me**, the answer names the model when the session has one (*Asked the user to allow DEV-22 with Claude Code with claude-opus-5-5 · thinking high (terminal): …*), and says *(in Execute)* in place of *(terminal)* on a computer where Execute runs. For the cloud it adds *Cloud sessions can't report back to PacedMind; the user marks the task finished or done.* A task that has no folder on this computer is refused: *DEV-22 can't run on this computer: it has no folder here. set_folder asks for one.* Once the user allows it, the start can still fail, for example when the computer lacks the agent's tool or app, or the folder can't be used; PacedMind's message says why. See [Start a session](/agents/start-and-manage#start-a-session).
+
+With **Start**, a computer where Execute runs starts the session as a new thread in Execute, as above; without Execute, it opens a terminal, and the answer starts with *Started DEV-22 in a new terminal*, followed by the model, when there is one, and the session id. A start that fails returns *DEV-22 didn't start:* and the reason. The session's history says why it started: *…: an agent asked over this computer's MCP server, as this computer allows*. See [Sessions in Execute](/agents/start-and-manage#sessions-in-execute).
 
 ### On another computer
 
@@ -61,9 +132,95 @@ The request is marked as an agent's, and asks for a new session only. An agent n
 | **Two-factor code** off, **From elsewhere**: **Ask me** | The request waits for the user in PacedMind on that computer, as the card above and a notification, for 10 minutes. | *Asked Studio Mac: Claude Code on DEV-22 waits for the user to allow it in PacedMind there (up to 10 minutes). Tell the user; don't ask again.* |
 | **Two-factor code** off, **From elsewhere**: **Start** | The computer starts the session as soon as it sees the request, except one in the agent's cloud, which waits for the user there. | *Studio Mac started Claude Code on DEV-22 (session 3f2a9c1b). It reports back here as it works.* |
 
-The tool waits a few seconds for the computer's answer. When the computer hasn't answered yet and would start the session: *Sent to Studio Mac, which starts Claude Code on DEV-22 as soon as it sees the request*, followed by *; it hasn't been online in the last few minutes, and the request waits there for 10 minutes* when it's offline. When the computer refused it or couldn't start it: *Studio Mac didn't start Claude Code on DEV-22:* and the reason.
+The tool waits a few seconds for the computer's answer. When the computer hasn't answered yet and would start the session: *Sent to Studio Mac, which starts Claude Code on DEV-22 as soon as it sees the request*, followed by *; it hasn't been online in the last few minutes, and the request waits there for 10 minutes* when it's offline. When the computer refused it or couldn't start it: *Studio Mac didn't start Claude Code on DEV-22:* and the reason. With model settings, the answer ends with them, such as *It runs with claude-opus-5-5 · thinking high.*
 
 A task that belongs to one computer goes only there: *DEV-22 runs on DESKTOP-1 only. Ask that one, or the user picks another computer in its details.* A session that a computer starts this way, without asking, says so in its history: *…: an agent's request from elsewhere, as this computer allows*. See [When an agent asks](/agents/start-and-manage#when-an-agent-asks).
+
+## `wait_for_session`
+
+**Read-only. Allowed without asking.**
+
+Waits until a session changes, and returns then: something new in its history (a question, a permission request, a usage limit, progress, a hand-back) or a new state. With nothing new by the end of `seconds`, it returns *No change in 40 s.*, the session's line from `list_sessions` and *Call wait_for_session again to keep waiting.* Agents follow the sessions they started with it, rather than calling `get_session` over and over.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `session` | string | yes | The session id, from `list_sessions` or `start_session`. |
+| `seconds` | number | no | How long to wait at most, 5 to 50. Default 40. |
+
+```text
+Session 7c4e2b9a · DEV-23 Session tracking over MCP · Claude Code in Execute on DESKTOP-1 · running · 2026-09-25 10:40:12 · now: waits for you (has a question): Claude Code asks you: Should a closed session keep its usage?
+New:
+2026-09-25 10:52 · question · Claude Code asks you: Should a closed session keep its usage?
+```
+
+## `continue_session`
+
+**Sends an agent's session back to work on the user's computer. Agents ask the user first.**
+
+Has a running session in an Execute thread go on, with what `message` says if anything:
+
+* one paused at its agent's usage limit goes on at once when the limit has reset; before that, Execute goes on with it by itself at the reset (*Claude Code is paused at its usage limit; Execute goes on with it by itself when the limit resets (…).*);
+* one that was stopped, or failed at its limit, goes on with its run;
+* one whose turn ended without handing the task back gets *Continue where you left off.* and the message;
+* one at work gets the message after its turn (*Claude Code is at work: it gets the message after its turn.*).
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `session` | string | yes | The session id from `list_sessions`. |
+| `message` | string | no | What to tell its agent, up to 4,000 characters. It reads it as written. |
+
+On this computer, **Your agents** decides, as for [`start_session`](#on-this-computer): with **Start** it goes on at once (*Claude Code goes on in Execute.*); with **Ask me** PacedMind shows *Let a session go on?* with the message, **Refuse** and **Allow**, for 10 minutes; with **Refuse** nothing happens. On another computer, its own settings for requests from elsewhere decide, as for a new session, and one that wants the user's two-factor code can't take it from an agent.
+
+Refused when the session isn't running, runs in a terminal (*…runs in a terminal, which PacedMind can't type into or stop.*), in the agent's desktop app or in its cloud, or waits for an answer in Execute (*Claude Code waits for an answer in Execute (…). Answer it there, or with answer_question when it's a question.*).
+
+## `stop_session`
+
+**Stops what an agent does on the user's computer. Agents ask the user first.**
+
+Stops a running session's current turn in its Execute thread, as Execute's **Stop** button does. The session stays open: `continue_session` goes on with it, `close_session` ends it, `move_session` starts its task again elsewhere. On this computer it acts at once (*Claude Code was stopped. The session stays open: …*); on another computer, it goes through unless that computer refuses requests from elsewhere or asks for the user's two-factor code. Only for sessions in Execute threads.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `session` | string | yes | The session id from `list_sessions`. |
+
+## `move_session`
+
+**Starts an agent on one of the user's computers. Agents ask the user first.**
+
+Starts a running session's task again somewhere else: on another computer, with the other agent, or with another model, thinking level or speed. For example when the agent's usage limit ran out there, or the model isn't up to the work. It stops the old session where PacedMind can, closes it (*Codex moved the task to a new session* in its history), adds `handover` to the end of the task's description, and starts a new session as [`start_session`](#start_session) does, with its usage limit check and its answers.
+
+The new session's agent starts from the task, its reports and the handover; it doesn't see the old conversation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `session` | string | yes | The session id from `list_sessions`. |
+| `handover` | string | no | What the new session should know: what the old one did and what's left, up to 4,000 characters. It goes on the task's description as *Handover from session …*. |
+| `agent`, `where`, `computer`, `model`, `effort`, `speed`, `on_limit`, `on_stall`, `anyway` | | no | As for [`start_session`](#start_session). Left out: the task's own. |
+
+## `answer_question`
+
+**Answers for the user. Agents ask the user first, unless the user's preferences or the conversation settle the answer.**
+
+Answers a question a running session's agent asked with `ask_user`, where that session's computer lets agents answer: its **Agents answer questions** setting (**Settings → This computer → General**), off by default; `list_computers` says. Never a permission request: those are the user's. The agent gets the answer as it gets the user's, and the session's history says *Your agent answered in PacedMind, and Claude Code went on: …*.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `session` | string | yes | The session id. |
+| `answer` | string | yes | The answer, as the agent will read it. |
+| `ask` | string | no | Which question, by the ask id `get_session` shows. Needed when more than one waits. |
+
+On the desktop app's server it answers questions of this computer's sessions; for a session on another computer, the agent goes through PacedMind Cloud's server, where the database checks that computer's setting. Refused when the computer doesn't let agents answer, when only a permission waits, or when the question was answered already.
+
+## When a session gets stuck
+
+A task's **on_limit** and **on_stall** (set with `start_session`, `create_task` or `update_task`) let the computer a session runs on carry on by itself, for sessions in Execute threads:
+
+| Setting | What the computer does |
+| --- | --- |
+| `on_limit: wait` | A session that stops at its agent's usage limit goes on by itself once the limit resets, with Execute's own resume after a limit. Its history says *Claude Code goes on by itself in Execute when its usage limit resets*. |
+| `on_stall: nudge` | When the agent's turn ends, or fails, without handing the task back, PacedMind reminds it once to go on and hand the task back with `finish_task`, or say why it can't. A second stop waits for the user as before. |
+
+Left at `tell`, both only tell the user, as for every session. The task's details over MCP say what it does: *When stuck in Execute, its sessions: goes on by itself after a usage limit resets; …*. A session PacedMind started can't change them on its own task.
 
 ## `close_session`
 
@@ -77,28 +234,32 @@ Marks a running session as closed, for example when its terminal was closed or i
 
 ## `request_changes`
 
-**Reopens an agent's session in a new terminal on the user's computer, once the user allows it. Agents ask the user first.**
+**Sends an agent's session back to work on the user's computer, in its Execute thread or a new terminal. Agents ask the user first.**
 
-Asks to send work an agent handed back to it again, with what the user wants changed, the same way as **Request changes** under a report in the app. See [Request changes](/agents/review#request-changes).
+Sends work an agent handed back to it again, with what the user wants changed, the same way as **Request changes** under a report in the app. See [Request changes](/agents/review#request-changes).
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `task` | string | yes | The task key. |
 | `changes` | string | yes | What should change, in the user's words. The agent reads it as written. |
 
-The tool only asks. PacedMind shows the request in its window, with **Allow** and **Refuse**, and as a notification (*Send DEV-22 back to Claude Code with changes?*). Nothing happens until the user allows it, within 10 minutes. The tool returns:
+This computer's **Your agents** setting decides what happens, as for [`start_session`](#on-this-computer):
 
-```text
-Asked the user to allow sending the changes to Claude Code for DEV-22: PacedMind shows the request in its window and a notification. Once they allow it (within 10 minutes), session 3f2a9c1b reopens in a new terminal and the task is in progress again. Tell the user to look at PacedMind; don't ask again.
-```
+| **Your agents** | What happens | The tool returns |
+| --- | --- | --- |
+| **Refuse** | Nothing is sent. | *This computer refuses sessions agents ask for (Settings → This computer → General → Your agents). Tell the user; don't ask again.* |
+| **Ask me**, the default | PacedMind shows the request in its window, with **Allow** and **Refuse**, and as a notification (*Send DEV-22 back to Claude Code with changes?*). Nothing happens until the user allows it, within 10 minutes. | *Asked the user to allow sending the changes to Claude Code for DEV-22: PacedMind shows the request in its window and a notification. Once they allow it (within 10 minutes), session 3f2a9c1b reopens in a new terminal and the task is in progress again. Tell the user to look at PacedMind; don't ask again.* |
+| **Start** | The changes go to the agent right away. | *Sent DEV-22 back to its thread in Execute. Session 3f2a9c1b is at work on DEV-22 again; follow it with get_session 3f2a9c1b.*, or for a terminal session, *Sent to Claude Code in a new terminal* in place of the first sentence. When they can't go: *The changes didn't go to DEV-22's agent:* and the reason. |
 
-The task's latest session must have handed the task back: it's **Finished**, or **Done** when the user already marked the task done. Once the user allows the request, PacedMind:
+The task's latest session must have handed the task back: it's **Finished**, or **Done** when the user already marked the task done. When the request is allowed, or at once with **Start**, PacedMind:
 
 1. adds the changes to the agent's last report;
-2. reopens the session in a new terminal, in the task's folder, in a new conversation whose first message sends the agent to `start_task`, which shows the changes first;
+2. sends the session back to work: a session in an Execute thread on this computer gets a message in that same thread (*Sent back to its Execute thread* in its history), whose agent calls `start_task` to read the changes; any other reopens in a new terminal, in the task's folder, in a new conversation whose first message sends the agent to `start_task`, which shows the changes first;
 3. sets the session back to **Running** (*You asked for changes: …*) and the task to **In progress**, also when the task was done.
 
-Claude Code and Codex both start a new conversation, with the changes and the last report from `start_task`. Claude Code doesn't resume its earlier conversation, so that PacedMind's tools are connected when it reads its first message. The new conversation has its own id, so closing a terminal still open on the old one doesn't close the reopened session. The first message reads:
+A session whose Execute thread is no longer in Execute's list can't take changes: *That session's Execute thread is gone. Start a new session for the task.*
+
+In a terminal, Claude Code and Codex both start a new conversation, with the changes and the last report from `start_task`. Claude Code doesn't resume its earlier conversation, so that PacedMind's tools are connected when it reads its first message. The new conversation has its own id, so closing a terminal still open on the old one doesn't close the reopened session. The first message reads:
 
 ```text
 Task title: Start sessions from the app. Use the task title as the session name. PacedMind task DEV-22, session 3f2a9c1b: the user reviewed your work and wrote back. Call the pacedmind MCP tool start_task with task DEV-22 and session 3f2a9c1b to read it, then follow the instructions it returns.
@@ -106,7 +267,7 @@ Task title: Start sessions from the app. Use the task title as the session name.
 
 Answers to the agent's questions, sent with **Answer its questions** in the app, go back the same way. See [Answer the agent's questions](/agents/review#answer-the-agents-questions).
 
-Only a session in a terminal on this computer can be reopened. Refused, before anything is asked, when:
+Only a session in a terminal or an Execute thread on this computer can be sent back. Refused, before anything is asked, when:
 
 * the task's latest session hasn't handed it back, or the task has no session (*DEV-22 has no hand-back to send changes to: its latest session is running. start_session starts a new session.*);
 * `changes` is empty (*Write what should change.*);

@@ -58,6 +58,11 @@ export interface Area {
   hidden: boolean;
   /** Default workspace on this computer only; tasks and projects can override it. */
   folder: string | null;
+  /**
+   * The area's computer: where Execute starts its threads by default, in its folder there (that computer's own
+   * setting). One for the account, chosen in Execute's new-thread menu; null until one is, and always without an account.
+   */
+  deviceId: string | null;
   name: string;
   key: string;
   color: string;
@@ -151,6 +156,12 @@ export interface Subtask {
 export interface Task {
   /** Explicit settings for the agent account on the selected computer; null preserves its defaults. */
   modelSettings: import("./agent-models").ModelSelection | null;
+  /**
+   * What the computer running its session in Execute does by itself when the session gets stuck (src/lib/recovery.ts):
+   * goes on after a usage limit resets, or reminds the agent once when its turn ends without a hand-back. Null: only
+   * tells you.
+   */
+  recovery: import("./recovery").Recovery | null;
   id: number;
   key: string;
   areaId: string | null;
@@ -254,6 +265,11 @@ export interface Session {
   cliSessionId: string | null;
   /** What its agent used, as the agent reported it (its usage metrics, the usage route); null until it did. */
   usage?: SessionUsage | null;
+  /**
+   * The agent that asked for it, when an agent did (start_session, move_session): its name as that agent gave it, such
+   * as "ChatGPT", "Claude Code" or "Execute". Null for a session you started. Display only.
+   */
+  requestedBy?: string | null;
 }
 
 /** Tokens an agent used, as its records count them: read fresh, read from its cache, written to its cache, and written. */
@@ -475,6 +491,10 @@ export interface DeviceSettings {
   trustFolders: boolean;
   /** Whether this computer's sessions wait for answers from PacedMind on your other devices too (asks.ts). */
   remoteAnswers: boolean;
+  /** What this computer does with sessions your agents ask for over its own MCP server (device.ts `agentStart`). */
+  agentStart: RemoteStart;
+  /** Whether your agents may answer the questions agents' sessions on this computer ask with ask_user (device.ts `agentAnswers`). */
+  agentAnswers: boolean;
   /** This computer's id in the account's list, once registered. */
   deviceId: string | null;
   /** Whether the app's secrets on disk are encrypted with a key from the OS keychain. */
@@ -498,6 +518,13 @@ export interface AgentLogin {
 /** What PacedMind found on a computer for one agent. */
 export interface AgentTools {
   models?: import("./agent-models").ModelCatalog;
+  /**
+   * The models Execute offers this agent on the computer, where Execute runs its sessions (its ids are T3's slugs): what a
+   * session asked for there runs with, rather than the CLI's list. Missing where Execute doesn't run.
+   */
+  execute?: import("./agent-models").ModelCatalog;
+  /** How much of the agent's usage limits its account has used, as Execute last saw (src/lib/usage-limits.ts). */
+  limits?: import("./usage-limits").UsageLimits;
   /** The command-line tool, when it answered `--version`; `path` when it isn't on the PATH but was found where installers put it. */
   cli: { version: string; path?: string } | null;
   /** The desktop app, when it's installed. */
@@ -639,10 +666,12 @@ export function deviceOnline(d: { lastSeenAt: string | null; revokedAt: string |
 export type LaunchRequestStatus = "pending" | "launched" | "denied" | "expired" | "failed" | "canceled";
 
 /**
- * What a request asks the computer to do: start a session for the task, resume the session `targetSessionId`, or send
- * that session back to its agent with `changes`. Resuming and changes go only to the computer the session ran on.
+ * What a request asks the computer to do: start a session for the task, resume the session `targetSessionId`, send that
+ * session back to its agent with `changes`, let a running one go on (continue: after a usage limit, a turn that ended
+ * without a hand-back or a stop, with `changes` as an optional message), or stop what its agent is doing (stop). All but
+ * start go only to the computer the session runs on.
  */
-export type LaunchRequestKind = "start" | "resume" | "changes";
+export type LaunchRequestKind = "start" | "resume" | "changes" | "continue" | "stop";
 
 /** What gets a folder on a computer: a project (its folder), an area (its workspace) or a task (its own folder). */
 export type FolderTargetKind = "project" | "area" | "task";
@@ -680,13 +709,18 @@ export interface LaunchRequest {
    * Code conversation from a terminal into the Claude app. changes: always a terminal.
    */
   surface: Surface | null;
-  /** The session to resume or send back (resume, changes). */
+  /** The session to resume, send back, continue or stop. */
   targetSessionId: string | null;
-  /** What should change, as the user wrote it (changes only). Untrusted: the agent reads it, nothing runs it. */
+  /**
+   * What should change, as the user wrote it (changes), or the message a session goes on with (continue, optional).
+   * Untrusted: the agent reads it, nothing runs it.
+   */
   changes: string | null;
   /** Whether it came with a two-factor code from the last five minutes, as the database found when it took it. */
   freshCode: boolean;
   requestedVia: string;
+  /** The agent that asked (its sign-in's client name, set by the database), for an agent's request. A label only. */
+  agentName: string | null;
   requestedAt: string;
   expiresAt: string;
   status: LaunchRequestStatus;
@@ -755,8 +789,11 @@ export interface SessionAsk {
   /** "allow" or "deny" for a permission; the answer for a question. */
   answer: string | null;
   answeredAt: string | null;
-  /** Whether the answer came from the session's own computer or from elsewhere (the web app, another computer). */
-  answeredVia: "computer" | "elsewhere" | null;
+  /**
+   * Whether the answer came from the session's own computer, from elsewhere (the web app, another computer, with a
+   * code), or from an agent signed in to PacedMind Cloud (a question only, where its computer lets agents answer).
+   */
+  answeredVia: "computer" | "elsewhere" | "agent" | null;
 }
 
 /** A pending ask as `/api/state` reports it, for the answer card. `here`: this page runs on the session's computer. */

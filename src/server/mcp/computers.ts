@@ -6,7 +6,11 @@ import { thisDevice } from "../devices";
 import { askForFolder, type FolderTarget } from "../folder-requests";
 import { usesCloud } from "../scope";
 import { MODE } from "../supabase";
+import { deviceConfig } from "../device";
+import { executeHere } from "../execute/here";
 import { REMOTE_START_LABEL } from "@/lib/from-elsewhere";
+import type { ModelCatalog } from "@/lib/agent-models";
+import { limitsText } from "@/lib/usage-limits";
 import { AGENT_LABEL, APP_LABEL, deviceOnline, type AgentId, type AgentTools, type Device } from "@/lib/types";
 import { areaRef, fail, findArea, findProject, findTask, plural, projectRef, taskRef, tool } from "./common";
 
@@ -62,7 +66,16 @@ function seen(d: Device, now: number): string {
 
 /** What a computer does with a session you ask it for (start_session with `computer`). */
 export function sessionsText(d: Device, here: boolean): string {
-  if (here) return "Sessions you ask for here wait for the user to allow them in PacedMind on this computer.";
+  if (here) {
+    const where = executeHere() ? " They run as threads in Execute here, in the task's folder." : "";
+    const setting = deviceConfig().agentStart;
+    const answers = deviceConfig().agentAnswers
+      ? " You may answer its sessions' questions (answer_question)."
+      : " Its sessions' questions are the user's to answer.";
+    if (setting === "off") return `Refuses the sessions agents ask for here (the user changes that in Settings → This computer → General → Your agents).${answers}`;
+    if (setting === "auto") return `Starts the sessions you ask for here right away, with the model you pick; one in the agent's cloud waits for the user.${where}${answers}`;
+    return `Sessions you ask for here wait for the user to allow them in PacedMind on this computer (to let them start right away, the user sets Your agents to Start in Settings → This computer → General).${where}${answers}`;
+  }
   if (d.remoteStart === "off") return "Refuses sessions asked for from elsewhere.";
   if (d.remoteCode) {
     return "Takes sessions from elsewhere only with the user's two-factor code, so you can't ask it: the user starts them there, " +
@@ -93,9 +106,52 @@ function agentText(agent: AgentId, t: AgentTools): string {
   return `${AGENT_LABEL[agent]}: ${parts.join(" · ")}`;
 }
 
+/**
+ * The models a computer's agent offers for a session (start_session's model, effort and speed): its id, name, the
+ * thinking levels and speeds it takes. `where` says what lists them.
+ */
+function modelsText(agent: AgentId, catalog: ModelCatalog | undefined, where: string, defaultModel: string | null = null): string | null {
+  if (!catalog?.available || !catalog.models.length) return null;
+  const models = catalog.models.map((m) => {
+    const parts = [
+      m.name !== m.id ? m.name : null, m.id === defaultModel ? "default" : null,
+      m.efforts.length ? `thinking ${m.efforts.join("/")}` : null, m.speeds.length ? `speed ${m.speeds.map((x) => x.id).join("/")}` : null,
+    ].filter(Boolean);
+    return `${m.id}${parts.length ? ` (${parts.join("; ")})` : ""}`;
+  });
+  return `${AGENT_LABEL[agent]} models${where}: ${models.join(" · ")}`;
+}
+
+/** The models of each agent here: Execute's where Execute runs the sessions, else what the CLI said. */
+async function modelsHere(d: Device): Promise<Record<AgentId, string | null>> {
+  const out: Record<AgentId, string | null> = { claude: null, codex: null };
+  for (const agent of ["claude", "codex"] as const) {
+    const execute = executeHere() ? await import("../execute/launch").then((m) => m.executeModels(agent)).catch(() => null) : null;
+    out[agent] = execute
+      ? modelsText(agent, execute.catalog, " (in Execute)", execute.defaultModel)
+      : modelsText(agent, d.agents[agent]?.models, executeHere() ? " (its CLI's: Execute, which runs sessions here, isn't running yet, and start_session checks its own list)" : "");
+  }
+  return out;
+}
+
+/** The models another computer's agent offers: Execute's where Execute runs its sessions there, else its CLI's. */
+export function modelsThere(d: Device, agent: AgentId): string | null {
+  const t = d.agents[agent];
+  return t?.execute?.available ? modelsText(agent, t.execute, " (in Execute)") : modelsText(agent, t?.models, "");
+}
+
+/** How much of an agent's usage limits its account used on a computer, as that computer last said; null when unknown. */
+export function limitsLine(d: Device, agent: AgentId, now = Date.now()): string | null {
+  const l = d.agents[agent]?.limits;
+  const text = limitsText(l, new Date(now));
+  if (!l || !text) return null;
+  const age = Math.round((now - Date.parse(l.checkedAt)) / 60_000);
+  return `${AGENT_LABEL[agent]} usage limits: ${text}${age > 30 ? ` (as of ${age < 120 ? `${age} min` : `${Math.round(age / 60)} h`} ago)` : ""}`;
+}
+
 const PLATFORM = { windows: "Windows", macos: "macOS", linux: "Linux" } as const;
 
-function computerText(d: Device, here: boolean, now: number): string {
+function computerText(d: Device, here: boolean, now: number, models: Record<AgentId, string | null>): string {
   const head = [
     `${d.name}${d.id ? ` (id ${d.id})` : ""}`, PLATFORM[d.platform], here ? "this computer" : seen(d, now), d.isDefault ? "default" : null,
     d.appVersion ? `PacedMind ${d.appVersion}` : null,
@@ -104,7 +160,11 @@ function computerText(d: Device, here: boolean, now: number): string {
     sessionsText(d, here),
     here ? null : `From elsewhere: ${REMOTE_START_LABEL[d.remoteStart]}${d.remoteCode ? ", with a two-factor code" : ", without a code"}.`,
     d.checkedAt ? agentText("claude", d.agents.claude) : "Hasn't looked for Claude Code and Codex yet.",
+    models.claude,
+    limitsLine(d, "claude", now),
     d.checkedAt ? agentText("codex", d.agents.codex) : null,
+    models.codex,
+    limitsLine(d, "codex", now),
   ].filter(Boolean);
   return `${head}\n${lines.map((l) => `- ${l}`).join("\n")}`;
 }
@@ -114,7 +174,7 @@ export function registerComputerTools(server: McpServer) {
     title: "List computers",
     description:
       "The user's computers with the PacedMind desktop app: online or when last seen, the default one" + (HOSTED ? "" : " and this one") +
-      "; what each has of Claude Code and Codex (the CLI and its sign-in, the desktop app, MCP servers, claude.ai connectors, plugins, skills); and what it does with a session you ask it for (start_session with `computer`). Read only: the user changes these in PacedMind on each computer.",
+      "; what each has of Claude Code and Codex (the CLI and its sign-in, the desktop app, MCP servers, claude.ai connectors, plugins, skills); the models each agent can run there, with their thinking levels and speeds (start_session's model, effort and speed); how much of each agent's usage limits its account there has used, with when they reset and how fast they filled lately (get_usage has the history); and what it does with a session you ask it for (start_session with `computer`). Read only: the user changes these in PacedMind on each computer.",
     input: z.object({}),
     kind: "read",
   }, async () => {
@@ -122,7 +182,14 @@ export function registerComputerTools(server: McpServer) {
     if (!list.length) return "None of the user's computers is signed in to PacedMind yet. Sessions run on a computer with the PacedMind desktop app.";
     const now = Date.now();
     const intro = HOSTED ? "" : !(await usesCloud()) ? "Without an account there's only this computer.\n\n" : "";
-    return intro + list.map((d) => computerText(d, !HOSTED && d.id === hereId, now)).join("\n\n");
+    const texts = await Promise.all(list.map(async (d) => {
+      const here = !HOSTED && d.id === hereId;
+      const models = here ? await modelsHere(d) : {
+        claude: modelsThere(d, "claude"), codex: modelsThere(d, "codex"),
+      };
+      return computerText(d, here, now, models);
+    }));
+    return intro + texts.join("\n\n");
   });
 
   tool(server, "set_folder", {

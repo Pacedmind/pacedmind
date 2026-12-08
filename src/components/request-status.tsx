@@ -138,13 +138,15 @@ export function requestText(r: LaunchRequestView, now: number, computer?: Device
   const asked = tx("Asked {0}", [clock(r.createdAt)]);
   switch (statusAt(r, now)) {
     case "pending": {
-      const what = r.kind === "resume" ? tx(" to resume it") : r.kind === "changes" ? tx(" to take your changes") : "";
+      const what = r.kind === "resume" ? tx(" to resume it") : r.kind === "changes" ? tx(" to take your changes")
+        : r.kind === "continue" ? tx(" to let it go on") : r.kind === "stop" ? tx(" to stop it") : "";
       const away = computer && !deviceOnline(computer, now) ? tx(" (offline)") : "";
       return { text: tx("Waiting for {0}{1}…{2}", [on, what, away]), title: tx("{0}. It waits there until {1}.", [asked, clock(r.expiresAt)]) };
     }
     case "launched":
       return {
-        text: r.kind === "resume" ? tx("Resumed on {0}", [on]) : r.kind === "changes" ? tx("Changes sent to {0}", [on]) : tx("Started on {0}", [on]),
+        text: r.kind === "resume" ? tx("Resumed on {0}", [on]) : r.kind === "changes" ? tx("Changes sent to {0}", [on])
+          : r.kind === "continue" ? tx("Went on on {0}", [on]) : r.kind === "stop" ? tx("Stopped on {0}", [on]) : tx("Started on {0}", [on]),
         title: tx("{0}, done {1}.", [asked, clock(r.decidedAt ?? r.createdAt)]),
       };
     case "denied":

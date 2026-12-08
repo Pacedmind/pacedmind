@@ -82,4 +82,5 @@ Example:
 - **pacedmind-planning**: planning a day or week, moving things around, handling overload.
 - **pacedmind-projects**: setting up a project, breaking it down, ordering its tasks.
 - **pacedmind-review**: Inbox triage and the weekly review.
+- **pacedmind-dispatch**: running several agent sessions across the user's computers, paced by the usage limits, and looking after them.
 - **pacedmind-agent-session**: working as an agent on a task PacedMind started.

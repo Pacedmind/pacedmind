@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import pkg from "../../package.json";
 import { readAgentCatalog } from "./agent-models";
+import { recordLimits, withPace } from "./usage-history";
+import { limitsKey } from "@/lib/usage-limits";
 import type { ModelCatalog } from "@/lib/agent-models";
 import * as repo from "./repo";
 import { agentCommandFor, deviceConfig, thisPlatform, updateDevice } from "./device";
@@ -379,9 +381,14 @@ export function checkThisDevice(url: string): Promise<Device["agents"]> {
       readAgentCatalog("claude", claudeIn.state === "in" ? cliLine("claude", claude, "") : null),
       readAgentCatalog("codex", codexIn.state === "in" ? cliLine("codex", codex, "") : null),
     ]);
+    // Execute's models and limits come from noteExecuteAgents, every minute: kept until it says otherwise.
+    const fromExecute = (agent: AgentId) => {
+      const t = g.__pacedmindTools?.[agent];
+      return { ...(t?.execute ? { execute: t.execute } : {}), ...(t?.limits ? { limits: t.limits } : {}) };
+    };
     const agents: Device["agents"] = {
-      claude: { cli: claude, app: apps.claude, mcp: claudeMcp(url, d.ownerToken, signedIn), login: claudeIn, models: claudeModels, extras: withAccount("claude", agentExtras("claude")) },
-      codex: { cli: codex, app: apps.codex, mcp: codexMcp(url, d.ownerToken, signedIn), login: codexIn, models: codexModels, extras: withAccount("codex", agentExtras("codex")) },
+      claude: { cli: claude, app: apps.claude, mcp: claudeMcp(url, d.ownerToken, signedIn), login: claudeIn, models: claudeModels, extras: withAccount("claude", agentExtras("claude")), ...fromExecute("claude") },
+      codex: { cli: codex, app: apps.codex, mcp: codexMcp(url, d.ownerToken, signedIn), login: codexIn, models: codexModels, extras: withAccount("codex", agentExtras("codex")), ...fromExecute("codex") },
     };
     g.__pacedmindTools = agents;
     g.__pacedmindToolsAt = new Date().toISOString();
@@ -430,6 +437,38 @@ export async function noteAccountServers(agent: AgentId, names: string[]) {
   if (!tools?.[agent].extras) return;
   g.__pacedmindTools = { ...tools, [agent]: { ...tools[agent], extras: withAccount(agent, tools[agent].extras!) } };
   if (before && before.names.join("\n") === names.join("\n")) return;
+  g.__pacedmindToolsSaved = undefined;
+  await saveToolsOnce().catch(() => {});
+}
+
+/**
+ * Execute's models for each agent here and how much of the agent's usage limits its account used, with their recent
+ * pace (usage-history.ts), into what this computer reports: every minute while Execute runs here (background.ts). Its
+ * entry in the account changes when they moved (a window's percentage to five, a reset, the models), not every minute.
+ */
+export async function noteExecuteAgents() {
+  const tools = g.__pacedmindTools;
+  if (!tools) return;
+  const { engineStatus } = await import("./execute/engine");
+  if (engineStatus().state !== "ready") return;
+  const { executeLimits, executeModels } = await import("./execute/launch");
+  const next = { ...tools };
+  let moved = false;
+  for (const agent of ["claude", "codex"] as AgentId[]) {
+    const [models, raw] = await Promise.all([executeModels(agent).catch(() => null), executeLimits(agent).catch(() => undefined)]);
+    if (raw) recordLimits(agent, raw);
+    const limits = raw ? withPace(agent, raw) : undefined;
+    const execute = models?.catalog;
+    const before = tools[agent];
+    const catalogKey = (c: ModelCatalog | undefined) => JSON.stringify(c ? { ...c, checkedAt: "" } : null);
+    if (catalogKey(before.execute) !== catalogKey(execute) || limitsKey(before.limits) !== limitsKey(limits)) moved = true;
+    const { execute: _e, limits: _l, ...rest } = before;
+    void _e; void _l;
+    next[agent] = { ...rest, ...(execute ? { execute } : {}), ...(limits ? { limits } : {}) };
+  }
+  // The numbers here are always the latest; the account's copy when they moved.
+  g.__pacedmindTools = next;
+  if (!moved) return;
   g.__pacedmindToolsSaved = undefined;
   await saveToolsOnce().catch(() => {});
 }

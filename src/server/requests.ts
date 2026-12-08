@@ -17,7 +17,7 @@ import { changesProblem, requestChanges } from "./ops";
 import { attachedConversations } from "./attach";
 import { scanOtherSessions } from "./other-sessions";
 import { MODE, authState, supabase } from "./supabase";
-import { cleanDeviceName, Refused } from "./store/shared";
+import { agentNameOf, cleanDeviceName, Refused } from "./store/shared";
 import {
   AGENT_LABEL, SURFACE_LABEL, agentOf,
   type AgentId, type LaunchRequest, type LaunchRequestKind, type OtherSession, type RemoteStart, type Session, type Surface, type Task,
@@ -35,7 +35,8 @@ import {
  * - ask (the default): the request waits here until you allow or refuse it in the app;
  * - auto: acted on right away, except anything that runs in the agent's cloud, which always waits for you.
  * A request that came without a fresh code is refused while this computer's own setting asks for one (remoteCode).
- * Agents over this computer's own MCP server always wait for you. Each approval keeps the task, agent, folder and way it
+ * Agents over this computer's own MCP server go by its setting for your agents instead (`agentStart`: refused, waiting
+ * for you here, or started at once by mcp/agents.ts). Each approval keeps the task, agent, folder, model settings and way it
  * runs that you were shown, and acting refuses if any of them changed in between. Folders asked for the same ways wait
  * here too (folder-requests.ts), always for you.
  */
@@ -84,14 +85,18 @@ const FROM_TEXT: Record<ApprovalFrom, string> = {
 
 export function approvalItems(tasks: Task[], visibleProjectIds: ReadonlySet<string>, visibleAreaIds: ReadonlySet<string>): ApprovalItem[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  const sessions: ApprovalItem[] = pendingApprovals().filter((a) => byId.has(a.taskId)).map((a) => ({
-    id: a.id, kind: a.kind, key: a.key, title: byId.get(a.taskId)?.title ?? "", agent: `${AGENT_LABEL[a.agent]} · ${SURFACE_LABEL[a.surface]}`,
-    surface: a.surface, folder: a.folder, modelSettings: a.modelSettings,
-    from: a.changes ? `${FROM_TEXT[a.from]}, sending the session back with changes: “${excerpt(a.changes.text)}”`
-      : a.resume ? `${FROM_TEXT[a.from]}, resuming its session` : FROM_TEXT[a.from],
-    changes: a.changes?.text ?? null, missing: a.missing ?? [],
-    requestedAt: a.requestedAt, expiresAt: a.expiresAt,
-  }));
+  const sessions: ApprovalItem[] = pendingApprovals().filter((a) => byId.has(a.taskId)).map((a) => {
+    const who = a.agentName ? `${a.agentName}, ${FROM_TEXT[a.from]}` : FROM_TEXT[a.from];
+    return {
+      id: a.id, kind: a.kind, key: a.key, title: byId.get(a.taskId)?.title ?? "", agent: `${AGENT_LABEL[a.agent]} · ${SURFACE_LABEL[a.surface]}`,
+      surface: a.surface, folder: a.folder, modelSettings: a.modelSettings,
+      from: a.changes ? `${who}, sending the session back with changes: “${excerpt(a.changes.text)}”`
+        : a.resume ? `${who}, resuming its session`
+          : a.continue ? `${who}, for its session to go on${a.continue.text ? `: “${excerpt(a.continue.text)}”` : ""}` : who,
+      changes: a.changes?.text ?? a.continue?.text ?? null, missing: a.missing ?? [],
+      requestedAt: a.requestedAt, expiresAt: a.expiresAt,
+    };
+  });
   // A folder: `title` says what gets it (a project, an area's workspace, a task).
   const folders: ApprovalItem[] = pendingFolderApprovals().filter((a) =>
     a.target.kind === "project" ? visibleProjectIds.has(a.target.id) : a.target.kind === "area" ? visibleAreaIds.has(a.target.id) : byId.has(Number(a.target.id))
@@ -121,7 +126,7 @@ type Times = { at: number; until: number };
  * agent doesn't have here. Null when the task can't run here at all.
  */
 async function ask(
-  task: Task, agent: AgentId | null, from: ApprovalFrom, requestId: string | null, times?: Times, surface?: Surface,
+  task: Task, agent: AgentId | null, from: ApprovalFrom, requestId: string | null, times?: Times, surface?: Surface, agentName?: string | null,
 ): Promise<Approval | null> {
   const project = task.projectId ? await repo.getProject(task.projectId) : null;
   const who = agent ?? agentOf(task, project?.agent);
@@ -134,6 +139,7 @@ async function ask(
   const a: Approval = {
     id: requestId ?? crypto.randomUUID(), requestId, from, kind: "start", taskId: task.id, key: task.key, agent: who, folder,
     surface: where, modelSettings: task.modelSettings, requestedAt: times?.at ?? now, expiresAt: times?.until ?? now + TTL_MS,
+    agentName: agentNameOf(agentName),
     // The agent's cloud has its own servers, not this computer's.
     missing: task.needs.length && where !== "cloud" ? missingFrom(task.needs, toolsHere(who, folder)) : [],
   };
@@ -142,7 +148,33 @@ async function ask(
 }
 
 /** An agent asked over MCP to start a session (where it runs, if it said): it waits for you in the app. */
-export const askFromAgent = (task: Task, agent: AgentId | null, surface?: Surface) => ask(task, agent, "agent", null, undefined, surface);
+export const askFromAgent = (task: Task, agent: AgentId | null, surface?: Surface, agentName?: string | null) =>
+  ask(task, agent, "agent", null, undefined, surface, agentName);
+
+/**
+ * Asks you to let a session that runs in an Execute thread here go on (continue_session): an agent's over this
+ * computer's MCP server, or (with `origin`) a request from elsewhere. A newer request for the same session replaces it.
+ */
+export async function askContinue(
+  session: Session, task: Task, text: string | null, agentName: string | null, origin?: { requestId: string; times: Times; from: ApprovalFrom },
+): Promise<Approval | null> {
+  const folder = plannedFolder(task);
+  if (!folder) return null;
+  for (const [id, x] of approvals()) {
+    if (x.continue?.sessionId !== session.id) continue;
+    approvals().delete(id);
+    if (x.requestId) await repo.settleLaunchRequest(x.requestId, "failed", { note: "A newer request for the same session replaced it" });
+  }
+  const now = Date.now();
+  const a: Approval = {
+    id: origin?.requestId ?? crypto.randomUUID(), requestId: origin?.requestId ?? null, from: origin?.from ?? "agent", kind: "continue",
+    taskId: task.id, key: task.key, agent: session.agent, folder, surface: session.surface, modelSettings: task.modelSettings,
+    continue: { sessionId: session.id, text }, agentName: agentNameOf(agentName),
+    requestedAt: origin?.times.at ?? now, expiresAt: origin?.times.until ?? now + TTL_MS,
+  };
+  approvals().set(a.id, a);
+  return a;
+}
 
 /**
  * Asks you to send a session back to work with changes: an agent's request_changes over MCP, or (with `origin`) a
@@ -192,7 +224,15 @@ export async function approve(id: string): Promise<LaunchResult> {
 
 /** Does what you allowed, as long as the task, its folder and the session are still what you were shown. */
 async function act(a: Approval): Promise<LaunchResult> {
-  const again = a.kind === "changes" ? "Ask for the changes again." : a.kind === "resume" ? "Ask to resume it again." : "Ask for the session again.";
+  const again = a.kind === "changes" ? "Ask for the changes again." : a.kind === "resume" ? "Ask to resume it again."
+    : a.kind === "continue" ? "Ask for it to go on again." : "Ask for the session again.";
+  if (a.continue) {
+    const session = await repo.getSession(a.continue.sessionId);
+    if (!session || session.taskId !== a.taskId) return { ok: false, error: `That session is gone. ${again}` };
+    const { continueTaskThread } = await import("./execute/launch");
+    const r = await continueTaskThread(session, a.continue.text);
+    return r.ok ? { ok: true, session, message: r.text } : { ok: false, error: r.error };
+  }
   if (a.changes || a.resume) {
     const sessionId = a.changes?.sessionId ?? a.resume!.sessionId;
     const task = await repo.getTask(a.taskId);
@@ -205,6 +245,7 @@ async function act(a: Approval): Promise<LaunchResult> {
   }
   return startSession(a.taskId, {
     agent: a.agent, surface: a.surface, reason: "approved", expect: { key: a.key, agent: a.agent, folder: a.folder, surface: a.surface, modelSettings: a.modelSettings },
+    requestedBy: a.agentName ?? (a.from === "elsewhere" ? null : "An agent"),
   });
 }
 
@@ -360,10 +401,14 @@ async function handle(r: LaunchRequest, settings: { remoteStart: RemoteStart; re
     repo.settleLaunchRequest(r.id, status, extra);
   if (Date.parse(r.expiresAt) <= now) return settle("expired");
   if (setting === "off") return settle("denied", { note: "Taking sessions from elsewhere is off on this computer" });
-  // An agent elsewhere asks for new sessions only, and never counts as having a code, even when the desktop app it asked
-  // through had one entered minutes before (the database takes nothing else from an agent signed in to PacedMind Cloud).
+  // An agent elsewhere asks for new sessions, and to go on with or stop one, and never counts as having a code, even when
+  // the desktop app it asked through had one entered minutes before (the database takes nothing else from an agent
+  // signed in to PacedMind Cloud).
   const agent = r.requestedVia === "agent";
-  if (agent && r.kind !== "start") return settle("denied", { note: "Agents ask for new sessions only" });
+  if (agent && r.kind !== "start" && r.kind !== "continue" && r.kind !== "stop") {
+    return settle("denied", { note: "Agents ask for new sessions, and to go on with or stop one" });
+  }
+  const agentName = agent ? r.agentName ?? "An agent" : null;
   // The database takes a request without a fresh code only while this computer's entry says it may. What counts is the
   // setting here: switched back on, it refuses them at once, before the entry has caught up.
   if ((agent || !r.freshCode) && settings.remoteCode !== false) {
@@ -385,10 +430,10 @@ async function handle(r: LaunchRequest, settings: { remoteStart: RemoteStart; re
     if (setting === "auto" && surface !== "cloud" && folder) {
       return done(await startSession(task.id, {
         agent: r.agent, surface, reason: agent ? "agent" : r.freshCode ? "remote" : "remoteNoCode",
-        expect: { key: task.key, agent: r.agent, folder, surface, modelSettings: task.modelSettings },
+        expect: { key: task.key, agent: r.agent, folder, surface, modelSettings: task.modelSettings }, requestedBy: agentName,
       }));
     }
-    if (!(await ask(task, r.agent, agent ? "agentElsewhere" : "elsewhere", r.id, times, surface))) {
+    if (!(await ask(task, r.agent, agent ? "agentElsewhere" : "elsewhere", r.id, times, surface, agentName))) {
       await settle("failed", { note: "That task can't run on this computer" });
     }
     return;
@@ -399,6 +444,23 @@ async function handle(r: LaunchRequest, settings: { remoteStart: RemoteStart; re
   const session = r.targetSessionId ? await repo.getSession(r.targetSessionId) : null;
   if (!session || session.taskId !== task.id || session.agent !== r.agent || session.deviceId !== here) {
     return settle("failed", { note: "That session didn't run on this computer" });
+  }
+
+  // Stopping a turn runs nothing new, so it goes through by any setting that takes requests (off refused it above).
+  // Going on runs the agent again, so it goes by the setting like a new session.
+  if (r.kind === "stop" || r.kind === "continue") {
+    const { continueTaskThread, stopTaskThread } = await import("./execute/launch");
+    const control = async (p: ReturnType<typeof stopTaskThread>) => {
+      const res = await p;
+      return settle(res.ok ? "launched" : "failed", { sessionId: session.id, note: res.ok ? res.text : res.error });
+    };
+    if (r.kind === "stop") return control(stopTaskThread(session));
+    const text = r.changes?.trim().slice(0, 4000) || null;
+    if (setting === "auto") return control(continueTaskThread(session, text));
+    if (!(await askContinue(session, task, text, agentName, { requestId: r.id, times, from: agent ? "agentElsewhere" : "elsewhere" }))) {
+      await settle("failed", { note: "That task can't run on this computer" });
+    }
+    return;
   }
 
   if (r.kind === "resume") {

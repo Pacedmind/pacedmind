@@ -43,6 +43,7 @@ function question(a: ApprovalView, tx: Translator = createTranslator("en")): str
   if (a.kind === "pair") return tx("Let {0} use Execute here?", [a.title]);
   if (a.kind === "update") return tx("Update PacedMind on this computer?");
   if (a.kind === "changes") return tx("Send a session back with changes?");
+  if (a.kind === "continue") return tx("Let a session go on?");
   if (a.kind === "resume") {
     if (a.surface === "cloud") return tx("Pull a cloud session into a terminal here?");
     return a.surface === "desktop" ? tx("Continue a session in the desktop app here?") : tx("Resume a session on this computer?");
@@ -51,7 +52,8 @@ function question(a: ApprovalView, tx: Translator = createTranslator("en")): str
 }
 
 /** Who asked. The server's words also say what was asked, which the card shows on its own (and the changes in full). */
-const asker = (a: ApprovalView) => a.from.replace(/, (sending the session back with changes: “[\s\S]*”|resuming its session)$/, "");
+const asker = (a: ApprovalView) =>
+  a.from.replace(/, (sending the session back with changes: “[\s\S]*”|resuming its session|for its session to go on(: “[\s\S]*”)?)$/, "");
 
 /**
  * Sessions asked for from outside this window (an agent over MCP, the web app, another computer) wait here for you:
@@ -111,9 +113,9 @@ export function Approvals({ items }: { items: ApprovalView[] }) {
             <p className="text-[12px] leading-relaxed text-fg3">
               {tx("It needs")}{needList(a.missing)}{tx(", which the agent doesn't have on this computer. Another of your computers may: refuse this and send it there with Run on a computer.")}</p>
           )}
-          {a.kind === "changes" && a.changes && (
+          {(a.kind === "changes" || a.kind === "continue") && a.changes && (
             <div className="flex flex-col gap-1">
-              <span className="text-[11.5px] text-mut2">{tx("What the agent is asked to change, as sent:")}</span>
+              <span className="text-[11.5px] text-mut2">{a.kind === "continue" ? tx("The message it goes on with, as sent:") : tx("What the agent is asked to change, as sent:")}</span>
               {/* Plain text, as it came: nothing in it is a link or formatting. */}
               <p className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md border border-line2 bg-input px-2.5 py-2 text-[12px] leading-relaxed text-fg2 wrap-break-word">
                 {a.changes}

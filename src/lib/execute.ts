@@ -10,8 +10,9 @@ export type ExecEngine =
 
 /**
  * An area as Execute's thread list shows it (/api/execute/plan): its threads are those of a T3 project linked to it
- * (ExecLink), else those whose folder is one of `folders` (its workspace, the folder PacedMind keeps for it, its
- * projects' folders) or inside one. New threads run in `folder` unless you pick another.
+ * (ExecLink), else those whose folder is one of `folders` (its workspace, its projects' folders, and the folder
+ * PacedMind used to keep for its threads) or inside one. A new thread starts in its folder on its computer
+ * (`deviceId`, ExecPlan.computers), which you choose: PacedMind never picks one by itself.
  */
 export interface ExecArea {
   id: string;
@@ -20,15 +21,31 @@ export interface ExecArea {
   icon: AreaIcon | null;
   /** The hash of its picture (/api/areas/[id]/picture), or null. */
   picture: string | null;
-  /** Its workspace on this computer, else `own`. */
-  folder: string;
-  /** Its workspace on this computer, or null. */
+  /** Its workspace (folder) on this computer, or null. */
   workspace: string | null;
-  /** The folder PacedMind keeps for its threads when it has no workspace here, made the first time it's used. */
-  own: string;
+  /** Its computer (Area.deviceId): where its threads start by default; null when none is chosen, or without an account. */
+  deviceId: string | null;
   folders: string[];
-  /** Its projects, with their folder on this computer (null when they have none here). */
+  /** Its projects, with their folder on this computer (null when they have none here: they work in the area's). */
   projects: { id: string; name: string; folder: string | null }[];
+}
+
+/**
+ * One of the account's computers as Execute's new-thread menu knows it (ExecPlan): its engine, when it said, and which
+ * of its T3 projects are its folders for areas and their projects (`homes`, ExecuteThreadAreas). Ids only, no paths:
+ * the menu reads a folder's path from that computer's engine once it's paired here.
+ */
+export interface ExecComputer {
+  deviceId: string;
+  /** Its earlier entries too (each sign-in on a computer is an entry of its own), so an area naming one still finds it. */
+  deviceIds: string[];
+  name: string;
+  /** This computer. */
+  here: boolean;
+  online: boolean;
+  /** Its engine (T3's environment id), as it said; null when it hasn't (this computer: the page's own). */
+  environmentId: string | null;
+  homes: { projectId: string; areaId: string; planProjectId: string | null }[];
 }
 
 /**
@@ -221,6 +238,8 @@ export interface ExecuteThreadAreas {
   /** That computer's engine (T3's environment id). */
   environment: string;
   links: { project: string; area: string; planProject: string | null }[];
+  /** Its T3 projects that are its folders for areas (planProject null) and their projects. */
+  homes?: { project: string; area: string; planProject: string | null }[];
 }
 
 const EXEC_ID = /^[\w.:-]{1,128}$/;
@@ -229,13 +248,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** What the account holds, checked again; null for anything else. */
 export function executeThreadAreasOf(v: unknown): ExecuteThreadAreas | null {
   if (!v || typeof v !== "object") return null;
-  const { environment, links } = v as { environment?: unknown; links?: unknown };
+  const { environment, links, homes } = v as { environment?: unknown; links?: unknown; homes?: unknown };
   if (typeof environment !== "string" || !EXEC_ID.test(environment) || !Array.isArray(links) || links.length > 500) return null;
-  const ok = links.flatMap((l) => {
+  const linksOf = (list: unknown[]) => list.slice(0, 500).flatMap((l) => {
     const { project, area, planProject } = (l ?? {}) as { project?: unknown; area?: unknown; planProject?: unknown };
     if (typeof project !== "string" || !EXEC_ID.test(project) || typeof area !== "string" || !UUID.test(area)) return [];
     if (planProject !== null && (typeof planProject !== "string" || !UUID.test(planProject))) return [];
     return [{ project, area, planProject }];
   });
-  return { environment, links: ok };
+  return { environment, links: linksOf(links), ...(Array.isArray(homes) ? { homes: linksOf(homes) } : {}) };
 }

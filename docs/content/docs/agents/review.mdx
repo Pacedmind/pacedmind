@@ -88,6 +88,8 @@ PacedMind adds your changes to the report, under **You asked for changes**, and 
 * The task goes back to **In progress**, from **Done** too, and the session to **Running**: *Claude Code is working on your changes since 14:05*. The earlier report folds away under **The report from 25 Sep 12:22**.
 * The agent reads your changes first, makes them without starting the task over, and hands the task back with a new report whose summary starts with what it changed. You're notified again. The earlier report keeps your changes.
 
+A session in an Execute thread on this computer gets your changes in that same thread instead of a new terminal (*Sent DEV-22 back to its thread in Execute*). See [Sessions in Execute](/agents/start-and-manage#sessions-in-execute).
+
 For a session in the Claude or Codex app, or in the cloud, write the changes to the agent where it runs. A session that ran on another computer takes its changes from PacedMind on that computer. An agent you're talking to can send changes the same way, with the MCP tool [`request_changes`](/mcp/tools/sessions#request_changes), when you ask it to.
 
 ## Answer the agent's questions

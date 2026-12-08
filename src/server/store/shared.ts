@@ -31,6 +31,7 @@ export interface TaskFilter {
 
 export interface TaskInput {
   modelSettings?: import("@/lib/agent-models").ModelSelection | null;
+  recovery?: import("@/lib/recovery").Recovery | null;
   deviceId?: string | null;
   title: string;
   areaId?: string | null;
@@ -88,7 +89,10 @@ export interface LaunchRequestInput {
   kind?: LaunchRequestKind;
   surface?: Surface | null;
   targetSessionId?: string | null;
+  /** changes: what should change; continue: the message it goes on with (optional). */
   changes?: string | null;
+  /** For a desktop app asking for its own agent (via "agent"): that agent's name. The database names approved agents itself. */
+  agentName?: string | null;
 }
 
 /** A folder asked of a computer (folder-requests.ts); the database fills in the rest. */
@@ -115,6 +119,8 @@ export interface AskInput {
   tool: string | null;
   text: string;
   remoteOk: boolean;
+  /** Whether approved agents may answer it (a question, while this computer's "Your agents answer questions" is on). */
+  agentOk?: boolean;
   /** When the agent stops waiting (ISO time). */
   expiresAt: string;
 }
@@ -302,6 +308,14 @@ export const pictureHash = (v: unknown): string | null => {
   const picture = areaPictureOf(v);
   return picture ? createHash("sha256").update(picture).digest("hex").slice(0, 16) : null;
 };
+
+/** The name of the agent that asked for a session (ChatGPT, Claude Code, Execute): one short line of plain text. */
+export const AGENT_NAME_MAX = 60;
+export function agentNameOf(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const name = v.replace(/[\u0000-\u001f\u007f-\u009f<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, AGENT_NAME_MAX).trim();
+  return name || null;
+}
 
 export const cleanDeviceName = (name: string) => name.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 

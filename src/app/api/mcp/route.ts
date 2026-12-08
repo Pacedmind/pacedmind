@@ -4,6 +4,7 @@ import { SERVER_INSTRUCTIONS, registerTools } from "@/server/mcp";
 import { runAs } from "@/server/mcp/principal";
 import { noteClient } from "@/server/signals";
 import { runAsAgent } from "@/server/supabase";
+import { agentDisplayName } from "@/lib/agent-names";
 
 // The tools live in src/server/mcp: planning.ts (areas, projects, tasks), calendar.ts (events, agenda,
 // work hours) and agents.ts (dependencies, sessions and the start_task / finish_task protocol). A new server is
@@ -19,21 +20,28 @@ async function guarded(req: Request): Promise<Response> {
   const { who, agentToken } = caller;
   // In the hosted app, every query of the request runs with the agent's own token (row level security).
   if (agentToken) return runAsAgent(agentToken, () => runAs(who, () => handler(req)));
-  // A session's agent says which client it is: in its initialize request, or with every request since MCP 2026-07-28
-  // (params._meta). Its session records it (signals.ts keeps that to once per client and version).
-  if (who.kind === "session" && req.method === "POST") {
+  // An agent says which client it is: in its initialize request, or with every request since MCP 2026-07-28
+  // (params._meta). A session's records it (signals.ts keeps that to once per client and version); for your own agents
+  // it names the sessions they ask for, else their User-Agent does. Execute's threads use Execute's own token.
+  let client: { name?: unknown; version?: unknown } | null = null;
+  if (req.method === "POST") {
     const body: unknown = await req.clone().json().catch(() => null);
     for (const m of Array.isArray(body) ? body : [body]) {
       const params = m && typeof m === "object" ? (m as { params?: Record<string, unknown> }).params : undefined;
       const meta = params?._meta as Record<string, unknown> | undefined;
       const info = (meta?.["io.modelcontextprotocol/clientInfo"] ?? params?.clientInfo) as { name?: unknown; version?: unknown } | undefined;
       if (info && typeof info === "object") {
-        await noteClient(who.sessionId, info.name, info.version).catch(() => {});
+        client = info;
         break;
       }
     }
   }
-  return runAs(who, () => handler(req));
+  if (who.kind === "session") {
+    if (client) await noteClient(who.sessionId, client.name, client.version).catch(() => {});
+    return runAs(who, () => handler(req));
+  }
+  const name = who.via === "execute" ? "Execute" : agentDisplayName(client?.name) ?? agentDisplayName(req.headers.get("user-agent"));
+  return runAs(who, () => handler(req), name);
 }
 
 export { guarded as GET, guarded as POST, guarded as DELETE };

@@ -61,8 +61,13 @@ export async function askedHere(ask: SessionAsk): Promise<boolean> {
   return (await usesCloud()) ? !!ask.deviceId && ask.deviceId === thisDeviceId() : true;
 }
 
-/** Whether an answer counts here: given on this computer, or from elsewhere while this computer takes those. */
-const counts = (ask: SessionAsk) => ask.answeredVia !== "elsewhere" || !!deviceConfig().remoteAnswers;
+/**
+ * Whether an answer counts here: given on this computer, from elsewhere while this computer takes those, or by one of
+ * your agents while this computer lets them answer questions.
+ */
+const counts = (ask: SessionAsk) =>
+  ask.answeredVia === "agent" ? ask.kind === "question" && !!deviceConfig().agentAnswers
+    : ask.answeredVia !== "elsewhere" || !!deviceConfig().remoteAnswers;
 
 /**
  * Records something a running session's agent waits for you to answer, open for `openMs`, and tells you: a
@@ -72,7 +77,8 @@ export async function openAsk(session: Session, kind: AskKind, text: string, too
   const cloud = await usesCloud();
   const ask = await repo.createAsk({
     sessionId: session.id, deviceId: cloud ? session.deviceId : null, kind, tool, text: text.slice(0, 4000),
-    remoteOk: cloud && !!deviceConfig().remoteAnswers, expiresAt: new Date(Date.now() + openMs).toISOString(),
+    remoteOk: cloud && !!deviceConfig().remoteAnswers, agentOk: kind === "question" && !!deviceConfig().agentAnswers,
+    expiresAt: new Date(Date.now() + openMs).toISOString(),
   });
   const who = AGENT_LABEL[session.agent];
   await repo.addSessionEvent(
@@ -151,6 +157,19 @@ export async function answerHere(id: string, answer: string): Promise<SessionAsk
   return a;
 }
 
+/**
+ * One of your agents answers a question over this computer's MCP server (answer_question), while this computer lets
+ * them: a question only, never a permission. Agents signed in to PacedMind Cloud answer through the database instead,
+ * which takes it by the question's `agent_ok`; this computer checks its setting again before passing it on (counts).
+ */
+export async function answerByAgent(ask: SessionAsk, answer: string): Promise<SessionAsk> {
+  if (ask.kind !== "question") throw new Error("Agents answer questions only. A permission is the user's to give.");
+  if (!deviceConfig().agentAnswers) throw new Error("This computer doesn't let agents answer its sessions' questions (Settings → General → Agents answer questions). Ask the user.");
+  const a = await repo.answerAsk(ask.id, answer, "agent");
+  waiters().get(ask.id)?.();
+  return a;
+}
+
 export type AskAnswerResult = { ok: boolean; error?: string; message?: string; needCode?: boolean };
 
 /**
@@ -206,8 +225,9 @@ export async function withdrawHere(id: string) {
 }
 
 /** What an answer did, for the session's history. */
-export function answeredText(session: Session, kind: AskKind, answer: string): string {
+export function answeredText(session: Session, kind: AskKind, answer: string, byAgent = false): string {
   const who = AGENT_LABEL[session.agent];
+  if (kind === "question" && byAgent) return `Your agent answered in PacedMind, and ${who} went on: ${clip(answer)}`;
   if (kind === "question") return `You answered in PacedMind, and ${who} went on: ${clip(answer)}`;
   return answer === "allow" ? `You allowed it in PacedMind, and ${who} went on` : `You refused it in PacedMind, and ${who} went on`;
 }

@@ -29,6 +29,7 @@ When a session starts, from a task, from **Sessions** or at an agent's request, 
    * **in a desktop app**: opens the app with a new session in the folder and the first message written (*Opened in the Claude app on DESKTOP-1 (you started it here). Send the first message there to start.*). The session stays **Starting** until the agent calls `start_task`;
    * **in Claude Code on the web**: opens a terminal in the folder that sends the task with `claude --cloud`, and marks the session **Running** (*Sent to Claude Code on the web from a terminal in app: you started it here*);
    * **in Codex cloud**: sends the task with `codex cloud exec` (*Sending it to Codex cloud: you started it here*), and marks the session **Running** with the task's link once Codex takes it on (*Codex cloud took it on in the my-app environment*);
+   * **in Execute**, on a computer where Execute runs, for a session a request starts: starts a new thread in Execute with the first message and the task's model settings, and keeps the session **Starting** until its agent calls `start_task`. See [Sessions in Execute](/agents/start-and-manage#sessions-in-execute);
 4. sets the task's **Done by** to that agent, and moves a task in **Todo** or **Backlog** to **In progress**.
 
 The session's first event says why it started:
@@ -40,6 +41,7 @@ The session's first event says why it started:
 | *a request with a fresh 2FA code* | A request from the web app or another computer, with a two-factor code, on a computer set to **Start**. |
 | *a request without a 2FA code, as this computer allows* | The same, without a code, on a computer whose **Two-factor code** is off. |
 | *an agent's request from elsewhere, as this computer allows* | An agent's request, on a computer whose **Two-factor code** is off and that is set to **Start**. See [When an agent asks](/agents/start-and-manage#when-an-agent-asks). |
+| *an agent asked over this computer's MCP server, as this computer allows* | An agent's request over this computer's own MCP server, with **Your agents** set to **Start**. |
 
 The agent's first message starts with the task title and asks the agent to use it as the session name, then identifies the task and session for PacedMind:
 
@@ -180,6 +182,7 @@ Each session keeps a list of events, shown in **Sessions** under **What PacedMin
 | --- | --- |
 | *Opened Claude Code in a terminal on DESKTOP-1: you started it here. Waiting for the agent to check in.* | PacedMind opened the terminal. The reason says why ([above](#1-start)). |
 | *Opened in the Claude app on DESKTOP-1 (you started it here). Send the first message there to start.* | PacedMind opened the desktop app. |
+| *Started Claude Code (Claude Opus 5.5 · thinking high) in Execute on DESKTOP-1: you allowed a request. Waiting for the agent to check in.* | PacedMind started a thread in Execute, with that model. What the thread does next is recorded too: see [Sessions in Execute](/agents/start-and-manage#sessions-in-execute). |
 | *Sent to Claude Code on the web from a terminal in app: you started it here* | A terminal sent the task to Claude Code on the web. |
 | *Sending it to Codex cloud: you started it here*, then *Codex cloud took it on in the my-app environment* | PacedMind sent the task to Codex cloud, and Codex accepted it. |
 | *Connected from Claude Code 2.1.278* | The agent of a session PacedMind started in a terminal connected to PacedMind's MCP server, with the name and version of its MCP client. |
@@ -214,6 +217,7 @@ Each session keeps a list of events, shown in **Sessions** under **What PacedMin
 | *Reopened in a terminal* | You selected **Resume in terminal**. |
 | *Reopened in a new terminal* | You selected **Reopen in terminal** for a running session whose terminal was gone. |
 | *You asked for changes:* and the start of your text | You selected **Request changes**. |
+| *Sent back to its Execute thread* | Changes went to a session's thread in Execute. |
 | *You answered its questions:* and the start of your answers | You selected **Answer its question** or **Answer its questions**. |
 | *Opened in the Claude app* | You selected **Continue in Claude app** or **Open the Claude app**. |
 | *Opened a terminal to pull the cloud session in (claude --teleport)* | You selected **Pull into terminal**. |

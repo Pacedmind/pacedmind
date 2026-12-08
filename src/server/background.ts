@@ -93,6 +93,10 @@ export function startBackground() {
     await syncDevice();
     await saveToolsOnce();
   });
+  // Sessions running in Execute's threads here have no hooks: what each thread waits for becomes their session events.
+  every(10_000, "Execute sessions", () => import("./execute/launch").then((m) => m.syncTaskThreads()), { writes: true });
+  // Execute's models and the agents' usage limits here, for agents choosing where to run what (list_computers, get_usage).
+  every(60_000, "Execute models and limits", () => import("./devices").then((m) => m.noteExecuteAgents()));
   // Codex cloud tasks don't report back; asking Codex tells which are ready.
   g.__organizerCloud = every(60_000, "Codex cloud check", () => whenChanged("Codex cloud", 10 * 60_000, checkCodexCloud), { writes: true });
   // Which repository each project is, for your other computers, and this computer's folders after merges elsewhere.

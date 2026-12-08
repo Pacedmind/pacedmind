@@ -39,7 +39,8 @@ const EFFECT: Record<string, string> = {
   get_settings: "the work hours and the account's MCP address",
   list_computers: "the user's computers and what their agents have",
   list_task_note_displays: "the displays of a computer for floating task notes, and recent note results",
-  list_sessions: "agent sessions and what they handed back",
+  list_sessions: "agent sessions, what each waits for and what they handed back",
+  get_session: "one agent session with its history, open questions and latest report",
   get_next_task: "the next task in a project that is ready to work on",
   create_area: "adds a new area",
   create_project: "adds a new project to an area",
@@ -67,8 +68,14 @@ const EFFECT: Record<string, string> = {
   delete_project: "deletes a project, keeping its tasks in the area",
   delete_task: "deletes a task with its sub-tasks, sessions and dependencies",
   delete_event: "deletes a calendar event, or every occurrence of a weekly one",
-  start_session: "asks one of the user's computers to start Claude Code or Codex on a task",
-  request_changes: "asks to reopen an agent session on the user's computer with the changes the user wants",
+  start_session: "asks one of the user's computers to start Claude Code or Codex on a task with the model it names, which that computer starts or holds for the user's approval as its own settings say",
+  request_changes: "sends the changes the user wants to an agent session on the user's computer, which reopens it or holds it for the user's approval as its own settings say",
+  continue_session: "asks the computer an agent session runs on to let it go on (after a usage limit, a stop or a turn that ended early), which that computer does or holds for the user's approval as its own settings say",
+  stop_session: "asks the computer an agent session runs on to stop the agent's current turn, leaving the session open",
+  move_session: "stops and closes an agent session, adds the handover to its task's description, and asks a computer to start a new session on the task",
+  wait_for_session: "one agent session's state and history, waiting up to 50 seconds for something new",
+  answer_question: "answers a question an agent session asked the user, where that session's computer lets agents answer",
+  get_usage: "the usage limits of the user's agents on each computer, how they moved lately, and what PacedMind's sessions used per day",
   list_workspaces: "the team workspaces the user is in, with their role, members and shared areas",
   get_workspace: "one team workspace's members, waiting invitations, domains and shared areas",
   list_webhooks: "the user's own webhooks in their team workspaces",
@@ -92,12 +99,21 @@ const OUTSIDE: Record<string, string> = {
   show_task_note: "a window on one of the user's own computers",
   start_session: "an agent session on one of the user's own computers",
   request_changes: "an agent session on one of the user's own computers",
+  continue_session: "an agent session on one of the user's own computers",
+  stop_session: "an agent session on one of the user's own computers",
+  move_session: "agent sessions on the user's own computers",
+  answer_question: "an agent session on one of the user's own computers",
   set_webhook: "the https address the user gives, which PacedMind's database calls with signed task events from then on",
 };
 // Deletes whose descriptions tell the assistant to ask the user first, and other changes that can't be undone.
 const ASKS_FIRST = new Set(["delete_area", "delete_project", "delete_task", "delete_event", "remove_member", "delete_webhook"]);
 const FINAL = new Set(["close_session", "disconnect_tasks", "remove_workspace_domain", "share_area"]);
-const LAUNCHES = new Set(["start_session", "request_changes"]);
+const LAUNCHES = new Set(["start_session", "request_changes", "continue_session", "move_session"]);
+// Launch-kind tools that don't start anything, and other changes with reasons of their own.
+const OWN_REASON: Record<string, string> = {
+  stop_session: "Destructive: it interrupts the agent's current turn, whose unfinished step is lost. The session stays open and continue_session goes on with it; connections without two-factor sign-in are refused.",
+  answer_question: "Destructive: the agent goes on with the answer, which can't be taken back. Only questions (never permissions), only where that computer lets agents answer (off by default), and connections without two-factor sign-in are refused.",
+};
 
 const problems: string[] = [];
 function justify(t: Tool) {
@@ -109,6 +125,8 @@ function justify(t: Tool) {
     : `Not read-only: it ${effect}.`;
   const destructive = !a.destructiveHint
     ? (a.readOnlyHint ? "Not destructive: it changes nothing." : "Not destructive: it only adds; nothing that exists is overwritten or removed.")
+    : OWN_REASON[t.name]
+      ? OWN_REASON[t.name]
     : ASKS_FIRST.has(t.name)
       ? "Destructive: the deletion can't be undone. The tool's description tells the assistant to ask the user first, and the host asks for confirmation."
       : FINAL.has(t.name)

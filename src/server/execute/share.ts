@@ -8,7 +8,7 @@ import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import { pairCode } from "@/lib/pair-code";
 import { platformName } from "@/lib/types";
 import * as repo from "@/server/repo";
-import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients } from "./engine";
+import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients, t3Millis } from "./engine";
 
 /**
  * Execute on your other computers (Settings → General → Execute): they connect to this computer's T3 the way T3's
@@ -172,7 +172,11 @@ export async function setShare(on: boolean): Promise<void> {
   await applyShare();
 }
 
-const at = (v: unknown) => (v == null ? null : String(v));
+/** A time from T3 as ISO text, null if none. */
+const at = (v: unknown): string | null => {
+  const ms = t3Millis(v);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+};
 
 /** The names T3 gives its own clients, which say nothing about the computer. */
 const T3_LABELS = new Set(["T3 Code Web", "T3 Code Desktop"]);

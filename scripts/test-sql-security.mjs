@@ -63,6 +63,10 @@ try {
   console.log("execute_pairing.sql: share and thread-area reports, fresh codes, the two computers alone, answered once, quotas and the network passed.");
   await db.exec(await read("supabase/tests/update_requests.sql"));
   console.log("update_requests.sql: fresh codes, the computer asked alone, started and finished once, withdrawing, quotas and accounts passed.");
+  await db.exec(await read("supabase/tests/agent_session_control.sql"));
+  console.log("agent_session_control.sql: continue and stop requests, the agent's name, recovery and agents' answers passed.");
+  await db.exec(await read("supabase/tests/area_computer.sql"));
+  console.log("area_computer.sql: an area's computer, personal and of the same account, and a computer's homes for areas passed.");
   await db.exec(await read("supabase/tests/shared_task_people.sql"));
   console.log("shared_task_people.sql: creator integrity, avatar choices and team isolation passed.");
   const { rows } = await db.query("select count(*)::int as accounts from auth.users");

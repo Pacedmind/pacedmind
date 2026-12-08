@@ -1,6 +1,6 @@
 ---
 title: Start, resume and close sessions
-description: Where agent sessions start from, what happens when an agent asks for one, which agent runs them and where, in a terminal, a desktop app or the cloud, which folder they use, what agents may do without asking, which other MCP servers they get, and how to resume, finish or close a session.
+description: Where agent sessions start from, what happens when an agent asks for one, which agent runs them and where, in a terminal, Execute, a desktop app or the cloud, which folder they use, what agents may do without asking, which other MCP servers they get, and how to resume, finish or close a session.
 ---
 
 ## Start a session
@@ -29,10 +29,12 @@ A message confirms the start, such as *Started DEV-22 in a new terminal*, *Opene
 
 An agent you talk to asks for a session with `start_session` when you ask it to. Where the session would run decides what happens:
 
-* **On this computer**, the request waits in PacedMind's window: a card, *Start a session on this computer?*, with the task, the agent and where it runs, the folder, and who asked (*Asked by an agent over MCP*), with **Refuse** and **Allow**, and a notification such as *Start DEV-22 with Claude Code · Terminal?*. Nothing starts until you allow it, within 10 minutes.
+* **On this computer**, its **Your agents** setting decides (**Settings → This computer → General**), for your own Claude Code and Codex connected to this computer's MCP server and for Execute's threads. With **Ask me**, the default, the request waits in PacedMind's window: a card, *Start a session on this computer?*, with the task, the agent and where it runs, the folder, and who asked (*Asked by an agent over MCP*, or with its name, such as *Asked by Claude Code, an agent over MCP*), with **Refuse** and **Allow**, and a notification such as *Start DEV-22 with Claude Code · Terminal?*. Nothing starts until you allow it, within 10 minutes. With **Start**, the session starts at once, with the model, thinking level and speed the agent picked, except one in the agent's cloud, which still waits for you; its history says *…: an agent asked over this computer's MCP server, as this computer allows*. With **Refuse**, the agent is told this computer refuses them. The same setting decides what happens to changes an agent sends back to a session with `request_changes`, and to a session it asks to go on with `continue_session` (*Let a session go on?*).
+
+A session started at an agent's request carries that agent's mark: its name with its icon (Claude Code, Codex, ChatGPT and other known clients by their own, others as a robot) next to the session in **Sessions** and in the task's details, and *Asked by* in the session's details.
 * **On another of your computers**, with an account: when the agent names that computer, or the task runs there, or the agent is connected to PacedMind Cloud. The request is marked as an agent's and asks for a new session only. An agent never counts as having a two-factor code, so only a computer whose **Two-factor code** is off takes it. That computer's **From elsewhere** setting then decides, as for any request without a code: **Refuse**, **Ask me** (the same card there, *Asked by an agent, from elsewhere*) or **Start**, at once. Where the code is on, the agent gets a link to the task instead, where you start it with **Start** and your code. A session started at once says so in its history: *…: an agent's request from elsewhere, as this computer allows*.
 
-Switching a computer's two-factor code off lets the agents you connected ask it for sessions, and with **Start** they start at once, in a folder of that computer's, on a task whose text the agent may have written. Keep the code on for any computer where you wouldn't let an agent start another agent without you. See [General](/settings#general).
+Switching a computer's two-factor code off lets the agents you connected ask it for sessions, and with **Start** they start at once, in a folder of that computer's, on a task whose text the agent may have written. Keep the code on for any computer where you wouldn't let an agent start another agent without you. **Your agents** set to **Start** does the same for the agents on this computer: keep it for a computer whose project folders you'd let an agent work in alone. See [General](/settings#general).
 
 ## Which agent runs
 
@@ -51,6 +53,48 @@ A session runs in one of three places, chosen per task with **Run in**, in its [
 Until a task's place is chosen, it runs in a terminal when the agent's command-line tool is installed on the computer, else in the agent's desktop app. PacedMind finds out what the computer has on its own, when it starts and every half hour.
 
 A cloud session works on a copy of a repository. Claude Code on the web uses the folder's repository, from GitHub or uploaded when it has none there. Codex cloud uses the repository of the project's Codex environment, starting from the folder's current branch. The whole task goes with the first message, its title, description, **Done when** list and sub-tasks, with the instruction to work on a new branch named `agent/` and the task key, and to open a pull request when it's ready. Starting a cloud session needs the agent's command-line tool on the computer, and sends the task to that agent's cloud.
+
+### Sessions in Execute
+
+Where Execute runs on a computer, it runs the agents there, in every place but the agent's cloud:
+
+* Your own **Start with Claude Code** opens Execute with the task (*Opened DEV-22 in Execute*), where you start its thread yourself.
+* A session that a request starts, whether an agent's, one from the web app or another computer, or one you allowed in the window, starts right away as a new thread in Execute, without the window. It works in the task's folder, is titled with the task's key and title, such as *DEV-22 · Start sessions from the app*, and runs with the task's **Model**, **Thinking** and **Speed**, else Execute's default model. The folder's project in Execute goes under the task's area, unless it's under one already.
+
+Such a session is a PacedMind session like one in a terminal: its agent checks in with `start_task` and hands the task back with `finish_task`, and `list_sessions` shows it *in Execute on DESKTOP-1*. Its history starts with *Started Claude Code (Claude Opus 5.5 · thinking high) in Execute on DESKTOP-1:* and why it started.
+
+An Execute thread has no hooks, so PacedMind looks at what it does every 10 seconds and records each change in the session's history, which notifies you when the session needs you, as for a terminal session:
+
+| History | When |
+| --- | --- |
+| *Claude Code waits for your answer in Execute* | The thread waits for an answer or a permission in Execute. |
+| *Claude Code paused at the usage limit in Execute* | The agent stopped at a usage limit. |
+| *Claude Code's turn failed in Execute:* and the error | The agent's turn ended on an error. |
+| *Claude Code's turn in Execute ended without handing the task back* | The turn ended without `finish_task`. |
+| *Claude Code went on in Execute* | The agent went back to work after one of those. |
+| *Claude Code's Execute thread isn't in Execute's list any more (archived or deleted). Close the session if it's done with* | The thread was archived or deleted in Execute. The session stays as it is until you close it. |
+
+**Request changes**, or an agent's `request_changes`, sends the changes to the same thread (*Sent DEV-22 back to its thread in Execute*), where the agent reads them with `start_task`. When the thread is gone: *That session's Execute thread is gone. Start a new session for the task.*
+
+### Threads in an area
+
+Execute's thread list groups threads by area. Each area has one folder, on one of your computers, where its threads start.
+
+Until it has one, the **+** beside the area, and its *No threads · Choose a folder* row, ask for it: *Choose Dev's folder. Its threads start there from now on.* The menu offers the area's folders on your computers, the folder that holds two or more of its projects' folders, and the folders its threads used before, each with the computer it's on, then **Browse…** for any other folder (with several computers connected, **Browse this computer…** and one for each of them). The folder you choose becomes the area's workspace on that computer, as **Area workspaces** in Settings sets it, and, signed in to PacedMind Cloud, that computer becomes the area's computer for all your computers. A new thread opens there.
+
+From then on, **+** starts a new thread in the area's folder at once, and the arrow beside it opens:
+
+| Item | What it does |
+| --- | --- |
+| The area | A new thread in its folder. |
+| Its projects | A new thread in the project's folder, shown inside the area's when it is there (`./organizer-app`). A project without a folder of its own starts in the area's; its **Choose folder** gives it one. |
+| **Link ChessV2 to chess-v2**, **Link 2 projects to their folders** | Shown when folders in the area's folder have the names of projects without a folder: makes them those projects' folders in one click. |
+| **Another folder…** | Any folder on any of your computers, for this thread only. |
+| **Change folder or computer…** | The area's folder, ticked, its folders on your other computers and the ones used before: selecting one makes it the area's, and its computer the area's computer. **Browse…** chooses any other folder, and **Connect** connects one of your computers that shares Execute but isn't connected here yet. |
+
+A project's **Choose folder** lists the folders in the area's folder, those with the project's name first (*Same name*). **New folder** makes one there with the project's name, **Elsewhere…** opens the folder picker, and **Use Dev's folder** keeps the area's.
+
+A folder chosen on another of your computers is asked of that computer, which shows the request and makes it the area's or the project's folder there once you allow it. The thread starts there meanwhile.
 
 ## Complete startup
 
@@ -133,12 +177,12 @@ When a project limits the MCP servers its sessions get on this computer, Claude 
 
 ## What agents may do without asking
 
-Sessions PacedMind starts in a terminal reach PacedMind with a token of their own, which works only for their task, only while they run, and only for these 24 MCP tools:
+Sessions PacedMind starts in a terminal reach PacedMind with a token of their own, which works only for their task, only while they run, and only for these 26 MCP tools:
 
-* reading: `get_overview`, `list_areas`, `list_projects`, `get_project`, `list_tasks`, `get_task`, `list_events`, `get_agenda`, `list_sessions`, `list_computers`, `get_settings`, `get_preferences`, `list_workspaces`, `get_workspace`, `get_next_task`;
+* reading: `get_overview`, `list_areas`, `list_projects`, `get_project`, `list_tasks`, `get_task`, `list_events`, `get_agenda`, `list_sessions`, `get_session`, `list_computers`, `get_usage`, `get_settings`, `get_preferences`, `list_workspaces`, `get_workspace`, `get_next_task`;
 * the session protocol: `start_task`, `attach_image`, `report_progress`, `ask_user`, `finish_task`;
 * task notes: `list_task_note_displays` and `show_task_note`, for its own task when you ask for it. With several displays and no remembered choice, it asks which one and whether to remember it before showing a note;
-* adding tasks and updating its own: `create_task`, for open tasks (to do or in the backlog), and `update_task`, for the session's own task, without its status, agent, assignee, project, area, where it runs, folder or needs.
+* adding tasks and updating its own: `create_task`, for open tasks (to do or in the backlog), and `update_task`, for the session's own task, without its status, agent, assignee, project, area, where and on which computer it runs, folder, model or needs.
 
 Claude Code runs them without asking you first: PacedMind passes this list when it starts it. Codex follows its own approval settings.
 

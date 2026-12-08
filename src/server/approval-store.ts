@@ -21,8 +21,8 @@ export interface Approval {
   /** The launch request it answers, or null when it's this computer's own (an agent over MCP). */
   requestId: string | null;
   from: ApprovalFrom;
-  /** Start a new session, resume one, or send one back to its agent with changes. */
-  kind: LaunchRequestKind;
+  /** Start a new session, resume one, send one back to its agent with changes, or let one go on (continue). */
+  kind: Exclude<LaunchRequestKind, "stop">;
   taskId: number;
   key: string;
   agent: AgentId;
@@ -33,6 +33,10 @@ export interface Approval {
   changes?: { sessionId: string; text: string };
   /** For resuming a session: which one, and "desktop" when a terminal conversation moves into the Claude app. */
   resume?: { sessionId: string; to?: Surface };
+  /** For a session to go on (continue): which one, and the message it goes on with, if any (untrusted text the agent reads). */
+  continue?: { sessionId: string; text: string | null };
+  /** The agent that asked, as the request names it ("ChatGPT"): a label only. */
+  agentName?: string | null;
   /** For starting one: what its task needs that the agent doesn't have here (Task.needs), by name. */
   missing?: string[];
   requestedAt: number;

@@ -3,28 +3,32 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ImageError, removeImageFiles, storeImage, type StoredImage } from "../attachments";
 import { deviceConfig, projectServers, revokeSessionTokens } from "../device";
-import { deviceIdFor, noteAccountServers, offeredDevice } from "../devices";
+import { deviceIdFor, localTools, noteAccountServers, offeredDevice, refreshAgentModels, runsHere } from "../devices";
 import { agentExtras, folderExtras, sortReported, type ReportedServers } from "../extras";
 import { noteSessionMcp, sessionMcp } from "../session-mcp";
 import { nextReadyTask } from "../dependencies";
-import { forgetSessionFiles, plannedFolder } from "../launcher";
-import { askForChanges, askFromAgent } from "../requests";
-import { activeSession, changesProblem, closeSession, edgeWouldLoop, finishTask } from "../ops";
+import { forgetSessionFiles, plannedFolder, plannedSurface, startSession } from "../launcher";
+import { askContinue, askForChanges, askFromAgent } from "../requests";
+import { activeSession, changesProblem, closeSession, edgeWouldLoop, finishTask, requestChanges } from "../ops";
+import { executeHere } from "../execute/here";
+import { modelSelectionOf, type ModelCatalog, type ModelSelection } from "@/lib/agent-models";
 import * as repo from "../repo";
 import { MODE } from "../supabase";
 import { refusedStepUp } from "../step-up";
-import { computers, findComputer } from "./computers";
+import { computers, findComputer, limitsLine } from "./computers";
 import { cloudOrigin } from "../supabase-config";
-import { callerSession } from "./principal";
-import { QUESTION_CALL_MS, QUESTION_OPEN_MS, answeredText, openAsk, waitForAnswer } from "../asks";
-import { planText } from "@/lib/dates";
+import { callerName, callerSession } from "./principal";
+import { QUESTION_CALL_MS, QUESTION_OPEN_MS, answerByAgent, answeredText, openAsk, waitForAnswer } from "../asks";
+import { recoveryFrom } from "@/lib/recovery";
+import { nearlyUsed, runningOut, usedUp, windowText } from "@/lib/usage-limits";
+import { attentionOf, attentionWords, eventLine, planText } from "@/lib/dates";
 import {
   AGENT_LABEL, APP_LABEL, CLOUD_LABEL, LIVE_STATUSES, MCP_NAME, OLD_MCP_NAME, SURFACE_LABEL, agentOf, isAnswers, isLiveSession,
   deviceOnline, type AgentId, type Device, type LaunchRequest, type Report, type ReportCriterion, type Session, type Surface, type Task,
 } from "@/lib/types";
 import { sessionUse, usageText } from "@/lib/usage";
 import {
-  agentSchema, describeTask, fail, findProject, findSession, findTask, imageLine, plural, projectRef, reportCounts, taskRef, tool,
+  agentSchema, describeTask, fail, findProject, findSession, findTask, imageLine, plural, projectRef, reportCounts, reportText, taskRef, tool,
 } from "./common";
 
 const SESSION_TEXT: Record<Session["status"], string> = {
@@ -36,13 +40,15 @@ const SESSION_TEXT: Record<Session["status"], string> = {
 const deviceNames = async () => new Map((await repo.listDevices()).map((d) => [d.id, d.name]));
 
 /** "in a terminal on DESKTOP-1", "in the Claude app on DESKTOP-1" or "in Claude Code on the web". */
-function placeText(agent: AgentId, surface: Surface, deviceId: string | null, devices: Map<string, string>): string {
+function placeText(agent: AgentId, surface: Surface, deviceId: string | null, devices: Map<string, string>, execute = false): string {
   if (surface === "cloud") return `in ${CLOUD_LABEL[agent]}`;
   const on = deviceId ? ` on ${devices.get(deviceId) ?? "another computer"}` : "";
-  return surface === "desktop" ? `in the ${APP_LABEL[agent]}${on}` : `in a terminal${on}`;
+  return surface === "desktop" ? `in the ${APP_LABEL[agent]}${on}` : execute ? `in Execute${on}` : `in a terminal${on}`;
 }
 
-function sessionLine(s: Session, tasks: Map<number, Task>, reports: Map<string, Report[]>, devices: Map<string, string>): string {
+function sessionLine(
+  s: Session, tasks: Map<number, Task>, reports: Map<string, Report[]>, devices: Map<string, string>, now?: string | null, execute = false,
+): string {
   const t = tasks.get(s.taskId);
   const report = reports.get(s.id)?.[0] ?? null;
   // A session reopened for changes has been at work since the user asked for them.
@@ -50,15 +56,43 @@ function sessionLine(s: Session, tasks: Map<number, Task>, reports: Map<string, 
   const at = (working ?? s.finishedAt ?? s.endedAt ?? s.startedAt).replace("T", " ");
   const counts = report ? reportCounts(report) : "";
   const used = usageText(sessionUse(s));
-  return `Session ${s.id} · ${t ? `${t.key} ${t.title}` : `task #${s.taskId}`} · ${AGENT_LABEL[s.agent]} ${placeText(s.agent, s.surface, s.deviceId, devices)} · ` +
+  return `Session ${s.id} · ${t ? `${t.key} ${t.title}` : `task #${s.taskId}`} · ${AGENT_LABEL[s.agent]} ${placeText(s.agent, s.surface, s.deviceId, devices, execute)} · ` +
     `${SESSION_TEXT[s.status]} · ${at}${report && report.outcome !== "done" ? ` · handed back ${report.outcome}` : ""}` +
-    `${s.note ? ` · ${s.note}` : ""}${counts ? ` (${counts})` : ""}${used ? ` · used ${used}` : ""}`;
+    `${s.note ? ` · ${s.note}` : ""}${counts ? ` (${counts})` : ""}${used ? ` · used ${used}` : ""}${now ? ` · now: ${now}` : ""}`;
 }
 
-/** Session lines with their reports and computers looked up once. */
+/**
+ * What a running session does now, in words: what it waits for you about (its latest event, attentionOf), and for one in
+ * an Execute thread on this computer, what that thread does. Null for a session that isn't running.
+ */
+async function sessionsNow(sessions: Session[]): Promise<Map<string, string>> {
+  const live = sessions.filter(isLiveSession);
+  const out = new Map<string, string>();
+  if (!live.length) return out;
+  const [events, threads] = await Promise.all([
+    repo.sessionEventsFor(live.map((s) => s.id)),
+    HOSTED ? null : import("../execute/launch").then((m) => m.threadStateText).catch(() => null),
+  ]);
+  for (const s of live) {
+    const e = attentionOf(events[s.id] ?? []);
+    const last = (events[s.id] ?? []).at(-1);
+    const parts = [
+      e ? `waits for you (${attentionWords(e.kind).toLowerCase()}): ${e.text}` : last ? `latest: ${eventLine(last)}` : null,
+      threads?.(s.id) ?? null,
+    ].filter(Boolean);
+    if (parts.length) out.set(s.id, parts.join(" · ").slice(0, 600));
+  }
+  return out;
+}
+
+/** Session lines with their reports, computers and what the running ones do now, looked up once. */
 async function sessionLines(sessions: Session[], tasks: Map<number, Task>): Promise<string[]> {
-  const [reports, devices] = await Promise.all([repo.reportsForSessions(sessions.map((s) => s.id)), deviceNames()]);
-  return sessions.map((s) => sessionLine(s, tasks, reports, devices));
+  const [reports, devices, now, threadOf] = await Promise.all([
+    repo.reportsForSessions(sessions.map((s) => s.id)), deviceNames(), sessionsNow(sessions),
+    HOSTED ? null : import("../execute/launch").then((m) => m.threadOfSession).catch(() => null),
+  ]);
+  // A session in an Execute thread is a terminal session to the account; this computer knows its thread.
+  return sessions.map((s) => sessionLine(s, tasks, reports, devices, now.get(s.id), !!threadOf?.(s.id)));
 }
 
 /** The agent that runs a task: its own, else the project's, else Claude Code. None for a task that is the user's own. */
@@ -126,22 +160,33 @@ async function sessionComputer(t: Task, agent: AgentId, name?: string): Promise<
   return list.find((d) => d.id === offered) ?? fail("None of the user's computers is signed in to PacedMind. Sessions run on a computer with the PacedMind desktop app.");
 }
 
+/** What an agent asks of another computer: a new session for a task, or for one of its sessions to go on or stop. */
+type ComputerAsk = { kind: "start"; where?: Surface } | { kind: "continue" | "stop"; session: Session; message?: string | null };
+
 /**
- * Asks another computer for a session: it does what its own settings say (start, ask the user there, refuse), and only
- * where asking takes no two-factor code, since an agent never has one. Waits a few seconds for its answer.
+ * Asks another computer for a session, or for one of its sessions to go on or stop: it does what its own settings say
+ * (do it, ask the user there, refuse), and only where asking takes no two-factor code, since an agent never has one.
+ * Waits a few seconds for its answer.
  */
-async function askComputer(t: Task, agent: AgentId, where: Surface | undefined, d: Device): Promise<string> {
+async function askComputer(t: Task, agent: AgentId, d: Device, ask: ComputerAsk): Promise<string> {
+  const doing = ask.kind === "start" ? `starts ${t.key}` : ask.kind === "stop" ? `stops session ${ask.session.id}` : `lets session ${ask.session.id} go on`;
   const code = () =>
-    `${d.name} takes sessions from elsewhere only with the user's two-factor code, which you can't give. The user starts ${t.key} there with Start, ` +
+    `${d.name} takes requests from elsewhere only with the user's two-factor code, which you can't give. The user ${doing} there, ` +
     `or at ${taskLink(t)} with their code; to let you ask, they switch its Two-factor code off in PacedMind on ${d.name} (Settings → General). ` +
     "Give the user that link; don't ask again.";
   if (d.remoteStart === "off") {
-    return `${d.name} refuses sessions asked for from elsewhere. The user starts ${t.key} there, or changes that in PacedMind on ${d.name} (Settings → General). Tell the user; don't ask again.`;
+    return `${d.name} refuses requests from elsewhere. The user ${doing} there, or changes that in PacedMind on ${d.name} (Settings → General). Tell the user; don't ask again.`;
   }
   if (d.remoteCode) return code();
   let r: LaunchRequest;
   try {
-    r = await repo.createLaunchRequest({ deviceId: d.id, taskId: t.id, agent, via: "agent", kind: "start", surface: where ?? null });
+    r = await repo.createLaunchRequest({
+      deviceId: d.id, taskId: t.id, agent, via: "agent", kind: ask.kind,
+      surface: ask.kind === "start" ? ask.where ?? null : null,
+      targetSessionId: ask.kind === "start" ? null : ask.session.id,
+      changes: ask.kind === "continue" ? ask.message?.trim() || null : null,
+      agentName: HOSTED ? null : callerName(),
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     // It switched its code on since its entry said otherwise.
@@ -153,14 +198,138 @@ async function askComputer(t: Task, agent: AgentId, where: Surface | undefined, 
     await new Promise((resolve) => setTimeout(resolve, 1500));
     r = (await repo.listLaunchRequests({ taskId: t.id, limit: 20 })).find((x) => x.id === r.id) ?? r;
   }
+  if (ask.kind !== "start") {
+    const which = `session ${ask.session.id} (${t.key})`;
+    if (r.status === "launched") return `${d.name}: ${r.note ?? (ask.kind === "stop" ? `stopped ${which}` : `${which} goes on`)}`;
+    if (r.status !== "pending") return `${d.name} didn't ${ask.kind === "stop" ? "stop" : "go on with"} ${which}: ${r.note ?? r.status}. Tell the user; don't ask again.`;
+    if (ask.kind === "continue" && d.remoteStart === "ask") {
+      return `Asked ${d.name}: ${which} goes on once the user allows it in PacedMind there (up to 10 minutes). Tell the user; don't ask again.`;
+    }
+    return `Sent to ${d.name}, which acts on it as soon as it sees the request` +
+      `${deviceOnline(d) ? "" : "; it hasn't been online in the last few minutes, and the request waits there for 10 minutes"}.`;
+  }
   const what = `${AGENT_LABEL[agent]} on ${t.key}`;
   if (r.status === "launched") return `${d.name} started ${what}${r.sessionId ? ` (session ${r.sessionId})` : ""}. It reports back here as it works.`;
   if (r.status !== "pending") return `${d.name} didn't start ${what}: ${r.note ?? r.status}. Tell the user; don't ask again.`;
-  if (d.remoteStart === "ask" || (where ?? t.runIn) === "cloud") {
+  if (d.remoteStart === "ask" || (ask.where ?? t.runIn) === "cloud") {
     return `Asked ${d.name}: ${what} waits for the user to allow it in PacedMind there (up to 10 minutes). Tell the user; don't ask again.`;
   }
   return `Sent to ${d.name}, which starts ${what} as soon as it sees the request` +
     `${deviceOnline(d) ? "" : `; it hasn't been online in the last few minutes, and the request waits there for 10 minutes`}.`;
+}
+
+/**
+ * Has the computer a session runs on go on with it or stop it (continue_session, stop_session): this computer itself
+ * (a session in one of its Execute threads; going on by its setting for your agents), or another of the user's
+ * computers through a request, which does what its own settings say.
+ */
+async function controlSession(s: Session, kind: "continue" | "stop", message?: string | null): Promise<string> {
+  const t = (await repo.getTask(s.taskId)) ?? fail("That session's task is gone.");
+  if (!isLiveSession(s)) {
+    fail(`Session ${s.id} isn't running (${SESSION_TEXT[s.status]}). ${kind === "continue" ? "start_session starts a new one; request_changes sends a hand-back back to its agent." : "There's nothing to stop."}`);
+  }
+  if (s.surface === "cloud") fail(`Session ${s.id} runs in ${CLOUD_LABEL[s.agent]}, which PacedMind can't reach. The user follows it there.`);
+  if (s.surface === "desktop") fail(`Session ${s.id} runs in the ${APP_LABEL[s.agent]}, which PacedMind can't reach. The user goes on with it there.`);
+  if (!HOSTED && runsHere(s.deviceId)) {
+    const { continueTaskThread, controlsHere, stopTaskThread } = await import("../execute/launch");
+    if (!controlsHere(s)) {
+      fail(`Session ${s.id} runs in a terminal, which PacedMind can't type into or stop. The user does it there; or close_session and start_session (or move_session) run it again in Execute.`);
+    }
+    const setting = deviceConfig().agentStart;
+    if (setting === "off") fail("This computer refuses what agents ask of its sessions (Settings → This computer → General → Your agents). Tell the user; don't ask again.");
+    if (kind === "stop") {
+      const r = await stopTaskThread(s);
+      return r.ok ? r.text : fail(r.error);
+    }
+    if (setting === "auto") {
+      const r = await continueTaskThread(s, message);
+      return r.ok ? `${r.text} Follow it with get_session ${s.id} or wait_for_session.` : fail(r.error);
+    }
+    const a = (await askContinue(s, t, message?.trim() || null, callerName())) ?? fail(`${t.key} can't run on this computer: it has no folder here.`);
+    return `Asked the user to let session ${s.id} (${t.key}) go on: PacedMind shows the request in its window and a notification, and it goes on once they allow it (within ${Math.round((a.expiresAt - Date.now()) / 60_000)} minutes). Tell the user to look at PacedMind; don't ask again.`;
+  }
+  const d = s.deviceId ? await repo.getDevice(s.deviceId) : null;
+  if (!d || d.revokedAt) fail(`The computer session ${s.id} runs on is signed out of PacedMind.`);
+  return askComputer(t, s.agent, d, { kind, session: s, message });
+}
+
+/** A task's model settings in words: "claude-opus-5-5 · thinking high · fast". */
+export const modelWords = (m: ModelSelection) => [m.model, m.effort ? `thinking ${m.effort}` : null, m.speed].filter(Boolean).join(" · ");
+
+/**
+ * The models a session of `agent` can pick from where it would start, by what lists them: on this computer Execute's
+ * (where Execute runs it) or its CLI's, read now; on another computer what it last reported. Null when they can't be
+ * known there (that computer hasn't said); fails where a session can't take a model at all.
+ */
+async function modelsWhere(agent: AgentId, there: Device | null, surface: Surface):
+  Promise<{ catalog: ModelCatalog; defaultModel: string | null; resolve?: (id: string) => string | null } | null> {
+  const who = AGENT_LABEL[agent];
+  if (surface === "cloud") fail(`A session in ${CLOUD_LABEL[agent]} runs with the model its cloud picks. Leave model, effort and speed out, or start it on a computer.`);
+  if (there) {
+    if (surface === "desktop") fail(`In the ${APP_LABEL[agent]} the app picks the model. Leave model, effort and speed out, or use where terminal.`);
+    // Where Execute runs that computer's sessions, its models are what they run with.
+    const catalog = there.agents[agent]?.execute?.available ? there.agents[agent]!.execute : there.agents[agent]?.models;
+    return catalog?.available ? { catalog, defaultModel: null } : null;
+  }
+  if (executeHere()) {
+    const found = await (await import("../execute/launch")).executeModels(agent, true);
+    if (!found) fail(`Execute isn't running on this computer, so ${who}'s models there can't be checked. Ask the user to open Execute once, or leave model, effort and speed out.`);
+    return found;
+  }
+  if (surface === "desktop") fail(`In the ${APP_LABEL[agent]} the app picks the model. Leave model, effort and speed out, or use where terminal.`);
+  const catalog = await refreshAgentModels(agent);
+  if (!catalog.available) fail(`Couldn't read ${who}'s models on this computer (is its CLI installed and signed in?). Leave model, effort and speed out for its default.`);
+  return { catalog, defaultModel: null };
+}
+
+/**
+ * The model settings the session you ask for runs with: the ones named, checked against the models of that computer's
+ * agent, else the task's own. They're saved on the task, where its sessions read them wherever they start (and the user
+ * sees them). Settings for another agent than the one starting go. Returns what it runs with, in words, or null for the
+ * agent's default.
+ */
+async function chooseModel(
+  t: Task, agent: AgentId, there: Device | null, where: Surface | undefined, want: { model?: string; effort?: string; speed?: string },
+): Promise<string | null> {
+  const own = t.modelSettings?.agent === agent ? t.modelSettings : null;
+  const save = async (next: ModelSelection | null) => {
+    if (JSON.stringify(next) !== JSON.stringify(t.modelSettings ?? null)) await repo.updateTask(t.id, { modelSettings: next });
+  };
+  const model = want.model?.trim() || own?.model || "";
+  if (!want.model?.trim() && !want.effort?.trim() && !want.speed?.trim()) {
+    await save(own);
+    return own ? modelWords(own) : null;
+  }
+  if (!model) fail("Name the model too (list_computers lists each computer's models), or leave effort and speed out for the agent's defaults.");
+  const effort = want.effort?.trim() || (want.model?.trim() ? null : own?.effort ?? null);
+  const speed = want.speed?.trim() || (want.model?.trim() ? null : own?.speed ?? null);
+  const surface = where ?? (there ? t.runIn ?? "terminal" : plannedSurface(t, agent));
+  const found = await modelsWhere(agent, there, surface);
+  let id = model;
+  if (id.toLowerCase() === "default") {
+    if (!effort && !speed) {
+      await save(null);
+      return null;
+    }
+    id = found?.defaultModel ?? id;
+  }
+  const next: ModelSelection = { agent, model: id, effort, speed };
+  if (!modelSelectionOf(next)) fail("A model, thinking level or speed has letters, digits and . _ : / - only. Use them as list_computers lists them.");
+  if (found) {
+    const place = there ? there.name : "this computer";
+    const known = found.resolve?.(id) ?? id;
+    const m = found.catalog.models.find((x) => x.id === known) ?? found.catalog.models.find((x) => x.id.toLowerCase() === known.toLowerCase());
+    if (!m) fail(`${AGENT_LABEL[agent]} on ${place} has no model ${id}. Its models: ${found.catalog.models.map((x) => x.id).join(", ") || "none"}.`);
+    next.model = m.id;
+    if (effort && !m.efforts.includes(effort)) {
+      fail(m.efforts.length ? `${m.name} takes the thinking levels ${m.efforts.join(", ")}, not ${effort}.` : `${m.name} has no thinking levels to pick on ${place}. Leave effort out.`);
+    }
+    if (speed && !m.speeds.some((x) => x.id === speed)) {
+      fail(m.speeds.length ? `${m.name} runs at the speeds ${m.speeds.map((x) => x.id).join(", ")}, not ${speed}.` : `${m.name} has no speeds to pick on ${place}. Leave speed out.`);
+    }
+  }
+  await save(next);
+  return `${modelWords(next)}${found ? "" : ` (not checked: ${there?.name ?? "that computer"} hasn't reported its models; it checks them when the session starts)`}`;
 }
 
 const NO_FILES =
@@ -273,6 +442,72 @@ async function recordEnvironment(s: Session, projectId: string | null, env: { mo
   if (state && sorted && !projectServers(projectId)) await noteAccountServers(s.agent, sorted.account).catch(() => {});
 }
 
+/** How a session you ask for runs: start_session's and move_session's fields. */
+const startFields = {
+  agent: agentSchema.optional(),
+  where: z.enum(["terminal", "desktop", "cloud"]).optional()
+    .describe("terminal (an Execute thread where Execute runs), desktop (the Claude or Codex app, with the first message written for the user to send) or cloud"),
+  computer: z.string().max(200).optional().describe("The computer's name or id from list_computers"),
+  model: z.string().max(120).optional().describe("The model's id as list_computers lists it for that computer and agent, or default"),
+  effort: z.string().max(30).optional().describe("Thinking level, one the model lists (such as low, medium, high, xhigh or max)"),
+  speed: z.string().max(30).optional().describe("Speed, one the model lists (such as standard or fast)"),
+  on_limit: z.enum(["wait", "tell"]).optional()
+    .describe("When it stops at its agent's usage limit in Execute: wait (goes on by itself once the limit resets) or tell (the user is told). Saved on the task"),
+  on_stall: z.enum(["nudge", "tell"]).optional()
+    .describe("When its turn in Execute ends without handing the task back: nudge (PacedMind reminds its agent once to go on) or tell. Saved on the task"),
+  anyway: z.boolean().optional().describe("Start even though the agent's usage limit there is used up (it then waits for the reset, or stops)"),
+};
+const startInput = { task: taskRef, ...startFields };
+
+type StartArgs = {
+  agent?: AgentId; where?: Surface; computer?: string; model?: string; effort?: string; speed?: string;
+  on_limit?: "wait" | "tell"; on_stall?: "nudge" | "tell"; anyway?: boolean;
+};
+
+/**
+ * Starts a session for `t` as start_session says: on the computer it goes to, with the model asked for, after checking
+ * that agent's usage limits there. Returns what happened, for the agent.
+ */
+async function startFor(t: Task, args: StartArgs): Promise<string> {
+  const who = args.agent ?? (await agentFor(t)) ?? "claude";
+  const there = await sessionComputer(t, who, args.computer);
+  if (!there && deviceConfig().agentStart === "off") {
+    fail("This computer refuses sessions agents ask for (Settings → This computer → General → Your agents). Tell the user; don't ask again.");
+  }
+  const runs = await chooseModel(t, who, there, args.where, { model: args.model, effort: args.effort, speed: args.speed });
+  const with_ = runs ? ` with ${runs}` : "";
+  const now = (await repo.getTask(t.id)) ?? t;
+  if (args.on_limit !== undefined || args.on_stall !== undefined) {
+    await repo.updateTask(t.id, { recovery: recoveryFrom(now.recovery, args.on_limit, args.on_stall) });
+  }
+  // What the agent's account there has left: a session would stop at once at a used-up limit.
+  const limits = there ? there.agents[who]?.limits : localTools()[who].limits;
+  const place = there?.name ?? "this computer";
+  const out = usedUp(limits, now.modelSettings?.agent === who ? now.modelSettings.model : null);
+  if (out && !args.anyway) {
+    fail(`${AGENT_LABEL[who]}'s ${windowText(out)} on ${place}: a session would stop at its limit right away. Use another agent or computer with room ` +
+      "(list_computers, get_usage), wait for the reset, or pass anyway (with on_limit wait it goes on by itself after the reset).");
+  }
+  const soon = out ? null : nearlyUsed(limits) ?? runningOut(limits);
+  const heads = soon ? ` Heads-up: ${AGENT_LABEL[who]} on ${place}: ${windowText(soon)}.` : "";
+  if (there) return `${await askComputer(t, who, there, { kind: "start", where: args.where })}${runs ? ` It runs${with_}.` : ""}${heads}`;
+  const surface = args.where ?? plannedSurface(t, who);
+  // This computer's setting says agents' sessions start without asking; the agent's cloud always waits for the user.
+  if (deviceConfig().agentStart === "auto" && surface !== "cloud") {
+    const r = await startSession(t.id, { agent: who, surface, reason: "agentHere", requestedBy: callerName() });
+    if (!r.ok) fail(`${t.key} didn't start: ${r.error ?? "unknown error"}`);
+    const s = r.session;
+    return `${r.message ?? `Started ${t.key}`}${with_ && !r.message?.includes("(") ? with_ : ""}${s ? `: session ${s.id}` : ""}. ` +
+      "Its agent checks in with start_task and reports here; follow it with wait_for_session" + (s ? ` ${s.id}` : "") + ", get_session or list_sessions." + heads;
+  }
+  const a = (await askFromAgent(t, who, args.where, callerName())) ?? fail(`${t.key} can't run on this computer: it has no folder here. set_folder asks for one.`);
+  return (
+    `Asked the user to allow ${t.key} with ${AGENT_LABEL[a.agent]}${with_} (${executeHere() && a.surface !== "cloud" ? "in Execute" : SURFACE_LABEL[a.surface].toLowerCase()}): PacedMind shows the request in its window ` +
+    "and a notification. It starts once they allow it (within 10 minutes). Tell the user to look at PacedMind; don't ask again." +
+    (a.surface === "cloud" ? " Cloud sessions can't report back to PacedMind; the user marks the task finished or done." : "") + heads
+  );
+}
+
 export function registerAgentTools(server: McpServer) {
   /* ---------- dependencies ---------- */
 
@@ -335,31 +570,224 @@ export function registerAgentTools(server: McpServer) {
   tool(server, "start_session", {
     title: "Start agent session",
     description:
-      "Ask to start Claude Code or Codex working on a task on one of the user's computers: in a terminal or the agent's desktop app there, in the task's folder, or in the agent's cloud (Claude Code on the web, Codex cloud); where the task says unless `where` is given. " +
+      "Start Claude Code or Codex working on a task on one of the user's computers: in Execute where that computer runs it, else in a terminal or the agent's desktop app there, in the task's folder; or in the agent's cloud. Where the task says unless `where` is given. " +
+      "Pick the model, thinking level (effort) and speed from what list_computers lists for that computer and agent: they're saved on the task, and its sessions run with them (left out: the task's own, else the agent's default). " +
+      "It refuses when the agent's usage limit on that computer is used up (list_computers, get_usage), unless `anyway`, and warns when one is nearly used. on_limit and on_stall say what the session does by itself when it gets stuck in Execute. " +
       (HOSTED
         ? "It goes to `computer` (list_computers), else to the task's computer, else the default one, which does what its own settings say: starts it, asks the user there, or refuses. A computer that takes such requests only with the user's two-factor code can't take one from you: then the answer gives a link where the user starts it."
-        : "On this computer the user allows it in the PacedMind app first (the request expires after 10 minutes). With `computer`, another of the user's computers (list_computers) does what its own settings say: starts it, asks the user there, or refuses."),
-    input: z.object({
-      task: taskRef,
-      agent: agentSchema.optional(),
-      where: z.enum(["terminal", "desktop", "cloud"]).optional()
-        .describe("terminal, desktop (the Claude or Codex app, with the first message written for the user to send) or cloud"),
-      computer: z.string().max(200).optional().describe("The computer's name or id from list_computers"),
-    }),
+        : "On this computer it does what its setting for your agents says (list_computers): starts it right away, asks the user in the PacedMind app first (the request expires after 10 minutes), or refuses. With `computer`, another of the user's computers (list_computers) does what its own settings say: starts it, asks the user there, or refuses.") +
+      " Follow it with get_session, wait_for_session or list_sessions.",
+    input: z.object(startInput),
     kind: "launch",
-  }, async ({ task, agent, where, computer }) => {
-    const t = await findTask(task);
+  }, async (args) => {
+    const t = await findTask(args.task);
     notYours(t);
     if ((await repo.listSessions({ taskId: t.id, status: LIVE_STATUSES })).length) fail(`${t.key} already has a running session.`);
-    const who = agent ?? (await agentFor(t)) ?? "claude";
-    const there = await sessionComputer(t, who, computer);
-    if (there) return askComputer(t, who, where, there);
-    const a = (await askFromAgent(t, who, where)) ?? fail(`${t.key} can't run on this computer.`);
-    return (
-      `Asked the user to allow ${t.key} with ${AGENT_LABEL[a.agent]} (${SURFACE_LABEL[a.surface].toLowerCase()}): PacedMind shows the request in its window ` +
-      "and a notification. It starts once they allow it (within 10 minutes). Tell the user to look at PacedMind; don't ask again." +
-      (a.surface === "cloud" ? " Cloud sessions can't report back to PacedMind; the user marks the task finished or done." : "")
-    );
+    return startFor(t, args);
+  });
+
+  tool(server, "continue_session", {
+    title: "Continue agent session",
+    description:
+      "Have a running session go on: one stopped at its agent's usage limit (at once when the limit has reset, else by itself once it does), one that was stopped or failed, or one whose turn ended without handing the task back. `message` goes to its agent with it (to one at work, after its turn). " +
+      "Only for sessions in Execute threads: PacedMind can't type into a terminal or an app. " +
+      (HOSTED
+        ? "It asks the computer the session runs on, which does what its own settings say."
+        : "On this computer it does what its setting for your agents says: goes on at once, or asks the user first. On another computer, that computer's own settings decide."),
+    input: z.object({
+      session: z.string().describe("Session id from list_sessions"),
+      message: z.string().max(4000).optional().describe("What to tell its agent, if anything: the user's words or a short instruction. It reads it as written"),
+    }),
+    kind: "launch",
+  }, async ({ session, message }) => controlSession(await findSession(session), "continue", message));
+
+  tool(server, "stop_session", {
+    title: "Stop agent session",
+    description:
+      "Stop what a running session's agent is doing now (its turn in its Execute thread), as Execute's Stop button does. The session stays open: continue_session goes on with it, close_session ends it, move_session starts it again elsewhere. " +
+      "Only for sessions in Execute threads. On another computer, it goes through unless that computer refuses requests from elsewhere or asks for a two-factor code.",
+    input: z.object({ session: z.string().describe("Session id from list_sessions") }),
+    kind: "launch",
+  }, async ({ session }) => controlSession(await findSession(session), "stop"));
+
+  tool(server, "move_session", {
+    title: "Move agent session",
+    description:
+      "Start a running session's task again somewhere else, e.g. when its computer's usage limit ran out or another agent or model suits it better: stops the session (where PacedMind can), closes it, and starts a new session for the task with the computer, agent, model, thinking level and speed given (as start_session; left out: the task's). " +
+      "The new session's agent starts from the task, its earlier reports and what you say in `handover`; it doesn't see the old conversation.",
+    input: z.object({
+      session: z.string().describe("Session id from list_sessions"),
+      handover: z.string().max(4000).optional().describe("What the new session should know: what the old one did and what's left. It goes on the task's description"),
+      ...startFields,
+    }),
+    kind: "launch",
+  }, async (args) => {
+    const s = await findSession(args.session);
+    const t = (await repo.getTask(s.taskId)) ?? fail("That session's task is gone.");
+    notYours(t);
+    if (!isLiveSession(s)) fail(`Session ${s.id} isn't running (${SESSION_TEXT[s.status]}). start_session starts a new one.`);
+    const notes: string[] = [];
+    if (s.surface !== "cloud" && s.surface !== "desktop") {
+      notes.push(await controlSession(s, "stop").catch((e) => `It couldn't be stopped first (${e instanceof Error ? e.message : String(e)}); its agent may still be at work until the user stops it.`));
+    }
+    await repo.addSessionEvent(s.id, "closed", `${callerName()} moved the task to a new session`);
+    await closeSession(s.id);
+    if (args.handover?.trim()) {
+      const note = `**Handover from session ${s.id}** (${new Date().toISOString().slice(0, 16).replace("T", " ")}): ${args.handover.trim()}`;
+      await repo.updateTask(t.id, { description: t.description.trim() ? `${t.description.trimEnd()}\n\n${note}` : note });
+    }
+    const fresh = (await repo.getTask(t.id))!;
+    const started = await startFor(fresh, args);
+    return `Closed session ${s.id}. ${notes.join(" ")}\n${started}`.replace(/ +\n/, "\n");
+  });
+
+  tool(server, "wait_for_session", {
+    title: "Wait for agent session",
+    description:
+      "Wait until a session changes: something new in its history (a question, a permission, a usage limit, progress, a hand-back) or its state. Returns at the first change, or after `seconds` (at most 50) with nothing new; call again to keep waiting. Use it to follow sessions you started instead of polling get_session.",
+    input: z.object({
+      session: z.string().describe("Session id from list_sessions or start_session"),
+      seconds: z.number().int().min(5).max(50).optional().describe("How long to wait at most. Default 40"),
+    }),
+    kind: "read",
+  }, async ({ session, seconds }) => {
+    const s0 = await findSession(session);
+    const seen = (await repo.sessionEvents(s0.id)).length;
+    const until = Date.now() + (seconds ?? 40) * 1000;
+    let s = s0;
+    let events = await repo.sessionEvents(s.id);
+    while (Date.now() < until && events.length === seen && s.status === s0.status) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      s = (await repo.getSession(s0.id)) ?? s;
+      events = await repo.sessionEvents(s.id);
+    }
+    const [line] = await sessionLines([s], await taskMap());
+    const fresh = events.slice(seen);
+    if (!fresh.length && s.status === s0.status) return `No change in ${seconds ?? 40} s. ${line}\nCall wait_for_session again to keep waiting.`;
+    return [
+      line,
+      fresh.length ? `New:\n${fresh.map((e) => `${e.at.replace("T", " ").slice(0, 16)} · ${e.kind} · ${eventLine(e).replace(/\s+/g, " ").slice(0, 400)}`).join("\n")}` : null,
+    ].filter(Boolean).join("\n");
+  });
+
+  tool(server, "answer_question", {
+    title: "Answer a session's question",
+    description:
+      "Answer a question a running session's agent asked with ask_user, for the user, where the session's computer lets agents answer (list_computers says; the user turns it on in Settings → General → Agents answer questions). Never a permission: those are the user's. " +
+      "Answer only what the user told you or what their preferences and this conversation settle; otherwise ask the user. get_session shows the questions waiting, with their ask ids.",
+    input: z.object({
+      session: z.string().describe("Session id"),
+      answer: z.string().min(1).max(20000).describe("The answer, as the agent will read it"),
+      ask: z.string().max(60).optional().describe("Which question, by the ask id get_session shows; needed when more than one waits"),
+    }),
+    kind: "write",
+    openWorld: true,
+  }, async ({ session, answer, ask: askId }) => {
+    const s = await findSession(session);
+    const pending = await repo.listAsks({ sessionIds: [s.id], status: ["pending"] });
+    const questions = pending.filter((a) => a.kind === "question");
+    if (askId && pending.some((a) => a.id === askId.trim() && a.kind === "permission")) fail("That's a permission, which is the user's to give. Tell the user.");
+    const ask = askId ? questions.find((a) => a.id === askId.trim()) : questions.length === 1 ? questions[0] : null;
+    if (!ask) {
+      fail(questions.length > 1
+        ? `Session ${s.id} has ${questions.length} questions waiting: ${questions.map((a) => `ask ${a.id}: ${a.text.slice(0, 120)}`).join("; ")}. Pass ask.`
+        : `Session ${s.id} has no question waiting${pending.length ? " (only a permission, which is the user's)" : ""}.`);
+    }
+    const text = answer.trim();
+    if (!HOSTED && runsHere(s.deviceId)) {
+      try {
+        await answerByAgent(ask, text);
+      } catch (e) {
+        fail(e instanceof Error ? e.message : String(e));
+      }
+      return `Answered. ${AGENT_LABEL[s.agent]} gets it now and goes on; it sees the answer came from the user's agent.`;
+    }
+    if (!HOSTED) {
+      fail("That session runs on another computer: answer it through PacedMind Cloud's MCP server, or the user answers it in PacedMind.");
+    }
+    try {
+      await repo.answerAsk(ask.id, text);
+    } catch {
+      fail("Its computer doesn't let agents answer its sessions' questions (Settings → General → Agents answer questions there), or the question isn't waiting any more. Tell the user.");
+    }
+    return `Answered. The computer the session runs on passes it to ${AGENT_LABEL[s.agent]} within seconds, if it still lets agents answer.`;
+  });
+
+  tool(server, "get_usage", {
+    title: "Get agent usage",
+    description:
+      "How much the user's agents can still do: each computer's usage limits for Claude Code and Codex now (the session and weekly windows, when they reset, how fast they filled lately and when they'd run out at that pace), how they moved over the last days where known, and what PacedMind's sessions used per day (sessions, working time, tokens). Use it before starting several sessions, to pick the agent and computer with room, or to pace work until a reset.",
+    input: z.object({
+      days: z.number().int().min(1).max(30).optional().describe("How many days of history. Default 7"),
+      computer: z.string().max(200).optional().describe("Only this computer (name or id from list_computers)"),
+    }),
+    kind: "read",
+  }, async ({ days: dayCount, computer }) => {
+    const days = dayCount ?? 7;
+    const { list, hereId } = await computers();
+    const shown = computer ? [findComputer(computer, list)] : list;
+    const now = Date.now();
+    const out: string[] = [];
+    for (const d of shown) {
+      const lines = (["claude", "codex"] as AgentId[]).map((a) => limitsLine(d, a, now)).filter(Boolean);
+      const here = !HOSTED && d.id === hereId;
+      if (here) {
+        const { limitHistory } = await import("../usage-history");
+        for (const a of ["claude", "codex"] as AgentId[]) {
+          const points = limitHistory(a, days, now);
+          if (points.length < 2) continue;
+          // The last sample of each day, per window.
+          const byDay = new Map<string, string>();
+          for (const p of points) byDay.set(p.at.slice(0, 10), p.windows.map((w) => `${w.label} ${w.usedPercent}%`).join(", "));
+          lines.push(`${AGENT_LABEL[a]} by day (last look each day): ${[...byDay].map(([day, text]) => `${day.slice(5)} ${text}`).join(" · ")}`);
+        }
+      }
+      out.push(`${d.name}${here ? " (this computer)" : ""}:\n${lines.length ? lines.map((l) => `- ${l}`).join("\n") : "- usage limits not known (Execute reports them while it runs there)"}`);
+    }
+    const since = new Date(now - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+    const ids = new Set(shown.map((d) => d.id));
+    const sessions = (await repo.listSessions({})).filter((s) => s.startedAt.slice(0, 10) >= since && (!computer || (s.deviceId ? ids.has(s.deviceId) : ids.has(hereId ?? ""))));
+    const perDay = new Map<string, Map<AgentId, ReturnType<typeof sessionUse>>>();
+    for (const s of sessions) {
+      const day = s.startedAt.slice(0, 10);
+      const m = perDay.get(day) ?? new Map();
+      const u = sessionUse(s);
+      const was = m.get(s.agent);
+      m.set(s.agent, was ? { sessions: was.sessions + 1, tokens: was.tokens + u.tokens, ms: was.ms + u.ms } : u);
+      perDay.set(day, m);
+    }
+    const rows = [...perDay].sort(([a], [b]) => b.localeCompare(a)).map(([day, m]) =>
+      `${day}: ${[...m].map(([a, u]) => `${AGENT_LABEL[a]} ${plural(u.sessions, "session")}${usageText(u) ? `, ${usageText(u)}` : ""}`).join(" · ")}`);
+    out.push(`PacedMind's sessions since ${since}${computer ? ` on ${shown[0].name}` : ""}:\n${rows.length ? rows.map((r) => `- ${r}`).join("\n") : "- none"}`);
+    return out.join("\n\n");
+  });
+
+  tool(server, "get_session", {
+    title: "Get agent session",
+    description:
+      "One agent session in detail: its task, agent, computer and where it runs, its state and what it waits for the user about now, the model it runs as, questions waiting for an answer, its history (latest last) and its latest report.",
+    input: z.object({
+      session: z.string().describe("Session id from list_sessions or start_session"),
+      events: z.number().int().min(1).max(100).optional().describe("How many of its latest events to show. Default 25"),
+    }),
+    kind: "read",
+  }, async ({ session, events: count }) => {
+    const s = await findSession(session);
+    const [line] = await sessionLines([s], await taskMap());
+    const [history, asks, report] = await Promise.all([
+      repo.sessionEvents(s.id), repo.listAsks({ sessionIds: [s.id], status: ["pending"] }), repo.latestSessionReport(s.id),
+    ]);
+    const model = history.findLast((e) => e.kind === "environment")?.text ?? null;
+    const shown = history.slice(-(count ?? 25));
+    return [
+      line,
+      s.folder ? `Folder: ${s.folder}` : null,
+      model ? `Model: ${model}` : null,
+      s.requestedBy ? `Asked for by: ${s.requestedBy}` : null,
+      asks.length ? `\nWaiting for the user's answer:\n${asks.map((a) => `- ${a.kind === "permission" ? `permission for ${a.tool ?? "a tool"} (the user's)` : `question (ask ${a.id}, answer_question)`}: ${a.text.slice(0, 500)}`).join("\n")}` : null,
+      shown.length ? `\nHistory${history.length > shown.length ? ` (latest ${shown.length} of ${history.length})` : ""}:\n${shown.map((e) => `${e.at.replace("T", " ").slice(0, 16)} · ${e.kind} · ${eventLine(e).replace(/\s+/g, " ").slice(0, 400)}`).join("\n")}` : null,
+      report ? `\n${reportText(report)}` : null,
+    ].filter((x) => x !== null).join("\n");
   });
 
   tool(server, "close_session", {
@@ -376,7 +804,7 @@ export function registerAgentTools(server: McpServer) {
   tool(server, "request_changes", {
     title: "Request changes",
     description:
-      "Ask to send work an agent handed back to the agent again, with what the user wants changed. Once the user allows it in the PacedMind app, the changes go on the agent's last report and its session reopens in a new terminal on the user's computer, in a new conversation that reads the report and the changes. The task goes back to in progress.",
+      "Send work an agent handed back to the agent again, with what the user wants changed: the changes go on the agent's last report, and its session goes back to work (in its Execute thread, or a new terminal conversation that reads the report and the changes). On this computer it does what its setting for your agents says (list_computers): sends them right away, or asks the user in the PacedMind app first. The task goes back to in progress.",
     input: z.object({
       task: taskRef,
       changes: z.string().max(20000).describe("What should change, in the user's words. The agent reads it as written"),
@@ -395,6 +823,13 @@ export function registerAgentTools(server: McpServer) {
     }
     const problem = await changesProblem(s);
     if (problem) fail(problem);
+    const setting = deviceConfig().agentStart;
+    if (setting === "off") fail("This computer refuses sessions agents ask for (Settings → This computer → General → Your agents). Tell the user; don't ask again.");
+    if (setting === "auto") {
+      const r = await requestChanges(s.id, changes.trim());
+      if (!r.ok) fail(`The changes didn't go to ${t.key}'s agent: ${r.error ?? "unknown error"}`);
+      return `${r.message ?? "Sent the changes"}. Session ${s.id} is at work on ${t.key} again; follow it with get_session ${s.id}.`;
+    }
     const a = (await askForChanges(s, t, changes.trim())) ?? fail(`${t.key} can't run on this computer.`);
     return (
       `Asked the user to allow sending the changes to ${AGENT_LABEL[a.agent]} for ${t.key}: PacedMind shows the request in its window and a notification. ` +
@@ -556,8 +991,8 @@ export function registerAgentTools(server: McpServer) {
       if (!ask || ask.sessionId !== s.id || ask.kind !== "question") fail("This session has no such question. Ask it again with question.");
       // Answered between two calls: nobody was waiting to pass it on yet.
       if (ask.status === "answered" && ask.answer) {
-        await repo.addSessionEvent(s.id, "working", answeredText(s, "question", ask.answer));
-        return `The user answered:\n${ask.answer}`;
+        await repo.addSessionEvent(s.id, "working", answeredText(s, "question", ask.answer, ask.answeredVia === "agent"));
+        return `${ask.answeredVia === "agent" ? "The user's agent answered for them" : "The user answered"}:\n${ask.answer}`;
       }
       if (ask.status !== "pending") fail("The user didn't answer in time. Ask again, ask in this conversation, or hand the task back as blocked.");
     } else {
@@ -567,8 +1002,9 @@ export function registerAgentTools(server: McpServer) {
     }
     const answer = await waitForAnswer(ask, QUESTION_CALL_MS);
     if (answer !== null) {
-      await repo.addSessionEvent(s.id, "working", answeredText(s, "question", answer));
-      return `The user answered:\n${answer}`;
+      const byAgent = (await repo.getAsk(ask.id))?.answeredVia === "agent";
+      await repo.addSessionEvent(s.id, "working", answeredText(s, "question", answer, byAgent));
+      return `${byAgent ? "The user's agent answered for them" : "The user answered"}:\n${answer}`;
     }
     const now = await repo.getAsk(ask.id);
     if (now?.status === "answered") {

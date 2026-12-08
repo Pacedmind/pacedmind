@@ -23,7 +23,7 @@ import {
 } from "@/lib/billing";
 import { projectColor } from "@/lib/colors";
 import { fmtShort, fmtTime, toDateStr } from "@/lib/dates";
-import { REMOTE_START_OPTIONS, fromElsewhereText } from "@/lib/from-elsewhere";
+import { REMOTE_START_OPTIONS, agentStartText, fromElsewhereText } from "@/lib/from-elsewhere";
 import { OLD_ANCHORS, type SettingsGroup, type SettingsPart, type SettingsSection } from "@/lib/settings-menu";
 import {
   EXECUTE_SETTINGS, executeSettingsSlug, isExecuteSettings, type ExecuteSettingsSection, type ExecuteSettingsSlug,
@@ -61,9 +61,9 @@ const TOOL_GROUPS = (tx: Translator): [string, string[]][] => ([
   [tx("Tasks"), ["list_tasks", "get_task", "create_task", "create_tasks", "update_task", "bulk_update_tasks", "connect_tasks", "disconnect_tasks", "delete_task"]],
   [tx("Calendar"), ["list_events", "create_event", "update_event", "delete_event", "get_agenda", "reschedule_day"]],
   [tx("Team workspaces"), ["list_workspaces", "create_workspace", "get_workspace", "invite_member", "update_member", "remove_member", "set_workspace_domain", "remove_workspace_domain", "share_area", "list_webhooks", "set_webhook", "delete_webhook"]],
-  [tx("Computers"), ["list_computers", "set_folder"]],
+  [tx("Computers"), ["list_computers", "get_usage", "set_folder"]],
   [tx("Task notes"), ["list_task_note_displays", "show_task_note"]],
-  [tx("Sessions"), ["list_sessions", "start_session", "close_session", "request_changes", "get_next_task", "start_task", "attach_image", "report_progress", "ask_user", "finish_task"]],
+  [tx("Sessions"), ["list_sessions", "get_session", "wait_for_session", "start_session", "continue_session", "stop_session", "move_session", "close_session", "request_changes", "answer_question", "get_next_task", "start_task", "attach_image", "report_progress", "ask_user", "finish_task"]],
 ]);
 
 const DAYS = (tx: Translator) => ([tx("Mon"), tx("Tue"), tx("Wed"), tx("Thu"), tx("Fri"), tx("Sat"), tx("Sun")]);
@@ -824,6 +824,19 @@ export function ComputerSettings({ device, account, found, execute = null, compu
         <input className={input} defaultValue={device.name} maxLength={80} aria-label={tx("This computer's name")}
           onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== device.name && saveDevice({ name: e.target.value })} />
       </Row>
+      <Row label={tx("Your agents")}>
+        <Segmented value={device.agentStart} onChange={(v) => saveDevice({ agentStart: v })} options={REMOTE_START_OPTIONS.map((o) => ({ ...o, label: tx(o.label) }))} />
+      </Row>
+      <Hint>{agentStartText(device.agentStart, tx.language)}</Hint>
+      <Row label={tx("Agents answer questions")}>
+        <span className="flex-1 text-[12.5px] text-fg3">{device.agentAnswers ? tx("Your agents may answer") : tx("Only you answer")}</span>
+        <Switch on={device.agentAnswers} label={tx("Let your agents answer sessions' questions")} onChange={(v) => saveDevice({ agentAnswers: v })} />
+      </Row>
+      <Hint>
+        {device.agentAnswers
+          ? tx("An agent that looks after your sessions (here over MCP, or signed in to PacedMind Cloud with two-factor) can answer the questions sessions running here ask with ask_user. Never a permission: those stay yours. Applies to questions asked from now on.")
+          : tx("Only you answer the questions sessions running here ask. Turn this on to let an agent that looks after your sessions answer them too.")}
+      </Hint>
       {account && <>
         <Row label={tx("From elsewhere")}>
           <Segmented value={device.remoteStart} onChange={(v) => saveDevice({ remoteStart: v })} options={REMOTE_START_OPTIONS.map((o) => ({ ...o, label: tx(o.label) }))} />
