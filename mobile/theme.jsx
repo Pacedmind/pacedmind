@@ -14,7 +14,7 @@ export const COLOR = {
 };
 
 /** The tab bar's height above the system's bottom inset: screens leave this much room under their last row. */
-export const TAB_H = 64;
+export const TAB_H = 72;
 
 /**
  * Motion: springs that settle without a wobble, as the system's own sheets and pages do. `SPRING` for pages and
@@ -169,3 +169,6 @@ export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8 }) {
 
 /** Who does a task or ran a session, as the planner names them. */
 export const AGENT = { claude: "Claude Code", codex: "Codex", human: "You" };
+
+/** The agents' own colours (the planner's --color-claude and --color-codex), only where an agent is at work. */
+export const AGENT_COLOR = { claude: "#d97757", codex: "#7b8cff" };

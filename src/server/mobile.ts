@@ -110,6 +110,11 @@ export async function mobileHome(marks: [string, number][] = []) {
       const e = attentionOf(events[s.id] ?? []);
       return e && !asked.has(s.id) ? [{ id: s.id, kind: e.kind, words: attentionWords(e.kind), text: e.text, at: e.at, ...about(s) }] : [];
     }),
+    // Every running session: the agent at work, since when (ms, for the phone's clock), and whether it waits for you.
+    live: live.map((s) => ({
+      id: s.id, since: s.startedAt ? parseLocal(s.startedAt).getTime() : null,
+      waiting: asked.has(s.id) || !!attentionOf(events[s.id] ?? []), ...about(s),
+    })),
     waiting: finished.map((s) => {
       const brief = briefs.get(s.id);
       return { id: s.id, outcome: brief?.outcome ?? null, questions: brief?.questions ?? 0, finishedAt: s.finishedAt, ...about(s) };

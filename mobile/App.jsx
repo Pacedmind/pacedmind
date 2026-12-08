@@ -8,7 +8,7 @@ import { WebView } from "react-native-webview";
 import { devOrigin, nativeCallbackUrl, navigationDecision, validateOrigin } from "./navigation.cjs";
 import { SignedOut, cacheHome, cachedHome, createApi, forgetAll } from "./api";
 import { BlurTargetView, BlurView } from "expo-blur";
-import { COLOR, ICON, Icon, SPRING, TAB_H, haptic, useReducedMotion } from "./theme";
+import { COLOR, ICON, Icon, SPRING, TAB_H, animateLayout, haptic, useReducedMotion } from "./theme";
 import { Home } from "./home";
 import { MAX_PINS, More, PAGES } from "./more";
 import { HARDENED, WebPage } from "./web";
@@ -61,6 +61,8 @@ function Companion() {
   const warmed = useRef(false);
   const execute = useRef({});
   const scroll = useRef(null);
+  // What Home lets the tab bar do: add a task.
+  const homeControls = useRef({});
   const handledCallback = useRef(null);
   const { ask } = useSheet();
   const { width } = useWindowDimensions();
@@ -69,6 +71,12 @@ function Companion() {
   const [opening, setOpening] = useState(true);
   const endOpening = useCallback(() => setOpening(false), []);
   const intro = opening && <Opening ready={home !== null || error !== null || signedOut} onDone={endOpening} />;
+  // The tab bar rises in once the opening has gone.
+  const [dock] = useState(() => new Animated.Value(reduced ? 0 : 1));
+  useEffect(() => {
+    if (opening) return;
+    Animated.spring(dock, { toValue: 0, stiffness: 200, damping: 20, mass: 1, delay: 650, useNativeDriver: true }).start();
+  }, [opening, dock]);
   // Signed in and Home there: the fingerprint lock is offered once (lock.jsx).
   useLockOffer(!opening && !signedOut && home !== null, ask);
 
@@ -185,6 +193,7 @@ function Companion() {
       return;
     }
     setOpened((set) => (set.has(id) ? set : new Set(set).add(id)));
+    animateLayout();
     setTab(id);
     fade.setValue(reduced ? 1 : 0);
     Animated.timing(fade, { toValue: 1, duration: 240, easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: true }).start();
@@ -265,7 +274,11 @@ function Companion() {
         <Animated.View style={[styles.content, page && { transform: [{ translateX: behind(0) }] }]}>
           <BlurTargetView ref={blurTarget} style={styles.content}>
             <Animated.View style={shown("home")}>
-              <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll} />
+              <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll}
+                controls={homeControls} start={!opening} onExecute={() => {
+                  haptic.select();
+                  select("agents");
+                }} />
             </Animated.View>
             {opened.has("agents") && <Animated.View style={[shown("agents"), styles.aboveTabs]}>
               <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} active={tab === "agents" && !page} />
@@ -282,27 +295,37 @@ function Companion() {
               <More inbox={home?.inbox ?? 0} pins={pins} onOpen={open} onHold={hold} />
             </Animated.View>}
           </BlurTargetView>
-          {/* Frosted glass: what scrolls under the tab bar shows through it, blurred. */}
-          <View style={styles.tabBar} accessibilityRole="tablist">
-            <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
-            <View style={styles.tabTint} />
-            {tabs.map(({ id, label, icon }) => {
-              const selected = tab === id;
-              const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
-              return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
-                onPress={() => {
-                  if (!selected) haptic.select();
-                  select(id);
-                }} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
-                android_ripple={{ color: COLOR.ctl, borderless: true, radius: 32 }} style={styles.tab}>
-                <View>
-                  <Icon d={icon} size={23} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2.1 : 1.8} />
-                  {count > 0 && <View style={styles.badge} />}
-                </View>
-                <Text numberOfLines={1} style={[styles.tabLabel, selected && styles.tabLabelOn]}>{label}</Text>
-              </Pressable>;
-            })}
-          </View>
+          {/* Floating frosted glass: the tabs in a pill (the one you're on opens to its name), and + for a new task. */}
+          <Animated.View pointerEvents="box-none" style={[styles.dock, { transform: [{ translateY: dock.interpolate({ inputRange: [0, 1], outputRange: [0, 110] }) }] }]}>
+            <View style={styles.tabBar} accessibilityRole="tablist">
+              <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
+              <View style={styles.tabTint} />
+              {tabs.map(({ id, label, icon }) => {
+                const selected = tab === id;
+                const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
+                return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
+                  onPress={() => {
+                    if (!selected) haptic.select();
+                    select(id);
+                  }} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
+                  style={({ pressed }) => [styles.tab, selected && styles.tabOn, pressed && styles.tabPressed]}>
+                  <View>
+                    <Icon d={icon} size={21} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2 : 1.7} />
+                    {count > 0 && <View style={styles.badge} />}
+                  </View>
+                  {selected && <Text numberOfLines={1} style={styles.tabLabelOn}>{label}</Text>}
+                </Pressable>;
+              })}
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="New task" onPress={() => {
+              if (tab !== "home") select("home");
+              homeControls.current.add?.();
+            }} style={({ pressed }) => [styles.fab, pressed && styles.tabPressed]}>
+              <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
+              <View style={styles.tabTint} />
+              <Icon d={ICON.plus} size={22} width={1.8} color={COLOR.strong} />
+            </Pressable>
+          </Animated.View>
           {page && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade(0) }]} />}
         </Animated.View>
         {stack.map((entry, i) => {
@@ -346,11 +369,21 @@ const styles = StyleSheet.create({
   shade: { backgroundColor: "#000" },
   // A view that can't scroll under the glass (a web page) stops above it.
   aboveTabs: { paddingBottom: TAB_H },
-  tabBar: { position: "absolute", left: 0, right: 0, bottom: 0, height: TAB_H, flexDirection: "row", overflow: "hidden", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.07)" },
-  tabTint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(1,1,1,0.58)" },
-  tab: { flex: 1, height: TAB_H, alignItems: "center", justifyContent: "center", gap: 3 },
-  tabLabel: { color: COLOR.mut2, fontSize: 11.5, fontWeight: "500" },
-  tabLabelOn: { color: COLOR.strong },
+  dock: { position: "absolute", left: 0, right: 0, bottom: 0, height: TAB_H, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
+  tabBar: {
+    height: 54, borderRadius: 27, flexDirection: "row", alignItems: "center", paddingHorizontal: 6, gap: 2, overflow: "hidden",
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.07)",
+    shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 12,
+  },
+  tabTint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(12,12,14,0.62)" },
+  tab: { height: 42, minWidth: 48, borderRadius: 21, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  tabOn: { backgroundColor: "rgba(255,255,255,0.08)", paddingRight: 16 },
+  tabPressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },
+  tabLabelOn: { color: COLOR.strong, fontSize: 14, fontWeight: "500" },
+  fab: {
+    width: 54, height: 54, borderRadius: 27, overflow: "hidden", alignItems: "center", justifyContent: "center",
+    borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", elevation: 12,
+  },
   badge: { position: "absolute", top: -2, right: -4, width: 9, height: 9, borderRadius: 5, backgroundColor: COLOR.accent, borderWidth: 1.5, borderColor: COLOR.bg },
   warm: { position: "absolute", left: 0, bottom: 0, width: 1, height: 1, opacity: 0 },
   warmView: { width: 1, height: 1 },
