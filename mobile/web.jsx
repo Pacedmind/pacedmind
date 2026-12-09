@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, BackHandler, Dimensions, Easing, Platform, Share, StyleSheet, Text, View } from "react-native";
-import Reanimated, { KeyboardState, makeMutable, measure, useAnimatedKeyboard, useAnimatedRef, useAnimatedStyle } from "react-native-reanimated";
+import Reanimated, { KeyboardState, makeMutable, measure, useAnimatedKeyboard, useAnimatedRef, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { WebView } from "react-native-webview";
 import { COLOR, EDGE, ICON, SURFACE, Skeleton, SkeletonRows, useReducedMotion } from "./theme";
 import { Button, RoundButton } from "./ui";
@@ -15,23 +15,34 @@ const keyboardFull = makeMutable(0);
  * covers, so a web page in it (Execute's composer, a form's last field) sits above the keys instead of behind them.
  * Drawn edge to edge, Android no longer shrinks the window for the keyboard. A web view resized on every frame of the
  * keyboard's slide lags behind it, so the view is resized once, to the keyboard's height when it last stood open, as
- * the keyboard starts to open, and once as it starts to close; only the first opening follows it frame by frame.
- * Give `ref` and `style` to a Reanimated.View.
+ * the keyboard starts to open, and once as it starts to close. The first opening, before that height is known, slides
+ * the view up with the keyboard (moved, not resized) and resizes it once the keyboard stands. Only the view in sight
+ * (`active`) does any of it: a padding change re-lays the whole app out, and the tabs kept behind it have web views
+ * of their own. Give `ref` and `style` to a Reanimated.View.
  */
-export function useKeyboardLift() {
+export function useKeyboardLift(active = true) {
   const ref = useAnimatedRef();
+  const on = useSharedValue(active);
+  useEffect(() => {
+    on.set(active);
+  }, [on, active]);
   const keyboard = useAnimatedKeyboard({ isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
   const screen = Dimensions.get("screen").height;
   const style = useAnimatedStyle(() => {
-    const state = keyboard.state.value;
-    const now = keyboard.height.value;
-    if (state === KeyboardState.OPEN && now > 0) keyboardFull.value = now;
+    const rest = { paddingBottom: 0, transform: [{ translateY: 0 }] };
+    if (!on.get()) return rest;
+    const state = keyboard.state.get();
+    const now = keyboard.height.get();
+    if (state === KeyboardState.OPEN && now > 0) keyboardFull.set(now);
     const closing = state === KeyboardState.CLOSING || state === KeyboardState.CLOSED;
-    const height = closing ? 0 : state === KeyboardState.OPENING && keyboardFull.value > 0 ? keyboardFull.value : now;
-    if (height <= 0) return { paddingBottom: 0 };
+    const known = keyboardFull.get();
+    const sliding = state === KeyboardState.OPENING && known <= 0;
+    const height = closing ? 0 : state === KeyboardState.OPENING && known > 0 ? known : now;
+    if (height <= 0) return rest;
     const box = measure(ref);
     const below = box ? Math.max(0, screen - (box.pageY + box.height)) : 0;
-    return { paddingBottom: Math.round(Math.max(0, height - below)) };
+    const lift = Math.round(Math.max(0, height - below));
+    return sliding ? { paddingBottom: 0, transform: [{ translateY: -lift }] } : { paddingBottom: lift, transform: [{ translateY: 0 }] };
   });
   return { ref, style };
 }
@@ -111,7 +122,7 @@ export function Loading({ progress, label = "Loading", shown = true }) {
  * A new `url` needs a new view: give the element a key.
  */
 export function WebPage({ origin, url, title, active = true, bare = false, onClose, onUrl }) {
-  const { ref: liftRef, style: lifted } = useKeyboardLift();
+  const { ref: liftRef, style: lifted } = useKeyboardLift(active);
   const view = useRef(null);
   const [source, setSource] = useState(url);
   const [generation, setGeneration] = useState(0);

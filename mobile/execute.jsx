@@ -54,7 +54,7 @@ true;`;
  */
 export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
   // The page rises with the keyboard, so its composer stays in sight while you type.
-  const { ref: liftRef, style: lifted } = useKeyboardLift();
+  const { ref: liftRef, style: lifted } = useKeyboardLift(active);
   const view = useRef(null);
   // undefined while the saved address is read; null when this phone isn't paired.
   const [paired, setPaired] = useState(undefined);

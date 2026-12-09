@@ -52,8 +52,11 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
   const [gone, setGone] = useState(0);
   const cards = tasks;
   const top = cards[0];
-  const now = useRef({});
-  now.current = { top, busy: leaving !== null };
+  const now = useRef({ top, busy: false });
+  // What the gesture's callbacks read, kept current after each render (before paint, so a touch never sees an old one).
+  useLayoutEffect(() => {
+    now.current = { top, busy: leaving !== null };
+  });
   // Where the drag is now (zoneOf), so crossing into a zone ticks once.
   const zone = useRef(null);
 
@@ -115,6 +118,8 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
   }
 
   const [follow] = useState(() => Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }));
+  // The refs are read in the gesture's callbacks only, never while rendering.
+  // eslint-disable-next-line react-hooks/refs
   const [responder] = useState(() => PanResponder.create({
     // Sideways or upwards is the card's; downwards stays the page's (pull to refresh).
     onMoveShouldSetPanResponderCapture: (_, g) => !now.current.busy && !!now.current.top
