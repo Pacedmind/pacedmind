@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Platform, View } from "react-native";
 import * as Haptics from "expo-haptics";
-import Svg, { Path } from "react-native-svg";
+import Svg, { Circle, Path } from "react-native-svg";
 
 /**
  * The planner's dark palette (src/app/globals.css). As there: color means identity (areas and projects), state is
@@ -172,3 +172,41 @@ export const AGENT = { claude: "Claude Code", codex: "Codex", human: "You" };
 
 /** The agents' own colours (the planner's --color-claude and --color-codex), only where an agent is at work. */
 export const AGENT_COLOR = { claude: "#d97757", codex: "#7b8cff" };
+
+/**
+ * The one grid every screen keeps. Content starts EDGE from the screen's side; inside a surface, INSET from its
+ * edge. Today's dot display is the one thing that runs edge to edge.
+ */
+export const EDGE = 20;
+export const INSET = 20;
+/** A raised surface (a card, a group of rows): one fill, one hairline, one radius everywhere. */
+export const SURFACE = { backgroundColor: "#0c0c0e", borderWidth: 1, borderColor: "#1c1c1f", borderRadius: 24 };
+/** A page's name, light and large as Today's. */
+export const TITLE = { color: COLOR.strong, fontSize: 34, lineHeight: 40, fontWeight: "300", letterSpacing: -0.8 };
+/** What a page's title says under it (a date, a count). */
+export const SUBTITLE = { color: COLOR.dim, fontSize: 14, marginTop: 2 };
+/** A section's name over its rows: small, grey, sentence case. */
+export const LABEL = { color: COLOR.dim, fontSize: 13, fontWeight: "500", marginBottom: 10, marginLeft: 2 };
+
+/**
+ * Icons drawn in dots, as the dot display draws: rows of a small grid, "1" lit. For the few controls that sit with
+ * the display (the cards' buttons, the list switch), so they read as part of it.
+ */
+export const DOT_ICON = {
+  play: ["0100000", "0110000", "0111000", "0111100", "0111000", "0110000", "0100000"],
+  check: ["0000000", "0000001", "0000010", "1000100", "0101000", "0010000", "0000000"],
+  later: ["0000000", "0001000", "0000100", "1111110", "0000100", "0001000", "0000000"],
+  list: ["11011111", "00000000", "11011111", "00000000", "11011111"],
+  cards: ["01111110", "00000000", "11111111", "10000001", "10000001", "11111111"],
+};
+
+/** A dot icon `pitch` points per dot, its lit dots in `color` (and, given `off`, its dark ones too). */
+export function DotIcon({ rows, pitch = 3.4, radius = 1.15, color = COLOR.fg, off }) {
+  return (
+    <Svg width={rows[0].length * pitch} height={rows.length * pitch}>
+      {rows.flatMap((row, r) => [...row].map((bit, c) => (bit === "1" || off
+        ? <Circle key={`${r}.${c}`} cx={c * pitch + pitch / 2} cy={r * pitch + pitch / 2} r={radius} fill={bit === "1" ? color : off} />
+        : null)))}
+    </Svg>
+  );
+}

@@ -4,7 +4,7 @@ import { getRandomBytes } from "expo-crypto";
 import { NeedsCode, SignedOut, cache, cached } from "./api";
 import { pairKey, unseal } from "./pairing-crypto.cjs";
 import { pairUrl, sealedPairing } from "./navigation.cjs";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TYPE, animateLayout, haptic } from "./theme";
+import { COLOR, EDGE, FadeIn, ICON, INSET, Icon, SUBTITLE, SURFACE, SkeletonRows, TITLE, TYPE, animateLayout, haptic } from "./theme";
 import { useSheet } from "./sheet";
 
 const POLL_MS = 1500;
@@ -170,8 +170,8 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
   return (
     <ScrollView contentContainerStyle={styles.scroll}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-      <Text accessibilityRole="header" style={styles.heading}>Your agents</Text>
-      <Text style={styles.lead}>
+      <Text accessibilityRole="header" style={TITLE}>Your agents</Text>
+      <Text style={[SUBTITLE, styles.lead]}>
         Pick a computer to see and start its agents&apos; threads here. Your phone needs the same Wi-Fi, or Tailscale on both.
       </Text>
 
@@ -179,7 +179,7 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
         {pairing.state === "failed"
           ? <Text style={styles.statusTitle}>Couldn&apos;t use {pairing.computer.name}</Text>
           : <View style={styles.statusRow}>
-            <ActivityIndicator color={COLOR.accentFg} />
+            <ActivityIndicator color={COLOR.mut} />
             <Text style={styles.statusTitle}>
               {pairing.state === "opening" ? `Connecting to ${pairing.computer.name}…` : `Asking ${pairing.computer.name}…`}
             </Text>
@@ -239,32 +239,32 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 26, paddingBottom: 32 },
-  heading: { color: COLOR.strong, fontSize: TYPE.title, fontWeight: "700", letterSpacing: -0.4, marginLeft: 4 },
-  lead: { color: COLOR.mut, fontSize: 16, lineHeight: 23, marginTop: 8, marginLeft: 4, marginRight: 8 },
-  status: { marginTop: 22, borderRadius: 18, backgroundColor: COLOR.sel, borderWidth: 1, borderColor: COLOR.lineStrong, padding: 16, gap: 8 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: 32 },
+  lead: { lineHeight: 20, marginTop: 6 },
+  status: { ...SURFACE, marginTop: 28, padding: INSET, gap: 8 },
   statusRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  statusTitle: { color: COLOR.strong, fontSize: 17, fontWeight: "600", flexShrink: 1 },
-  statusText: { color: COLOR.mut, fontSize: 15, lineHeight: 21 },
-  statusButtons: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 6 },
+  statusTitle: { color: COLOR.strong, fontSize: 17, fontWeight: "500", flexShrink: 1 },
+  statusText: { color: COLOR.mut2, fontSize: 14.5, lineHeight: 21 },
+  statusButtons: { flexDirection: "row", justifyContent: "flex-end", gap: 10, marginTop: 8 },
   button: { minHeight: 44, minWidth: 96, paddingHorizontal: 18, borderRadius: 22, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center" },
-  buttonText: { color: COLOR.fg, fontSize: 15.5, fontWeight: "600" },
-  primary: { backgroundColor: COLOR.strong },
-  primaryText: { color: COLOR.bg },
-  error: { color: COLOR.mut2, fontSize: TYPE.small, marginTop: 14, marginLeft: 4 },
-  loading: { marginTop: 22, paddingHorizontal: 6 },
-  group: { marginTop: 22, borderRadius: 18, backgroundColor: COLOR.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.line2, paddingLeft: 14, overflow: "hidden" },
-  row: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 14, paddingRight: 14, minHeight: 68 },
+  buttonText: { color: COLOR.fg, fontSize: 15, fontWeight: "600" },
+  // The card's one primary button, navy as Home's Execute.
+  primary: { backgroundColor: COLOR.accentStrong },
+  primaryText: { color: COLOR.accentFg },
+  error: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 12 },
+  loading: { ...SURFACE, marginTop: 28, paddingHorizontal: INSET, paddingVertical: 4 },
+  group: { ...SURFACE, marginTop: 28, paddingHorizontal: INSET, overflow: "hidden" },
+  row: { flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 14, minHeight: 72 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
   icon: { width: 42, height: 42, borderRadius: 12, backgroundColor: COLOR.ctl, alignItems: "center", justifyContent: "center" },
   iconOn: { backgroundColor: COLOR.lineStrong },
-  online: { position: "absolute", right: -2, bottom: -2, width: 12, height: 12, borderRadius: 6, backgroundColor: COLOR.fg2, borderWidth: 2, borderColor: COLOR.raised },
+  online: { position: "absolute", right: -2, bottom: -2, width: 12, height: 12, borderRadius: 6, backgroundColor: COLOR.fg2, borderWidth: 2, borderColor: SURFACE.backgroundColor },
   rowText: { flex: 1, gap: 3 },
   name: { color: COLOR.fg, fontSize: TYPE.row, fontWeight: "500" },
-  meta: { color: COLOR.mut, fontSize: TYPE.meta },
-  empty: { alignItems: "center", paddingVertical: 48, gap: 10, paddingHorizontal: 12 },
-  emptyTitle: { color: COLOR.fg2, fontSize: 18, fontWeight: "600", textAlign: "center" },
-  emptyText: { color: COLOR.mut, fontSize: 15.5, textAlign: "center", lineHeight: 22 },
-  link: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48, marginTop: 24 },
-  linkText: { color: COLOR.mut, fontSize: 15.5 },
+  meta: { color: COLOR.mut2, fontSize: TYPE.meta },
+  empty: { alignItems: "center", paddingVertical: 48, gap: 8, paddingHorizontal: 12 },
+  emptyTitle: { color: COLOR.fg2, fontSize: 17, fontWeight: "500", textAlign: "center" },
+  emptyText: { color: COLOR.mut2, fontSize: 14.5, textAlign: "center", lineHeight: 21 },
+  link: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48, marginTop: 20 },
+  linkText: { color: COLOR.mut, fontSize: 15 },
 });

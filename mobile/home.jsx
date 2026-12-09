@@ -3,7 +3,7 @@ import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, Sty
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode } from "./api";
 import { CODE_INPUT, useExecute } from "./handoff";
-import { AGENT, COLOR, ICON, Icon, SkeletonRows, TAB_H, TYPE, animateLayout, haptic } from "./theme";
+import { AGENT, COLOR, DOT_ICON, DotIcon, EDGE, ICON, Icon, SUBTITLE, SkeletonRows, TAB_H, TYPE, animateLayout, haptic } from "./theme";
 import { EventRow, Section, TaskRow, markDone } from "./tasks";
 import { useSheet } from "./sheet";
 import { Deck } from "./deck";
@@ -21,13 +21,12 @@ const withTask = (h, id, change) => h && {
 };
 
 const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * Home: your day. The day's name with what the agents are doing in a pill (the one at work, or the one that asks you);
  * the dot display across the whole width (what's left, the day, the agent at work: dots.jsx); then today's open tasks
  * as a stack of cards (deck.jsx: done, tomorrow, or straight to its agent on your computer), or, switched once, as the
- * list; what an agent waits for you to answer; and one line for the sessions to review, which opens Sessions. The
+ * list; and what an agent waits for you to answer (the sessions to review are under More). The
  * tab bar's + adds a task (`controls.add`). Opens on the last copy the phone saw; `start` is when it first shows.
  */
 export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSignedOut, onExecute, scroll, controls, start, awake }) {
@@ -209,8 +208,6 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
   // The agents at work. A server from before `live`: the tasks an agent is at, without a clock.
   const live = home?.live ?? all.filter((t) => t.running).map((t) => ({ id: `task-${t.id}`, agent: t.doer ?? t.agent ?? "claude", since: null, waiting: false }));
   const overdue = home?.sections.find((s) => s.id === "overdue")?.tasks.filter((t) => !t.done).length ?? 0;
-  const waitingNow = home?.attention?.length ?? 0;
-  const toReview = home?.waiting.length ?? 0;
   // The cards: what's still open today, most pressing first, without what an agent is at.
   const cards = home?.sections.flatMap((s) => s.tasks.map((t) => ({
     ...t, overdue: s.id === "overdue", dueToday: s.id === "due",
@@ -218,15 +215,6 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
     doer: t.doer ?? (t.agent === "human" ? "human" : (t.agent ?? "claude")),
   })))
     .filter((t) => !t.done && !t.running) ?? [];
-  const hhmm = (value) => value.slice(11, 16);
-  const pad = (n) => String(n).padStart(2, "0");
-  const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const next = home?.events.find((e) => !e.done && e.start.length > 10 && (e.end ?? e.start) > nowStr);
-  const nextNow = next && next.start <= nowStr;
-  const sessions = [
-    waitingNow ? `${plural(waitingNow, "session", "sessions")} waiting for you` : null,
-    toReview ? `${plural(toReview, "session", "sessions")} to review` : null,
-  ].filter(Boolean);
 
   return (
     <View style={styles.screen}>
@@ -238,11 +226,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
             <LivePill live={live} asks={home?.asks} start={start} onAnswer={answerAsk} onExecute={() => onExecute?.()} />
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Open the calendar" onPress={() => onOpen("/calendar", "Calendar")} hitSlop={6}>
-            <Text numberOfLines={1} style={styles.date}>
-              {now.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}
-              {next ? `, ${next.title} ${nextNow ? `until ${hhmm(next.end ?? next.start)}` : `at ${hhmm(next.start)}`}` : ""}
-              {overdue > 0 && <Text style={styles.danger}>{`, ${overdue} overdue`}</Text>}
-            </Text>
+            <Text numberOfLines={1} style={SUBTITLE}>{now.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}</Text>
           </Pressable>
           {error && home && <Text style={styles.stale} accessibilityLiveRegion="polite">
             {error}{at ? ` Showing ${clock(at)}.` : ""}
@@ -250,10 +234,11 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
         </View>
 
         {home && <View style={styles.display}>
-          <DotDisplay width={width} left={left} total={total} events={home.events} live={live} start={start} awake={awake}
+          <DotDisplay width={width} left={left} total={total} overdue={overdue} inbox={home.inbox ?? 0} events={home.events} live={live}
+            start={start} awake={awake}
             right={home.sections.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel={view === "cards" ? "Show as a list" : "Show as cards"}
               onPress={() => switchView(view === "cards" ? "list" : "cards")} hitSlop={10} style={({ pressed }) => pressed && styles.headPressed}>
-              <Icon d={view === "cards" ? ICON.list : ICON.cards} size={17} width={1.8} color={COLOR.dim} />
+              <DotIcon rows={view === "cards" ? DOT_ICON.list : DOT_ICON.cards} pitch={3} radius={1.05} color={COLOR.mut2} />
             </Pressable>} />
         </View>}
 
@@ -266,7 +251,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
 
         {view === "cards" && home && (cards.length > 0
           ? <View style={styles.deck}>
-            <Deck tasks={cards} progress={{ done: total - left, total }} start={start} onDone={toggle} onTomorrow={tomorrow}
+            <Deck tasks={cards} progress={{ done: total - left, total }} onDone={toggle} onTomorrow={tomorrow}
               onChoose={execute.choose} onRun={run} onHold={hold} onDrag={setLocked} onOpen={(t) => onOpen(t.href, t.key, t)} />
           </View>
           : home.sections.length > 0 && <View style={styles.empty}>
@@ -317,12 +302,6 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
           <Text style={styles.emptyText}>Add a task below, or plan the week in Upcoming.</Text>
         </View>}
 
-        {sessions.length > 0 && <Pressable accessibilityRole="button" onPress={() => onOpen("/sessions", "Sessions")}
-          android_ripple={{ color: COLOR.sel }} style={styles.sessions}>
-          <Icon d={ICON.terminal} size={18} color={COLOR.mut2} />
-          <Text numberOfLines={1} style={styles.sessionsText}>{sessions.join(" · ")}</Text>
-          <Icon d={ICON.chevron} size={16} color={COLOR.dim} />
-        </Pressable>}
       </ScrollView>
 
     </View>
@@ -331,16 +310,14 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
-  scroll: { paddingHorizontal: 16, paddingTop: 18, paddingBottom: TAB_H + 40 },
-  head: { paddingHorizontal: 6 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
+  head: {},
   titleLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  date: { color: COLOR.dim, fontSize: 14, marginTop: 2 },
   headPressed: { opacity: 0.6 },
   // Across the whole screen, out of the page's side margins.
-  display: { marginHorizontal: -16, marginTop: 22 },
-  danger: { color: COLOR.danger },
+  display: { marginHorizontal: -EDGE, marginTop: 24 },
   stale: { color: COLOR.dim, fontSize: TYPE.small, marginTop: 8 },
-  loading: { marginTop: 20, paddingHorizontal: 4 },
+  loading: { marginTop: 20 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
   ask: { paddingVertical: 12, paddingRight: 4, gap: 3 },
   askTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22 },
@@ -355,8 +332,6 @@ const styles = StyleSheet.create({
   askPrimary: { backgroundColor: COLOR.strong },
   askPrimaryText: { color: COLOR.bg },
   deck: { marginTop: 4 },
-  sessions: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 30, paddingVertical: 14, paddingHorizontal: 16, borderRadius: 16, backgroundColor: COLOR.raised, overflow: "hidden" },
-  sessionsText: { color: COLOR.mut, fontSize: 14.5, flex: 1 },
   empty: { alignItems: "center", paddingVertical: 48, gap: 8 },
   emptyTitle: { color: COLOR.fg2, fontSize: 16.5, fontWeight: "500", textAlign: "center" },
   emptyText: { color: COLOR.mut2, fontSize: 14.5, textAlign: "center", lineHeight: 20 },

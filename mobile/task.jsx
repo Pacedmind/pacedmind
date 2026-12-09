@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Animated, BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { AGENT, COLOR, FadeIn, ICON, Icon, Skeleton, TYPE, animateLayout, haptic, usePop } from "./theme";
+import { AGENT, COLOR, EDGE, FadeIn, ICON, INSET, Icon, LABEL, SURFACE, Skeleton, TYPE, animateLayout, haptic, usePop } from "./theme";
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { useExecute } from "./handoff";
@@ -49,8 +49,12 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
     cache(origin, name, next);
   }, (e) => {
     if (e instanceof SignedOut) onSignedOut?.();
-    else setError(e.message);
-  }), [api, origin, name, row.id, onSignedOut]);
+    // A server from before the phone's task screen (no GET here yet): the planner's own page shows it instead.
+    else if ((e.status === 404 || e.status === 405) && !cached(origin, name)) {
+      onClose();
+      onOpenWeb(row.href, row.key);
+    } else setError(e.message);
+  }), [api, origin, name, row.id, row.href, row.key, onSignedOut, onClose, onOpenWeb]);
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
@@ -139,7 +143,7 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
 
   return (
     <View style={styles.screen}>
-      <View style={web.header}>
+      <View style={styles.bar}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} hitSlop={8}
           android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
           <Icon d={ICON.back} color={COLOR.fg} size={24} />
@@ -154,12 +158,15 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
         <Text accessibilityRole="header" style={[styles.title, shown.done && styles.doneText]}>{shown.title}</Text>
 
+        {/* When and where it is, one line each on a raised surface. */}
         {facts.length > 0 && <View style={styles.facts}>
-          {facts.map((f) => (
-            <View key={f.key} style={styles.fact}>
-              {f.color && <View style={[styles.dot, { backgroundColor: f.color }]} />}
-              {f.icon && <Icon d={f.icon} size={14} color={f.danger ? COLOR.danger : COLOR.mut2} />}
-              <Text style={[styles.factText, f.danger && styles.danger]}>{f.text}</Text>
+          {facts.map((f, i) => (
+            <View key={f.key} style={[styles.fact, i < facts.length - 1 && styles.divider]}>
+              <View style={styles.factMark}>
+                {f.color && <View style={[styles.dot, { backgroundColor: f.color }]} />}
+                {f.icon && <Icon d={f.icon} size={16} color={f.danger ? COLOR.danger : COLOR.mut2} />}
+              </View>
+              <Text numberOfLines={1} style={[styles.factText, f.danger && styles.danger]}>{f.text}</Text>
             </View>
           ))}
         </View>}
@@ -167,28 +174,28 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
         {/* What you do with it, in one tap: its agent takes it on your computer, or it's done. */}
         <View style={styles.actions}>
           {!shown.done && !agentAtIt && <Pressable accessibilityRole="button" onPress={send} disabled={sending}
-            android_ripple={{ color: COLOR.mut }} style={({ pressed }) => [styles.action, styles.send, pressed && styles.pressed]}>
-            <Icon d={ICON.play} size={15} color={COLOR.bg} width={2.4} />
+            android_ripple={{ color: COLOR.accent }} style={({ pressed }) => [styles.action, styles.send, pressed && styles.pressed]}>
+            <Icon d={ICON.play} size={15} color={COLOR.accentFg} width={2.2} />
             <Text numberOfLines={1} style={styles.sendText}>{sending ? "Sending…" : "Execute"}</Text>
           </Pressable>}
           <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!shown.done }} accessibilityLabel={shown.done ? "Done. Open it again" : "Done"}
-            onPress={toggle} android_ripple={{ color: COLOR.faint }} style={({ pressed }) => [styles.action, styles.doneButton, pressed && styles.pressed]}>
-            <Animated.View style={{ transform: [{ scale }] }}><Icon d={ICON.check} size={16} color={COLOR.fg} width={2.4} /></Animated.View>
+            onPress={toggle} android_ripple={{ color: COLOR.ctl }} style={({ pressed }) => [styles.action, styles.doneButton, pressed && styles.pressed]}>
+            <Animated.View style={{ transform: [{ scale }] }}><Icon d={ICON.check} size={16} color={COLOR.fg} width={2.2} /></Animated.View>
             <Text style={styles.doneButtonText}>{shown.done ? "Done" : "Mark done"}</Text>
           </Pressable>
         </View>
 
-        {!task && !error && <View style={styles.loading}>
+        {!task && !error && <View style={[styles.box, styles.loading]}>
           <Skeleton width="92%" /><Skeleton width="70%" /><Skeleton width="80%" />
         </View>}
-        {error && !task && <View style={styles.errorBox}>
+        {error && !task && <View style={[styles.box, styles.errorBox]}>
           <Text style={styles.error}>{error}</Text>
           <Pressable accessibilityRole="button" onPress={() => onOpenWeb(shown.href, shown.key)} hitSlop={8}>
             <Text style={styles.errorLink}>Open it in the planner</Text>
           </Pressable>
         </View>}
 
-        {notes.length > 0 && <FadeIn style={styles.notes}>
+        {notes.length > 0 && <FadeIn style={[styles.box, styles.notes]}>
           {(allNotes ? notes : notes.slice(0, NOTES_BLOCKS)).map((b, i) => (
             b.kind === "gap" ? <View key={i} style={styles.gap} />
               : b.kind === "head" ? <Text key={i} style={styles.noteHead}>{b.text}</Text>
@@ -201,22 +208,25 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
         </FadeIn>}
 
         {subtasks.length > 0 && <FadeIn style={styles.block}>
-          <Text style={styles.label}>Steps · {subtasks.filter((s) => s.done).length} of {subtasks.length}</Text>
-          {subtasks.map((s, i) => (
-            <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{ checked: s.done }} onPress={() => toggleSub(s)}
-              android_ripple={{ color: COLOR.sel }} style={[styles.sub, i < subtasks.length - 1 && styles.divider]}>
-              <View style={[styles.subCircle, s.done && styles.circleDone]}>
-                {s.done && <Icon d={ICON.check} size={11} width={3} color={COLOR.bg} />}
-              </View>
-              <Text style={[styles.subText, s.done && styles.doneText]}>{s.title}</Text>
-            </Pressable>
-          ))}
+          <Text style={LABEL}>Steps · {subtasks.filter((s) => s.done).length} of {subtasks.length}</Text>
+          <View style={styles.group}>
+            {subtasks.map((s, i) => (
+              <Pressable key={s.id} accessibilityRole="checkbox" accessibilityState={{ checked: s.done }} onPress={() => toggleSub(s)}
+                android_ripple={{ color: COLOR.sel }} style={[styles.sub, i < subtasks.length - 1 && styles.divider]}>
+                <View style={[styles.subCircle, s.done && styles.circleDone]}>
+                  {s.done && <Icon d={ICON.check} size={12} width={3} color={COLOR.bg} />}
+                </View>
+                <Text style={[styles.subText, s.done && styles.doneText]}>{s.title}</Text>
+              </Pressable>
+            ))}
+          </View>
         </FadeIn>}
 
-        {forAgent && (forAgent.agent || forAgent.doneWhen.length > 0 || forAgent.session) && <FadeIn style={styles.block}>
+        {/* Folded on its own surface: open, the list hangs under its heading inside the same surface. */}
+        {forAgent && (forAgent.agent || forAgent.doneWhen.length > 0 || forAgent.session) && <FadeIn style={[styles.block, styles.agent]}>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: agentOpen }} onPress={() => { animateLayout(); setAgentOpen(!agentOpen); }}
             android_ripple={{ color: COLOR.sel }} style={styles.agentHead}>
-            <Icon d={ICON.spark} size={16} color={COLOR.mut2} />
+            <Icon d={ICON.spark} size={18} color={COLOR.mut2} />
             <View style={{ flex: 1 }}>
               <Text style={styles.agentTitle}>For the agent</Text>
               <Text numberOfLines={1} style={styles.agentLine}>{agentLine}</Text>
@@ -241,44 +251,50 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
-  key: { flex: 1, textAlign: "center", color: COLOR.mut2, fontSize: 14, fontWeight: "500", fontVariant: ["tabular-nums"] },
-  scroll: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 48 },
+  // The back button's chevron lines up with the page's edge, the planner's button mirrors it on the right.
+  bar: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: EDGE - 18 },
+  key: { flex: 1, textAlign: "center", color: COLOR.dim, fontSize: TYPE.meta, fontWeight: "500", fontVariant: ["tabular-nums"] },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 4, paddingBottom: 48 },
   circleDone: { backgroundColor: COLOR.mut2, borderColor: COLOR.mut2 },
-  title: { color: COLOR.strong, fontSize: 26, lineHeight: 32, fontWeight: "700", letterSpacing: -0.5 },
+  title: { color: COLOR.strong, fontSize: 29, lineHeight: 35, fontWeight: "300", letterSpacing: -0.6 },
   doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
-  facts: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 16 },
-  fact: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, height: 30, borderRadius: 15, backgroundColor: COLOR.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.line2 },
-  factText: { color: COLOR.mut, fontSize: 13.5 },
+  box: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 18 },
+  group: { ...SURFACE, paddingHorizontal: INSET, overflow: "hidden" },
+  facts: { ...SURFACE, paddingHorizontal: INSET, marginTop: 24 },
+  fact: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 50, paddingVertical: 13 },
+  factMark: { width: 18, alignItems: "center", justifyContent: "center" },
+  factText: { color: COLOR.fg2, fontSize: 15, flex: 1 },
   danger: { color: COLOR.danger },
   dot: { width: 8, height: 8, borderRadius: 4 },
   loading: { gap: 10, marginTop: 28 },
-  actions: { flexDirection: "row", gap: 10, marginTop: 20 },
-  action: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 44, paddingHorizontal: 18, borderRadius: 22, overflow: "hidden" },
-  send: { flex: 1, backgroundColor: COLOR.strong },
-  sendText: { color: COLOR.bg, fontSize: 15, fontWeight: "600", flexShrink: 1 },
-  doneButton: { backgroundColor: COLOR.ctl },
+  actions: { flexDirection: "row", gap: 10, marginTop: 16 },
+  action: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 50, paddingHorizontal: INSET, borderRadius: 25, overflow: "hidden" },
+  // The page's one primary button, navy as Home's Execute.
+  send: { flex: 1, backgroundColor: COLOR.accentStrong, borderWidth: 1, borderColor: "rgba(255,255,255,0.08)" },
+  sendText: { color: COLOR.accentFg, fontSize: 15, fontWeight: "600", flexShrink: 1 },
+  doneButton: { backgroundColor: SURFACE.backgroundColor, borderWidth: SURFACE.borderWidth, borderColor: SURFACE.borderColor },
   doneButtonText: { color: COLOR.fg, fontSize: 15, fontWeight: "600" },
   pressed: { opacity: 0.85, transform: [{ scale: 0.97 }] },
-  errorBox: { marginTop: 24, gap: 10 },
-  error: { color: COLOR.mut2, fontSize: 14 },
+  errorBox: { marginTop: 28, gap: 10 },
+  error: { color: COLOR.mut2, fontSize: 14, lineHeight: 20 },
   errorLink: { color: COLOR.fg, fontSize: 14.5, fontWeight: "500" },
-  notes: { marginTop: 26, gap: 6 },
+  notes: { marginTop: 28, gap: 6 },
   note: { color: COLOR.fg2, fontSize: TYPE.body, lineHeight: 23, flex: 1 },
   noteHead: { color: COLOR.strong, fontSize: TYPE.body, fontWeight: "600", marginTop: 6 },
   item: { flexDirection: "row", gap: 8 },
   bullet: { color: COLOR.dim, fontSize: TYPE.body, lineHeight: 23 },
   gap: { height: 4 },
-  more: { color: COLOR.accent, fontSize: 14.5, marginTop: 6 },
-  block: { marginTop: 30 },
-  label: { color: COLOR.mut2, fontSize: TYPE.section, fontWeight: "600", marginBottom: 4 },
-  sub: { flexDirection: "row", alignItems: "flex-start", gap: 12, paddingVertical: 10 },
+  more: { color: COLOR.fg, fontSize: 14.5, fontWeight: "500", marginTop: 8 },
+  block: { marginTop: 28 },
+  sub: { flexDirection: "row", alignItems: "flex-start", gap: 14, minHeight: 54, paddingVertical: 15 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
-  subCircle: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: COLOR.faint, marginTop: 2, alignItems: "center", justifyContent: "center" },
-  subText: { flex: 1, color: COLOR.fg, fontSize: 15, lineHeight: 21 },
-  agentHead: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: COLOR.raised, borderWidth: StyleSheet.hairlineWidth, borderColor: COLOR.line2, overflow: "hidden" },
-  agentTitle: { color: COLOR.fg2, fontSize: 14.5, fontWeight: "500" },
-  agentLine: { color: COLOR.dim, fontSize: 12.5, marginTop: 2 },
-  agentBody: { paddingHorizontal: 14, paddingTop: 12, gap: 6 },
-  small: { color: COLOR.dim, fontSize: 12.5, marginTop: 4 },
+  subCircle: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: COLOR.faint, marginTop: 1, alignItems: "center", justifyContent: "center" },
+  subText: { flex: 1, color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22 },
+  agent: { ...SURFACE, overflow: "hidden" },
+  agentHead: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: 64, paddingVertical: 14, paddingHorizontal: INSET },
+  agentTitle: { color: COLOR.fg, fontSize: TYPE.row },
+  agentLine: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 2 },
+  agentBody: { paddingHorizontal: INSET, paddingTop: 14, paddingBottom: 18, gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLOR.line2 },
+  small: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 4 },
   agentText: { color: COLOR.mut, fontSize: 14, lineHeight: 20, flex: 1 },
 });

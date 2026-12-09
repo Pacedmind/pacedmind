@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Svg, { Circle } from "react-native-svg";
-import { AGENT, COLOR, ICON, Icon, SNAP, SPRING, TYPE, haptic, useReducedMotion } from "./theme";
+import { AGENT, COLOR, DOT_ICON, DotIcon, INSET, SNAP, SURFACE, TYPE, haptic, useReducedMotion } from "./theme";
 import { shortDate, timeOf } from "./tasks";
 
 /** How far a card goes before letting go of it acts, and how fast a flick may be instead. */
@@ -9,13 +9,13 @@ const FAR = 96;
 const FLICK = 0.75;
 /** How far up the card stays while the Execute sheet is open. */
 const LIFT = 64;
-const CARD_H = 216;
-/** Where the cards behind the top one sit, by depth: higher (peeking over it), smaller, darker. */
+const CARD_H = 200;
+/** Where the cards behind the top one sit, by depth: a little higher (their edge over it), narrower, darker. */
 const DEPTH = [0, 1, 2, 3];
-const LOWER = [0, -18, -34, -46];
+const LOWER = [0, -10, -19, -26];
 const SMALLER = [1, 0.95, 0.9, 0.86];
-/** Room above the top card for the ones peeking over it. */
-const PEEK = 40;
+/** Room above the top card for the edges of the ones behind it. */
+const PEEK = 22;
 /** Cards behind stay opaque (nothing shows through the one in front) and darken instead; the fourth fades out. */
 const SHOWN = [1, 1, 1, 0];
 const DARKER = [0, 0.4, 0.65, 0.8];
@@ -41,16 +41,11 @@ function why(task) {
  * offers all of it. The deck only animates: `onDone`, `onTomorrow` and `onRun` change Home's copy at once (and put it
  * back when the server refuses), so a card that comes back simply shows again.
  */
-export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onRun, onOpen, onHold, onDrag }) {
+export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onOpen, onHold, onDrag }) {
   const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [pan] = useState(() => new Animated.ValueXY());
   const [shift] = useState(() => new Animated.Value(0));
-  // The stack dealt in once Home shows, then the buttons popping up one after another.
-  const [dealt] = useState(() => new Animated.Value(reduced ? 1 : 0));
-  const [popped] = useState(() => [0, 1, 2].map(() => new Animated.Value(reduced ? 1 : 0)));
-  // A button presses itself in when its swipe goes: Tomorrow, Execute, Done.
-  const [kicks] = useState(() => ({ left: new Animated.Value(1), up: new Animated.Value(1), right: new Animated.Value(1) }));
   const [leaving, setLeaving] = useState(null);
   // Counts the cards gone, so the next one moves up once the one that left is out of the picture.
   const [gone, setGone] = useState(0);
@@ -67,7 +62,8 @@ export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onR
     if (!gone) return;
     pan.setValue({ x: 0, y: 0 });
     shift.setValue(1);
-    Animated.spring(shift, { toValue: 0, ...SPRING }).start();
+    // The next card simply moves up into place: quick, no bounce.
+    Animated.timing(shift, { toValue: 0, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [gone, pan, shift]);
 
   /**
@@ -93,7 +89,6 @@ export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onR
     }
     if (direction === "right") haptic.success();
     else haptic.firm();
-    kick(direction);
     const to = direction === "up" ? { x: 0, y: -height } : { x: (direction === "right" ? 1 : -1) * width * 1.3, y: 0 };
     const finish = () => {
       setLeaving(null);
@@ -106,26 +101,6 @@ export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onR
       toValue: to, velocity: { x: direction === "up" ? 0 : velocity, y: direction === "up" ? velocity : 0 },
       stiffness: 260, damping: 30, mass: 0.9, overshootClamping: true, restDisplacementThreshold: 40, restSpeedThreshold: 40, useNativeDriver: false,
     }).start(finish);
-  }
-
-  useEffect(() => {
-    if (!start) return;
-    if (reduced) {
-      dealt.setValue(1);
-      popped.forEach((v) => v.setValue(1));
-      return;
-    }
-    Animated.parallel([
-      Animated.spring(dealt, { toValue: 1, stiffness: 170, damping: 17, mass: 1, delay: 380, useNativeDriver: true }),
-      Animated.stagger(90, [1, 0, 2].map((i) => Animated.spring(popped[i], { toValue: 1, stiffness: 260, damping: 13, mass: 0.7, delay: 620, useNativeDriver: true }))),
-    ]).start();
-  }, [start, reduced, dealt, popped]);
-
-  function kick(direction) {
-    if (reduced) return;
-    const v = kicks[direction];
-    v.setValue(0.84);
-    Animated.spring(v, { toValue: 1, stiffness: 380, damping: 11, mass: 0.6, useNativeDriver: true }).start();
   }
 
   const [follow] = useState(() => Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }));
@@ -163,32 +138,25 @@ export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onR
   }));
 
   if (!top) return null;
-  const tilt = pan.x.interpolate({ inputRange: [-width, 0, width], outputRange: ["-9deg", "0deg", "9deg"] });
-  const showing = (range, output) => pan[range === "up" ? "y" : "x"].interpolate({
-    inputRange: range === "left" || range === "up" ? [-FAR, -16] : [16, FAR], outputRange: output, extrapolate: "clamp",
+  const showing = (range) => pan[range === "up" ? "y" : "x"].interpolate({
+    inputRange: range === "left" || range === "up" ? [-FAR, -16] : [16, FAR], outputRange: range === "right" ? [0, 1] : [1, 0], extrapolate: "clamp",
   });
   const done = progress?.done ?? 0;
   const total = progress?.total ?? cards.length;
 
   return (
     <View>
-      <Animated.View style={[styles.stack, { height: CARD_H + PEEK + 4 }, {
-        opacity: dealt,
-        transform: [
-          { translateY: dealt.interpolate({ inputRange: [0, 1], outputRange: [80, 0] }) },
-          { scale: dealt.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] }) },
-        ],
-      }]}>
+      <View style={[styles.stack, { height: CARD_H + PEEK }]}>
         {cards.slice(0, 3).map((t, i) => {
           const depth = Animated.add(shift, i);
           const at = (output) => depth.interpolate({ inputRange: DEPTH, outputRange: output, extrapolate: "clamp" });
           const first = i === 0;
           const reason = why(t);
           return (
-            // Two layers: the depth springs on the native driver, the finger's drag on the JS one.
+            // Two layers: the depth on the native driver, the finger's drag on the JS one.
             <Animated.View key={t.id} style={[styles.place, { zIndex: 10 - i, opacity: at(SHOWN), transform: [{ translateY: at(LOWER) }, { scale: at(SMALLER) }] }]}>
             <Animated.View {...(first ? responder.panHandlers : {})}
-              style={[styles.card, first && { transform: [{ translateX: pan.x }, { translateY: pan.y }, { rotate: tilt }] }]}
+              style={[styles.card, first && { transform: [{ translateX: pan.x }, { translateY: pan.y }] }]}
               // A drag that starts on the top card is the card's, so the page under it stops scrolling until you let go.
               onTouchStart={first ? () => onDrag?.(true) : undefined} onTouchEnd={first ? () => onDrag?.(false) : undefined}
               onTouchCancel={first ? () => onDrag?.(false) : undefined}>
@@ -199,15 +167,15 @@ export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onR
                 onPress={() => onOpen(t)} onLongPress={() => onHold(t)} delayLongPress={380}
                 android_ripple={{ color: COLOR.sel }} style={styles.cardInside}>
                 {first && <>
-                  {/* Dragging lights the side it's going to, with the mark of what letting go does. */}
-                  <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.wash, { opacity: showing("right", [0, 1]) }]}>
-                    <View style={[styles.mark, styles.markRight]}><Icon d={ICON.check} size={20} color={COLOR.fg} width={2} /></View>
+                  {/* Dragging shows, in dots, what letting go does. */}
+                  <Animated.View pointerEvents="none" style={[styles.mark, styles.markRight, { opacity: showing("right") }]}>
+                    <DotIcon rows={DOT_ICON.check} color={COLOR.strong} />
                   </Animated.View>
-                  <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.wash, { opacity: showing("left", [1, 0]) }]}>
-                    <View style={[styles.mark, styles.markLeft]}><Icon d={ICON.later} size={20} color={COLOR.fg} width={2} /></View>
+                  <Animated.View pointerEvents="none" style={[styles.mark, styles.markLeft, { opacity: showing("left") }]}>
+                    <DotIcon rows={DOT_ICON.later} color={COLOR.strong} />
                   </Animated.View>
-                  <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.washUp, { opacity: showing("up", [1, 0]) }]}>
-                    <View style={[styles.mark, styles.markUp]}><Icon d={ICON.play} size={18} color={COLOR.accentFg} width={2} /></View>
+                  <Animated.View pointerEvents="none" style={[styles.mark, styles.markUp, { opacity: showing("up") }]}>
+                    <DotIcon rows={DOT_ICON.play} color={COLOR.accent} />
                   </Animated.View>
                 </>}
                 <View style={styles.top}>
@@ -228,100 +196,63 @@ export function Deck({ tasks, progress, start, onDone, onTomorrow, onChoose, onR
             </Animated.View>
           );
         })}
-      </Animated.View>
+      </View>
       <View style={styles.buttons}>
-        <Round icon={ICON.later} label="Tomorrow" kick={kicks.left} shown={popped[0]} onPress={() => fling("left")} />
-        <Round icon={ICON.play} label="Execute" big kick={kicks.up} shown={popped[1]} onPress={() => fling("up")} />
-        <Round icon={ICON.check} label="Done" kick={kicks.right} shown={popped[2]} onPress={() => fling("right")} />
+        <Round rows={DOT_ICON.later} label="Tomorrow" onPress={() => fling("left")} />
+        <Round rows={DOT_ICON.play} label="Execute" primary onPress={() => fling("up")} />
+        <Round rows={DOT_ICON.check} label="Done" onPress={() => fling("right")} />
       </View>
     </View>
   );
 }
 
-/** The one primary action: navy, breathing, with a light that runs round it. */
-function Halo({ size }) {
-  const reduced = useReducedMotion();
-  const [turn] = useState(() => new Animated.Value(0));
-  const [breath] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (reduced) return undefined;
-    const loops = [
-      Animated.loop(Animated.timing(turn, { toValue: 1, duration: 2800, easing: Easing.linear, useNativeDriver: true })),
-      Animated.loop(Animated.sequence([
-        Animated.timing(breath, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(breath, { toValue: 0, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ])),
-    ];
-    loops.forEach((l) => l.start());
-    return () => loops.forEach((l) => l.stop());
-  }, [turn, breath, reduced]);
-  const ring = size + 12;
-  const r = ring / 2 - 1.5;
-  const length = 2 * Math.PI * r;
-  return <>
-    <Animated.View pointerEvents="none" style={[styles.glow, {
-      width: size, height: size, borderRadius: size / 2,
-      opacity: breath.interpolate({ inputRange: [0, 1], outputRange: [0.25, 0.6] }),
-      transform: [{ scale: breath.interpolate({ inputRange: [0, 1], outputRange: [1.05, 1.32] }) }],
-    }]} />
-    {!reduced && <Animated.View pointerEvents="none" style={[styles.orbit, {
-      width: ring, height: ring,
-      transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }],
-    }]}>
-      <Svg width={ring} height={ring}>
-        <Circle cx={ring / 2} cy={ring / 2} r={r} fill="none" stroke={COLOR.accent} strokeWidth={1.6} strokeLinecap="round"
-          strokeDasharray={`${length * 0.22} ${length}`} opacity={0.9} />
-      </Svg>
-    </Animated.View>}
-  </>;
+/** Where the dots of a button's ring sit: `n` round a circle `size` across. */
+function ring(size, n) {
+  const r = size / 2 - 2;
+  return Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+    return { x: size / 2 + r * Math.cos(a), y: size / 2 + r * Math.sin(a) };
+  });
 }
 
-function Round({ icon, label, big, kick, shown, onPress }) {
-  const size = big ? 74 : 58;
+/**
+ * A button drawn as the dot display draws: a ring of dots with its icon in dots. Execute, the one primary action,
+ * in navy and a little larger. Still: only a press dims it.
+ */
+const Round = memo(function Round({ rows, label, primary, onPress }) {
+  const size = primary ? 70 : 56;
+  const dots = ring(size, primary ? 28 : 22);
   return (
-    <Animated.View style={{ opacity: shown, transform: [{ scale: Animated.multiply(kick, shown.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] })) }] }}>
-      <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8} style={styles.round}>
-        {({ pressed }) => <>
-          {big && <Halo size={size} />}
-          <View style={[styles.roundIcon, { width: size, height: size, borderRadius: size / 2 }, big && styles.roundBig, pressed && styles.pressed]}>
-            <Icon d={icon} size={big ? 24 : 21} color={big ? COLOR.accentFg : COLOR.fg} width={big ? 1.6 : 1.5} />
-          </View>
-        </>}
-      </Pressable>
-    </Animated.View>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={10}
+      style={({ pressed }) => [styles.round, { width: size, height: size }, pressed && styles.pressed]}>
+      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
+        {dots.map((d, i) => <Circle key={i} cx={d.x} cy={d.y} r={primary ? 1.6 : 1.4} fill={primary ? COLOR.accent : "#3a3a3f"} />)}
+      </Svg>
+      <DotIcon rows={rows} pitch={primary ? 3.6 : 3.2} radius={primary ? 1.25 : 1.1} color={primary ? COLOR.accentFg : COLOR.fg} />
+    </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   stack: { marginTop: 4 },
   place: { position: "absolute", left: 0, right: 0, top: PEEK, height: CARD_H, transformOrigin: "50% 0%" },
-  card: {
-    flex: 1, borderRadius: 30, backgroundColor: "#101012",
-    borderWidth: 1, borderColor: "#232327", overflow: "hidden",
-    shadowColor: "#000", shadowOpacity: 0.55, shadowRadius: 26, shadowOffset: { width: 0, height: 18 }, elevation: 10,
-  },
-  cardInside: { flex: 1, paddingHorizontal: 24, paddingTop: 22, paddingBottom: 20 },
+  card: { ...SURFACE, flex: 1, overflow: "hidden" },
+  cardInside: { flex: 1, paddingHorizontal: INSET, paddingTop: 18, paddingBottom: 18 },
   top: { flexDirection: "row", alignItems: "center", gap: 12 },
   why: { color: COLOR.mut2, fontSize: TYPE.meta, flex: 1 },
   count: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
   danger: { color: COLOR.danger },
-  title: { color: COLOR.strong, fontSize: 27, lineHeight: 32, fontWeight: "300", letterSpacing: -0.5, marginTop: 14, flex: 1 },
+  title: { color: COLOR.strong, fontSize: 24, lineHeight: 30, fontWeight: "300", letterSpacing: -0.4, marginTop: 12, flex: 1 },
   foot: { flexDirection: "row", alignItems: "center", gap: 12 },
   project: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   footText: { color: COLOR.dim, fontSize: TYPE.meta },
-  wash: { backgroundColor: "rgba(228,228,231,0.06)", justifyContent: "center" },
-  washUp: { backgroundColor: "rgba(46,75,145,0.16)", justifyContent: "flex-end", alignItems: "center" },
-  mark: { position: "absolute", width: 42, height: 42, borderRadius: 21, backgroundColor: "rgba(228,228,231,0.1)", alignItems: "center", justifyContent: "center" },
-  markRight: { right: 20 },
-  markLeft: { left: 20 },
-  markUp: { bottom: 18, alignSelf: "center", backgroundColor: COLOR.accentStrong },
-  buttons: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 22, marginTop: 26 },
-  round: { alignItems: "center", justifyContent: "center", width: 88, height: 88 },
-  roundIcon: { backgroundColor: "#0d0d0f", borderWidth: 1, borderColor: "#1e1e21", alignItems: "center", justifyContent: "center" },
-  roundBig: { backgroundColor: COLOR.accentStrong, borderColor: "rgba(255,255,255,0.08)" },
-  glow: { position: "absolute", backgroundColor: COLOR.accentStrong },
-  orbit: { position: "absolute" },
-  dark: { backgroundColor: "#000", borderRadius: 30 },
-  pressed: { transform: [{ scale: 0.9 }], opacity: 0.9 },
+  mark: { position: "absolute", top: 0, bottom: 0, justifyContent: "center" },
+  markRight: { right: INSET },
+  markLeft: { left: INSET },
+  markUp: { left: 0, right: 0, top: undefined, bottom: 14, alignItems: "center" },
+  buttons: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26 },
+  round: { alignItems: "center", justifyContent: "center" },
+  dark: { backgroundColor: "#000", borderRadius: SURFACE.borderRadius },
+  pressed: { opacity: 0.55 },
 });

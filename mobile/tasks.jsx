@@ -1,5 +1,5 @@
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
-import { COLOR, ICON, Icon, TYPE, animateLayout, haptic, usePop } from "./theme";
+import { COLOR, ICON, INSET, Icon, LABEL, SURFACE, TYPE, animateLayout, haptic, usePop } from "./theme";
 
 /** "HH:mm" from a local "YYYY-MM-DDTHH:mm", or null for a whole day. */
 export const timeOf = (value) => (value && value.length > 10 ? value.slice(11, 16) : null);
@@ -21,7 +21,7 @@ export function dayTitle(value, today = new Date()) {
   return day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" });
 }
 
-/** A section of a list: its heading (with a count), then its rows. */
+/** A section of a list: its name (with a count) in small grey, then its rows together on one raised surface. */
 export function Section({ title, count, danger, children, first }) {
   return (
     <View style={[styles.section, first && styles.first]}>
@@ -88,17 +88,20 @@ export const markDone = (list, id, done) => list && {
   ...list, sections: list.sections.map((s) => ({ ...s, tasks: s.tasks.map((t) => (t.id === id ? { ...t, done } : t)) })),
 };
 
+// A section's name sits LABEL's distance over its surface; the count mirrors it on the right.
+const { marginBottom: LABEL_GAP, marginLeft: LABEL_SIDE, ...LABEL_TEXT } = LABEL;
+
 export const styles = StyleSheet.create({
-  section: { marginTop: 26 },
-  first: { marginTop: 14 },
-  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 2, paddingHorizontal: 4 },
-  sectionTitle: { color: COLOR.mut2, fontSize: TYPE.section, fontWeight: "600", letterSpacing: 0.2 },
-  count: { color: COLOR.dim, fontSize: TYPE.small, fontVariant: ["tabular-nums"] },
-  group: { paddingLeft: 4 },
+  section: { marginTop: 28 },
+  first: { marginTop: 24 },
+  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginBottom: LABEL_GAP, marginHorizontal: LABEL_SIDE },
+  sectionTitle: { ...LABEL_TEXT, flexShrink: 1 },
+  count: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
+  group: { ...SURFACE, paddingHorizontal: INSET, overflow: "hidden" },
   danger: { color: COLOR.danger },
-  row: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 11, paddingRight: 4, gap: 13 },
+  row: { flexDirection: "row", alignItems: "flex-start", minHeight: 54, paddingVertical: 15, gap: 14 },
   divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
-  circle: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: COLOR.faint, marginTop: 0, alignItems: "center", justifyContent: "center" },
+  circle: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: COLOR.faint, alignItems: "center", justifyContent: "center" },
   urgent: { borderColor: COLOR.mut },
   circleDone: { backgroundColor: COLOR.mut2, borderColor: COLOR.mut2 },
   rowText: { flex: 1 },
@@ -107,7 +110,7 @@ export const styles = StyleSheet.create({
   meta: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   metaText: { color: COLOR.mut2, fontSize: TYPE.meta, flexShrink: 1 },
-  event: { flexDirection: "row", alignItems: "baseline", paddingVertical: 11, paddingRight: 4, gap: 13 },
-  eventTime: { color: COLOR.mut2, fontSize: TYPE.meta + 1, width: 92, fontVariant: ["tabular-nums"] },
+  event: { flexDirection: "row", alignItems: "baseline", minHeight: 54, paddingVertical: 15, gap: 14 },
+  eventTime: { color: COLOR.mut2, fontSize: TYPE.meta, width: 88, fontVariant: ["tabular-nums"] },
   eventTitle: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22, flex: 1 },
 });

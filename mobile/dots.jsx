@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { PanResponder, Pressable, StyleSheet, View } from "react-native";
 import { Canvas, Picture, Skia, createPicture } from "@shopify/react-native-skia";
 import { useDerivedValue, useFrameCallback, useSharedValue } from "react-native-reanimated";
 import { AGENT, AGENT_COLOR, COLOR, animateLayout, haptic, useReducedMotion } from "./theme";
@@ -20,7 +20,7 @@ const WAVE = "#c9d5f0";
 const DWELL = 11000;
 
 /** Every colour a dot can take, by index (the canvas looks them up by number). */
-const PALETTE = [COLOR.strong, COLOR.fg, COLOR.dim, COLOR.faint, DARK, COLOR.lineStrong, BASE, COLOR.accent, AGENT_COLOR.claude, AGENT_COLOR.codex, WAVE];
+const PALETTE = [COLOR.strong, COLOR.fg, COLOR.dim, COLOR.faint, DARK, COLOR.lineStrong, BASE, COLOR.accent, AGENT_COLOR.claude, AGENT_COLOR.codex, WAVE, COLOR.danger];
 const INK = Object.fromEntries(PALETTE.map((c, i) => [c, i]));
 const ACCENT = INK[COLOR.accent];
 const LINE = INK[COLOR.lineStrong];
@@ -153,16 +153,66 @@ function agentScreen(cols, agent, count, now) {
   return { cells, pulse: agent.waiting ? { c: cols - 3, r: 21 } : null, activity: agent.waiting ? null : INK[color] ?? INK[COLOR.fg] };
 }
 
-/** A screen as the canvas reads it: plain arrays of each dot's centre, colour and its own random number. */
+/** Text the dot font can draw: accents dropped (ą → A, ł → L), anything else a space, cut to `max` letters. */
+function plain(text, max) {
+  const s = String(text).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[łŁ]/g, "L").replace(/ß/g, "SS").toUpperCase();
+  const out = [...s].map((ch) => (GLYPHS[ch] ? ch : " ")).join("").replace(/ +/g, " ").trim();
+  return out.length > max ? `${out.slice(0, max - 1).trimEnd()}` : out;
+}
+
+/** A number, big, with two words beside it (the first brighter): what's overdue, what's in the Inbox. */
+function countScreen(cols, n, first, second, color) {
+  const big = String(n);
+  const scale = 2 + textWidth(big, 3) + 4 + Math.max(textWidth(first), textWidth(second)) <= cols - 2 ? 3 : 2;
+  const tx = 2 + textWidth(big, scale) + 4;
+  return {
+    cells: [
+      ...textCells(big, scale, 2, scale === 3 ? 0 : 3, color),
+      ...textCells(first, 1, tx, 3, COLOR.fg),
+      ...textCells(second, 1, tx, 12, COLOR.dim),
+    ],
+    pulse: null,
+  };
+}
+
+/** Screen: the next thing in the calendar today: how long until it (or that it's on now), its time and its name. */
+function nextScreen(cols, event, now) {
+  const at = now.getHours() * 60 + now.getMinutes();
+  const start = minutes(event.start);
+  const end = event.end?.length > 10 ? minutes(event.end) : start + 30;
+  const on = start <= at;
+  const wait = start - at;
+  const big = on ? "NOW" : wait >= 60 ? `${Math.floor(wait / 60)}H${pad(wait % 60)}` : `${wait}M`;
+  const cells = textCells(big, 2, 2, 0, on ? COLOR.accent : COLOR.strong);
+  const when = on ? `TO ${event.end?.slice(11, 16) ?? ""}` : event.start.slice(11, 16);
+  cells.push(...textCells(when, 1, cols - 3 - textWidth(when) + 1, 0, COLOR.dim));
+  const max = Math.floor((cols - 4) / 6);
+  cells.push(...textCells(plain(event.title, max), 1, 2, 16, COLOR.fg));
+  return { cells, pulse: on ? { c: cols - 3, r: 9 } : null, until: end };
+}
+
+/** Screen: the time, big, and the day under it. */
+function clockScreen(cols, now) {
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const cells = textCells(time, 2, 2, 0, COLOR.strong);
+  const day = now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(/,/g, "");
+  cells.push(...textCells(plain(day, 12), 1, 2, 16, COLOR.dim));
+  return { cells, pulse: { c: 2 + textWidth(time.slice(0, 2), 2) + 2, r: 13 } };
+}
+
+/**
+ * A screen as the canvas reads it: plain arrays of each dot's centre, colour and its own random number. Screens are
+ * laid out two columns narrower than the display and drawn one column in, so their text starts on the page's edge.
+ */
 function pack({ cells, pulse, activity = null }, seed) {
   const out = { x: [], y: [], k: [], s: [], pulse: null, activity };
   for (const d of cells) {
-    out.x.push(d.c * PITCH + PITCH / 2);
+    out.x.push((d.c + 1) * PITCH + PITCH / 2);
     out.y.push(d.r * PITCH + PITCH / 2);
     out.k.push(INK[d.color] ?? INK[COLOR.fg]);
     out.s.push(hash(d.c, d.r, seed));
   }
-  if (pulse) out.pulse = { x: pulse.c * PITCH + PITCH / 2, y: pulse.r * PITCH + PITCH / 2 };
+  if (pulse) out.pulse = { x: (pulse.c + 1) * PITCH + PITCH / 2, y: pulse.r * PITCH + PITCH / 2 };
   return out;
 }
 
@@ -195,7 +245,7 @@ function lightOut(since, s) {
  * at a time, each coming on dot by dot at random. A tap sends a wave through the dots. `right` sits at the end of the
  * page markers under it. `awake` is whether Home is in front: the canvas stops drawing when it isn't.
  */
-export function DotDisplay({ width, left, total, events, live, start, awake = true, right }) {
+export function DotDisplay({ width, left, total, overdue = 0, inbox = 0, events, live, start, awake = true, right }) {
   const reduced = useReducedMotion();
   const cols = Math.floor(width / PITCH);
   const w = cols * PITCH;
@@ -203,7 +253,13 @@ export function DotDisplay({ width, left, total, events, live, start, awake = tr
   const [now, setNow] = useState(() => new Date());
   const [current, setCurrent] = useState(0);
   const agent = live?.find((s) => s.waiting) ?? live?.[0] ?? null;
-  const screens = ["left", "day", ...(agent ? ["agent"] : [])];
+  const nowStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const next = events?.find((e) => !e.done && e.start?.length > 10 && (e.end ?? e.start) > nowStr) ?? null;
+  // The screens it has today, in order: only the ones with something to say.
+  const screens = [
+    "left", "day", ...(next ? ["next"] : []), ...(agent ? ["agent"] : []),
+    ...(overdue > 0 ? ["overdue"] : []), ...(inbox > 0 ? ["inbox"] : []), "clock",
+  ];
   const showing = screens[Math.min(current, screens.length - 1)];
 
   // The clock: each second while the agent's screen shows, else each 15 seconds (and as each screen comes on).
@@ -225,13 +281,18 @@ export function DotDisplay({ width, left, total, events, live, start, awake = tr
   }, [start, awake, reduced, current, screens.length]);
 
   const minute = `${now.getHours()}:${now.getMinutes()}`;
+  const inner = cols - 2;
   const packed = useMemo(() => {
-    if (showing === "left") return pack(leftScreen(cols, left, total), 1);
-    if (showing === "day") return pack(dayScreen(cols, events, now), 2);
-    return agent ? pack(agentScreen(cols, agent, live.length, now), 3) : null;
+    if (showing === "left") return pack(leftScreen(inner, left, total), 1);
+    if (showing === "day") return pack(dayScreen(inner, events, now), 2);
+    if (showing === "next" && next) return pack(nextScreen(inner, next, now), 4);
+    if (showing === "overdue") return pack(countScreen(inner, overdue, "OVERDUE", overdue === 1 ? "TASK" : "TASKS", COLOR.danger), 5);
+    if (showing === "inbox") return pack(countScreen(inner, inbox, "INBOX", "TO SORT", COLOR.strong), 6);
+    if (showing === "clock") return pack(clockScreen(inner, now), 7);
+    return agent ? pack(agentScreen(inner, agent, live.length, now), 3) : null;
     // The day's screen changes by the minute, the agent's by the second.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showing, cols, left, total, events, agent, live, showing === "agent" ? now : minute]);
+  }, [showing, inner, left, total, overdue, inbox, events, next, agent, live, showing === "agent" ? now : minute]);
 
   // What the canvas draws, handed over whole: `gen` goes up as the screen changes (the canvas notes the moment).
   const scene = useSharedValue({ gen: 0, cur: null, prev: null });
@@ -319,7 +380,7 @@ export function DotDisplay({ width, left, total, events, live, start, awake = tr
       if (s.cur.activity !== null && s.cur.activity !== undefined && !still && since > 500) {
         const p = paint(s.cur.activity);
         const step = Math.floor(t / 150);
-        for (let c = 2; c < cols - 2; c++) {
+        for (let c = 3; c < cols - 3; c++) {
           const level = 1 + Math.floor(hash(c, step, 7) * hash(c, step, 8) * 4.6);
           for (let k = 0; k < level; k++) {
             p.setAlphaf(1 - k * 0.2);
@@ -366,12 +427,40 @@ export function DotDisplay({ width, left, total, events, live, start, awake = tr
     }
   }, { width: w, height: h }));
 
-  function onTap(e) {
-    const { locationX, locationY } = e.nativeEvent;
-    haptic.select();
-    const n = tap.get().n + 1;
-    tap.set({ n, c: Math.round(locationX / PITCH - 0.5), r: Math.round(locationY / PITCH - 0.5) });
+  /** Sends the wave from (x, y) on the display. */
+  function wave(x, y) {
+    tap.set({ n: tap.get().n + 1, c: Math.round(x / PITCH - 0.5), r: Math.round(y / PITCH - 0.5) });
   }
+
+  // A tap sends a wave from the finger; a swipe sideways goes to the next screen or back, the wave running in from
+  // the side it came from. Sideways is the display's; up and down stays the page's.
+  const touch = useRef({ x: 0, y: 0 });
+  const act = useRef(null);
+  useEffect(() => {
+    act.current = { count: screens.length, current: Math.min(current, screens.length - 1), w };
+  }, [screens.length, current, w]);
+  // The refs are read in the gesture's callbacks only, never while rendering.
+  // eslint-disable-next-line react-hooks/refs
+  const [responder] = useState(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.2,
+    onPanResponderGrant: (e) => {
+      touch.current = { x: e.nativeEvent.locationX, y: e.nativeEvent.locationY };
+    },
+    onPanResponderTerminationRequest: (_, g) => !(Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy)),
+    onPanResponderRelease: (_, g) => {
+      const { x, y } = touch.current;
+      const { count, current: at, w: wide } = act.current;
+      if (Math.abs(g.dx) > 36 && Math.abs(g.dx) > Math.abs(g.dy)) {
+        haptic.select();
+        if (count > 1) go((at + (g.dx < 0 ? 1 : count - 1)) % count);
+        wave(g.dx < 0 ? wide : 0, y);
+      } else if (Math.abs(g.dx) < 8 && Math.abs(g.dy) < 8) {
+        haptic.select();
+        wave(x, y);
+      }
+    },
+  }));
 
   function pick(i) {
     haptic.select();
@@ -382,12 +471,15 @@ export function DotDisplay({ width, left, total, events, live, start, awake = tr
   const label = [`${left} left of ${total}`, agent && `${AGENT[agent.agent] ?? "An agent"} ${agent.waiting ? "waits for you" : "is working"}`].filter(Boolean).join(". ");
   return (
     <View>
-      <Pressable onPress={onTap} accessibilityRole="image" accessibilityLabel={label} style={{ width, height: h, alignItems: "center" }}>
+      <View {...responder.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel={label}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={(e) => go((current + (e.nativeEvent.actionName === "increment" ? 1 : screens.length - 1)) % screens.length)}
+        style={{ width, height: h, alignItems: "center" }}>
         <Canvas style={{ width: w, height: h }} pointerEvents="none">
           <Picture picture={grid} />
           <Picture picture={lit} />
         </Canvas>
-      </Pressable>
+      </View>
       <View style={styles.markers}>
         {screens.map((name, i) => (
           <Pressable key={name} onPress={() => pick(i)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Show ${name === "left" ? "what's left" : name === "day" ? "the day" : "the agent"}`}>

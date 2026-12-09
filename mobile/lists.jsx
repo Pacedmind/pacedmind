@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TAB_H, TYPE, haptic } from "./theme";
+import { COLOR, EDGE, FadeIn, ICON, INSET, Icon, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, haptic } from "./theme";
 import { EventRow, Section, TaskRow, dayTitle, markDone } from "./tasks";
 import { useSheet } from "./sheet";
 import { styles as web } from "./web";
@@ -72,18 +72,17 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
 
   return (
     <View style={web.page}>
-      {onClose && <View style={web.header}>
+      {/* Opened from More: only the way back up here; the page's name is the large title below, as on Home. */}
+      {onClose && <View style={styles.bar}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} hitSlop={8}
           android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
           <Icon d={ICON.back} color={COLOR.fg} size={24} />
         </Pressable>
-        <Text accessibilityRole="header" numberOfLines={1} style={web.headerTitle}>{title}</Text>
-        <View style={web.headerButton} />
       </View>}
-      <ScrollView contentContainerStyle={styles.scroll}
+      <ScrollView contentContainerStyle={[styles.scroll, onClose && styles.under]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        {!onClose && <Text accessibilityRole="header" style={styles.heading}>{title}</Text>}
-        {list && <Text style={styles.summary}>
+        <Text accessibilityRole="header" numberOfLines={1} style={TITLE}>{title}</Text>
+        {list && <Text style={SUBTITLE}>
           {count ? `${count} ${count === 1 ? "task" : "tasks"}` : emptyTitle}
         </Text>}
         {error && <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text>}
@@ -110,12 +109,13 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: TAB_H + 32 },
-  heading: { color: COLOR.strong, fontSize: TYPE.title, fontWeight: "700", letterSpacing: -0.4, marginLeft: 4 },
-  summary: { color: COLOR.mut, fontSize: 16, marginTop: 6, marginLeft: 4 },
-  stale: { color: COLOR.mut2, fontSize: TYPE.small, marginTop: 10, marginLeft: 4 },
-  loading: { marginTop: 20, paddingHorizontal: 6 },
-  empty: { alignItems: "center", paddingVertical: 64, gap: 10 },
-  emptyTitle: { color: COLOR.fg2, fontSize: 18, fontWeight: "600", textAlign: "center" },
-  emptyText: { color: COLOR.mut, fontSize: 15.5, textAlign: "center", lineHeight: 22 },
+  // The back button's chevron lines up with the page's edge.
+  bar: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: EDGE - 18 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 32 },
+  under: { paddingTop: 4 },
+  stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
+  loading: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 4, marginTop: 24 },
+  empty: { alignItems: "center", paddingVertical: 64, gap: 8 },
+  emptyTitle: { color: COLOR.fg2, fontSize: 17, fontWeight: "500", textAlign: "center" },
+  emptyText: { color: COLOR.mut2, fontSize: 14.5, textAlign: "center", lineHeight: 21 },
 });
