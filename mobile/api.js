@@ -1,4 +1,4 @@
-import { File, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 
 /**
  * The hosted app's mobile API (src/app/api/mobile/, src/server/mobile.ts). The sign-in lives in the app's WebView as
@@ -30,7 +30,8 @@ export function createApi(origin) {
       const data = res.status === 204 ? {} : await res.json().catch(() => null);
       if (!res.ok) {
         const message = data?.error ?? `PacedMind answered ${res.status}. Try again.`;
-        throw data?.needCode ? new NeedsCode(message) : new Error(message);
+        // needAgent: a task you do yourself, which the phone hands to an agent only once you pick one.
+        throw data?.needCode ? new NeedsCode(message) : Object.assign(new Error(message), { status: res.status, needAgent: !!data?.needAgent });
       }
       return data;
     } catch (e) {
@@ -43,9 +44,33 @@ export function createApi(origin) {
   }
   return {
     home: () => call("/api/mobile/home"),
-    add: (text) => call("/api/mobile/tasks", { method: "POST", body: { text } }),
+    // A new task: the quick add's text, and what the new task's Advanced set (mobileCreate on the server).
+    add: (text, more = {}) => call("/api/mobile/tasks", { method: "POST", body: { text, ...more } }),
+    // What Advanced offers: your areas and projects, labels in use, your computers and their models.
+    newTaskOptions: () => call("/api/mobile/tasks"),
     done: (id, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { done } }),
     list: (which) => call(`/api/mobile/list?which=${encodeURIComponent(which)}`),
+    task: (id) => call(`/api/mobile/tasks/${id}`),
+    tomorrow: (id) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { tomorrow: true } }),
+    // Where a task's session runs and with what: the computers, their agents, models and thinking levels.
+    runOptions: (id) => call(`/api/mobile/tasks/${id}/start`),
+    start: (id, { agent, deviceId, model, effort, code } = {}) => call(`/api/mobile/tasks/${id}/start`, {
+      method: "POST",
+      body: Object.fromEntries(Object.entries({ agent, deviceId, model, effort, code }).filter(([, v]) => v)),
+    }),
+    subtask: (id, subtask, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { subtask, done } }),
+    days: (from, count = 7) => call(`/api/mobile/list?which=days&from=${encodeURIComponent(from)}&count=${count}`),
+    // Plans a task on a day ("YYYY-MM-DD", or null: off the calendar) at a time ("HH:mm", or null: any time that day).
+    plan: (id, date, time) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { plan: { date, time } } }),
+    timeline: () => call("/api/mobile/list?which=timeline"),
+    // Sessions (waiting for you, at work, earlier), Projects by area, and one project with its open tasks.
+    sessions: () => call("/api/mobile/list?which=sessions"),
+    projects: () => call("/api/mobile/list?which=projects"),
+    project: (id) => call(`/api/mobile/list?which=project&id=${encodeURIComponent(id)}`),
+    // An area's open to-dos (its tasks in no project).
+    todos: (id) => call(`/api/mobile/list?which=todos&id=${encodeURIComponent(id)}`),
+    // Puts a project or an area aside (hidden true), or back.
+    hide: (kind, id, hidden) => call("/api/mobile/hide", { method: "POST", body: { kind, id, hidden } }),
     answer: (id, answer, code) => call("/api/mobile/answer", { method: "POST", body: { id, answer, ...(code ? { code } : {}) } }),
     computers: () => call("/api/mobile/computers"),
     askToPair: (body) => call("/api/mobile/pair", { method: "POST", body }),
@@ -59,7 +84,9 @@ export function createApi(origin) {
  * the app's own storage (backups are off); kept per origin, and deleted when the account signs out.
  */
 const savedFile = (name) => new File(Paths.document, `${name}.json`);
-const SAVED = ["home", "inbox", "upcoming", "computers"];
+const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects"];
+/** Saved one per item: `project-<id>`. */
+const SAVED_EACH = ["project-", "days-", "task-"];
 
 export function cached(origin, name) {
   try {
@@ -90,6 +117,13 @@ export function forgetAll() {
     } catch {
       // Nothing to forget.
     }
+  }
+  try {
+    for (const item of new Directory(Paths.document).list()) {
+      if (item instanceof File && item.name.endsWith(".json") && SAVED_EACH.some((prefix) => item.name.startsWith(prefix))) item.delete();
+    }
+  } catch {
+    // Nothing to forget.
   }
 }
 

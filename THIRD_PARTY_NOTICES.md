@@ -54,7 +54,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## LobeHub Icons
 
-The Codex mark in `src/components/icons.tsx` comes from [LobeHub Icons](https://github.com/lobehub/lobe-icons).
+The Codex mark in `src/components/icons.tsx` (and its copy in Execute's UI, `execute-ui/pacedmind.patch`) comes from [LobeHub Icons](https://github.com/lobehub/lobe-icons).
 
 ```
 MIT License
@@ -82,7 +82,7 @@ SOFTWARE.
 
 ## Simple Icons
 
-The Claude mark in `src/components/icons.tsx`, and the GitHub mark in `site/components/github-mark.tsx`, come from [Simple Icons](https://simpleicons.org), which dedicates its icons to the public domain (CC0 1.0).
+The Claude mark in `src/components/icons.tsx` (and its copy in Execute's UI, `execute-ui/pacedmind.patch`), and the GitHub mark in `site/components/github-mark.tsx`, come from [Simple Icons](https://simpleicons.org), which dedicates its icons to the public domain (CC0 1.0).
 
 The brand marks Settings → Computers shows next to MCP servers and connectors, in `src/components/tool-icon-paths.ts` (made by `scripts/tool-icons.mjs`), come from Simple Icons too.
 
@@ -158,7 +158,7 @@ The app, the website and the documentation use Geist and Geist Mono (by Vercel) 
 
 Everything else PacedMind uses comes from npm, as listed in `package.json` and `package-lock.json` in the repository's root, `site/`, `docs/` and `mobile/`. Each package keeps its own license, which it ships with. They're MIT, Apache-2.0, ISC, BSD or similar permissive licenses, apart from the optional prebuilt libvips binaries of `sharp` (LGPL-3.0-or-later) and `lightningcss` (MPL-2.0, used only when building).
 
-The mobile companion uses Expo (MIT, copyright 650 Industries, Inc.), React Native (MIT, copyright Meta Platforms, Inc. and affiliates), React Native WebView (MIT, copyright Facebook, Inc.) and, to open a pairing sealed to the phone, noble-curves, noble-hashes and noble-ciphers (MIT, copyright Paul Miller). Preserve their packaged license notices in distributed native builds. The isolated SQL test runner uses PGlite (`@electric-sql/pglite`, Apache-2.0); it is a development dependency, not an account database shipped in the mobile app.
+The mobile companion uses Expo (MIT, copyright 650 Industries, Inc.), React Native (MIT, copyright Meta Platforms, Inc. and affiliates), React Native WebView (MIT, copyright Facebook, Inc.), React Native Skia (`@shopify/react-native-skia`, MIT, copyright Shopify Inc., which ships Google's Skia, BSD-3-Clause, copyright Google LLC), React Native Reanimated and React Native Worklets (MIT, copyright Software Mansion) for Today's dot display and, to open a pairing sealed to the phone, noble-curves, noble-hashes and noble-ciphers (MIT, copyright Paul Miller). Preserve their packaged license notices in distributed native builds. The isolated SQL test runner uses PGlite (`@electric-sql/pglite`, Apache-2.0); it is a development dependency, not an account database shipped in the mobile app.
 
 ## rrule
 

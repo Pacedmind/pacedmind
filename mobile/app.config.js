@@ -28,8 +28,9 @@ module.exports = {
     android: {
       package: process.env.PACEDMIND_ANDROID_PACKAGE || "com.pacedmind.mobile",
       versionCode: 1,
-      // A short tick when you check a task off or send something; nothing else.
-      permissions: ["android.permission.VIBRATE"],
+      // Haptic feedback under the finger (theme.jsx), and the fingerprint (or the phone's PIN) for the app lock (lock.jsx);
+      // nothing else.
+      permissions: ["android.permission.VIBRATE", "android.permission.USE_BIOMETRIC"],
       blockedPermissions: [
         "android.permission.RECORD_AUDIO", "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -38,11 +39,11 @@ module.exports = {
       allowBackup: false,
       adaptiveIcon: { foregroundImage: "./assets/adaptive-icon.png", backgroundColor: "#000000" },
     },
-    plugins: [["expo-build-properties", {
+    plugins: ["./plugins/dark-launch", ["expo-build-properties", {
       // Cleartext for Execute on your own computers only: T3's server there speaks plain HTTP on a private address.
       // Every view's navigation policy (navigation.cjs) still blocks plain HTTP anywhere else.
       android: { compileSdkVersion: 36, targetSdkVersion: 36, usesCleartextTraffic: true },
-    }]],
+    }], ["expo-local-authentication", { faceIDPermission: "PacedMind uses Face ID to unlock the app." }]],
     updates: { enabled: false },
     extra: {
       origin,

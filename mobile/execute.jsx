@@ -4,7 +4,8 @@ import { WebView } from "react-native-webview";
 import * as SecureStore from "expo-secure-store";
 import { executeNavigation, executeOrigin, executePairing } from "./navigation.cjs";
 import { COLOR, FadeIn, ICON, Icon, TYPE } from "./theme";
-import { HARDENED, Loading, styles as web } from "./web";
+import Reanimated from "react-native-reanimated";
+import { HARDENED, Loading, Progress, styles as web, useKeyboardLift } from "./web";
 import { useOpenOutside, useSheet } from "./sheet";
 import { Computers } from "./computers";
 
@@ -12,6 +13,37 @@ import { Computers } from "./computers";
 const EXECUTE_KEY = "pacedmind.execute.origin";
 /** That computer's name, as the account lists it (paired with a code: none). */
 const NAME_KEY = "pacedmind.execute.name";
+/** That computer's id in the account, to ask it again when it forgot this phone (paired with a code: none). */
+const ID_KEY = "pacedmind.execute.computer";
+/** How long T3's pairing page may take with a one-time code before the code counts as spent. */
+const PAIR_PAGE_MS = 5000;
+/** Its page itself, should the watcher below say nothing. */
+const SHOW_ANYWAY_MS = 8000;
+
+/**
+ * Says when T3's app is up (its boot splash replaced) and on which path, so the phone keeps its own screen over the
+ * splash and notices T3's pairing page (the computer forgot this phone). Only these two facts come back, and they
+ * only decide what covers the view: the page gets nothing from the app. The page itself may say one more thing:
+ * which of your computers to open instead (`{ open: [its ids] }`, from a new thread's Run on), which the phone pairs
+ * with only if the account lists it, as the list of computers would.
+ */
+const WATCH = `(function () {
+  if (window.__pacedmindWatch) return;
+  window.__pacedmindWatch = true;
+  var last = "";
+  function check() {
+    var root = document.getElementById("root");
+    var first = root && root.firstElementChild;
+    var state = JSON.stringify({ up: !!first && first.id !== "boot-shell", path: location.pathname });
+    if (state !== last && window.ReactNativeWebView) {
+      last = state;
+      window.ReactNativeWebView.postMessage(state);
+    }
+  }
+  setInterval(check, 200);
+  check();
+})();
+true;`;
 
 /**
  * Agents: the agent threads on one of your computers, in T3's own web app, which T3's server there serves on the
@@ -20,11 +52,14 @@ const NAME_KEY = "pacedmind.execute.name";
  * computer shows. T3 trades its one-time code for a session cookie in this view; the app keeps only the address.
  * `controls` gives the tab bar back, and once paired reload, switch (to another computer) and the computer's name.
  */
-export function ExecuteView({ controls, api, origin, onSignedOut }) {
+export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
+  // The page rises with the keyboard, so its composer stays in sight while you type.
+  const { ref: liftRef, style: lifted } = useKeyboardLift(active);
   const view = useRef(null);
   // undefined while the saved address is read; null when this phone isn't paired.
   const [paired, setPaired] = useState(undefined);
   const [name, setName] = useState(null);
+  const [computerId, setComputerId] = useState(null);
   // Picking another computer while paired (the view stays behind it), or typing a code.
   const [choosing, setChoosing] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -33,6 +68,19 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
   const [canGoBack, setCanGoBack] = useState(false);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState(0);
+  // Which view (navigation) has T3's app up: the phone's own screen covers it until then, a line along the top after.
+  const [paintedAt, setPaintedAt] = useState(-1);
+  const painted = paintedAt === navigation;
+  // The view landed on T3's pairing page: the computer forgot this phone (PacedMind restarted there).
+  const [lostAt, setLostAt] = useState(-1);
+  const lost = lostAt === navigation;
+  // Asking the computer again through the account, from the list of computers.
+  const [again, setAgain] = useState(false);
+  // Another computer the page asked to open (its ids): paired through the account, as from the list.
+  const [goTo, setGoTo] = useState(null);
+  const askedAgain = useRef(0);
+  const lostView = useRef(-1);
+  const timers = useRef({});
   const [failed, setFailed] = useState(false);
   const [link, setLink] = useState("");
   const [problem, setProblem] = useState(null);
@@ -41,17 +89,31 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
 
   useEffect(() => {
     let live = true;
-    Promise.all([SecureStore.getItemAsync(EXECUTE_KEY), SecureStore.getItemAsync(NAME_KEY).catch(() => null)])
-      .then(([saved, savedName]) => {
+    Promise.all([SecureStore.getItemAsync(EXECUTE_KEY), SecureStore.getItemAsync(NAME_KEY).catch(() => null),
+      SecureStore.getItemAsync(ID_KEY).catch(() => null)])
+      .then(([saved, savedName, savedId]) => {
         if (!live) return;
         const found = saved ? executeOrigin(saved) : null;
         setPaired(found);
         setName(found ? savedName : null);
+        setComputerId(found ? savedId : null);
         setStart(found ? `${found}/` : null);
       })
       .catch(() => { if (live) setPaired(null); });
     return () => { live = false; };
   }, []);
+  // A computer that forgot this phone is asked again through the account while Agents is on screen (it may want a
+  // two-factor code), once a minute at most; otherwise the view says so and offers it.
+  useEffect(() => {
+    if (!lost || !active || !computerId || again || Date.now() - askedAgain.current < 60_000) return;
+    askedAgain.current = Date.now();
+    setAgain(true);
+  }, [lost, active, computerId, again]);
+  // A new view starts its own clocks.
+  useEffect(() => () => {
+    Object.values(timers.current).forEach(clearTimeout);
+    timers.current = {};
+  }, [navigation]);
   useEffect(() => {
     controls.current = {
       back: () => {
@@ -59,8 +121,10 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
           setTyping(false);
           return true;
         }
-        if (choosing) {
+        if (choosing || again || goTo) {
           setChoosing(false);
+          setAgain(false);
+          setGoTo(null);
           return true;
         }
         if (!paired || failed || !canGoBack) return false;
@@ -71,11 +135,19 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
     };
   });
 
-  /** Pairs this view with a computer's Execute: `url` is its pairing page, `computer` its name when the account named it. */
-  function pairWith(at, url, computer) {
+  /**
+   * Pairs this view with a computer's Execute: `url` is its pairing page, `computer` its name and `id` its id when the
+   * account named it.
+   */
+  function pairWith(at, url, computer, id) {
     SecureStore.setItemAsync(EXECUTE_KEY, at).catch(() => {});
     if (computer) SecureStore.setItemAsync(NAME_KEY, computer).catch(() => {});
     else SecureStore.deleteItemAsync(NAME_KEY).catch(() => {});
+    if (id) SecureStore.setItemAsync(ID_KEY, id).catch(() => {});
+    else SecureStore.deleteItemAsync(ID_KEY).catch(() => {});
+    setComputerId(id ?? null);
+    setAgain(false);
+    setGoTo(null);
     setProblem(null);
     setLink("");
     setFailed(false);
@@ -93,7 +165,7 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
       setProblem("That isn't a pairing code from PacedMind. On your computer, open Devices at the foot of the sidebar and choose Show pairing code.");
       return;
     }
-    pairWith(pairing.origin, pairing.url, null);
+    pairWith(pairing.origin, pairing.url, null, null);
   }
 
   function switchComputer() {
@@ -108,7 +180,9 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
       actions: [{ text: "Forget it", destructive: true, onPress: () => {
         SecureStore.deleteItemAsync(EXECUTE_KEY).catch(() => {});
         SecureStore.deleteItemAsync(NAME_KEY).catch(() => {});
+        SecureStore.deleteItemAsync(ID_KEY).catch(() => {});
         setPaired(null);
+        setComputerId(null);
         setName(null);
         setStart(null);
         setChoosing(false);
@@ -118,8 +192,50 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
 
   function reload() {
     setFailed(false);
+    setAgain(false);
     setStart(`${paired}/`);
     setNavigation((value) => value + 1);
+  }
+
+  /** The computer forgot this phone: the effect below asks it again, or the view says so. */
+  function forgotten(at) {
+    lostView.current = at;
+    setLostAt(at);
+  }
+
+  /** What WATCH says about the view `at`. */
+  function seen(at, data) {
+    let state;
+    try {
+      state = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (state && Array.isArray(state.open)) {
+      const ids = state.open.filter((id) => typeof id === "string" && /^[0-9a-f-]{8,64}$/i.test(id)).slice(0, 20);
+      if (ids.length && !ids.includes(computerId)) setGoTo(ids);
+      return;
+    }
+    if (!state || typeof state.up !== "boolean" || typeof state.path !== "string") return;
+    const clocks = timers.current;
+    clearTimeout(clocks.pair);
+    if (!state.up) return;
+    if (state.path === "/pair" || state.path.startsWith("/pair/")) {
+      // With a one-time code it trades it and moves on; without one, or once that failed, the phone is unknown there.
+      if (start && start.includes("#token=")) clocks.pair = setTimeout(() => forgotten(at), PAIR_PAGE_MS);
+      else forgotten(at);
+      return;
+    }
+    clearTimeout(clocks.anyway);
+    lostView.current = -1;
+    setLostAt(-1);
+    setPaintedAt(at);
+  }
+
+  /** Shows the page after a while even if WATCH never spoke (unless it's T3's pairing page). */
+  function showAnyway(at) {
+    if (timers.current.anyway) return;
+    timers.current.anyway = setTimeout(() => { if (lostView.current !== at) setPaintedAt(at); }, SHOW_ANYWAY_MS);
   }
 
   if (paired === undefined) return <View style={styles.centered}><ActivityIndicator color={COLOR.mut} /></View>;
@@ -163,12 +279,20 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
     );
   }
   const list = (
-    <Computers api={api} origin={origin} paired={paired} onSignedOut={onSignedOut} onCode={() => setTyping(true)}
+    <Computers key="list" api={api} origin={origin} paired={paired} onSignedOut={onSignedOut} onCode={() => setTyping(true)}
       onPaired={pairWith} />
   );
   if (!paired) return <View style={styles.content}>{list}</View>;
+  const againList = (
+    <Computers key="again" api={api} origin={origin} paired={paired} onSignedOut={onSignedOut}
+      onCode={() => { setAgain(false); setTyping(true); }} onPaired={pairWith} autoPair={computerId} />
+  );
+  const goToList = goTo && (
+    <Computers key={`go-${goTo.join()}`} api={api} origin={origin} paired={paired} onSignedOut={onSignedOut}
+      onCode={() => { setGoTo(null); setTyping(true); }} onPaired={pairWith} autoPair={goTo} />
+  );
   return (
-    <View style={styles.content}>
+    <Reanimated.View ref={liftRef} style={[styles.content, lifted]}>
       <WebView
         {...HARDENED}
         key={navigation}
@@ -185,14 +309,34 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
         }}
         onNavigationStateChange={(state) => setCanGoBack(state.canGoBack)}
         onLoadStart={() => { setLoading(true); setProgress(0); }}
-        onLoadProgress={({ nativeEvent }) => setProgress(nativeEvent.progress)}
-        onLoadEnd={() => setLoading(false)}
+        injectedJavaScriptBeforeContentLoaded={WATCH}
+        injectedJavaScript={WATCH}
+        onMessage={({ nativeEvent }) => seen(navigation, nativeEvent.data)}
+        onLoadProgress={({ nativeEvent }) => {
+          setProgress(nativeEvent.progress);
+          if (nativeEvent.progress >= 0.8) showAnyway(navigation);
+        }}
+        onLoadEnd={() => { setLoading(false); showAnyway(navigation); }}
         onError={() => { setFailed(true); setLoading(false); }}
         onContentProcessDidTerminate={() => { setFailed(true); setLoading(false); }}
         onRenderProcessGone={() => { setFailed(true); setLoading(false); }}
         // Only the paired computer's plain-HTTP page (executeNavigation); it loads nothing from elsewhere.
       />
-      {loading && !failed && <Loading progress={progress} label={`Opening ${name ?? "your computer"}'s agents`} />}
+      {!failed && !lost && <Loading key={navigation} shown={!painted} progress={progress} label={`Opening ${name ?? "your computer"}'s agents`} />}
+      {lost && !failed && <View style={web.failure} accessibilityLiveRegion="polite">
+        <Text style={web.failureTitle}>{name ?? "Your computer"} forgot this phone</Text>
+        <Text style={web.message}>
+          PacedMind restarted there, so it asks your phone to connect again.
+          {computerId ? " Your account asks it for you." : " Type a new pairing code, or pick it from your computers."}
+        </Text>
+        <Pressable accessibilityRole="button" onPress={() => (computerId ? setAgain(true) : switchComputer())} style={web.retry}>
+          <Text style={web.retryText}>Connect again</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={switchComputer} style={styles.link}>
+          <Text style={styles.linkText}>Use another computer</Text>
+        </Pressable>
+      </View>}
+      {loading && progress < 1 && painted && !failed && <Progress value={progress} />}
       {failed && <View style={web.failure} accessibilityLiveRegion="polite">
         <Text style={web.failureTitle}>Can&apos;t reach {name ?? "your computer"}</Text>
         <Text style={web.message}>
@@ -206,18 +350,18 @@ export function ExecuteView({ controls, api, origin, onSignedOut }) {
           <Text style={styles.linkText}>Use another computer</Text>
         </Pressable>
       </View>}
-      {choosing && <View style={[StyleSheet.absoluteFill, styles.over]}>
+      {(choosing || again || goTo) && <View style={[StyleSheet.absoluteFill, styles.over]}>
         <View style={web.header}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => setChoosing(false)} hitSlop={8}
-            android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => { setChoosing(false); setAgain(false); setGoTo(null); }}
+            hitSlop={8} android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
             <Icon d={ICON.back} color={COLOR.fg} size={24} />
           </Pressable>
           <Text accessibilityRole="header" style={web.headerTitle}>Your computers</Text>
           <View style={web.headerButton} />
         </View>
-        {list}
+        {goTo ? goToList : again && !choosing ? againList : list}
       </View>}
-    </View>
+    </Reanimated.View>
   );
 }
 

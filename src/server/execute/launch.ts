@@ -38,10 +38,27 @@ type Provider = Config["providers"][number];
 type ProviderModel = Provider["models"][number];
 type Descriptor = NonNullable<NonNullable<ProviderModel["capabilities"]>["optionDescriptors"]>[number];
 
-/** Execute's instance of an agent here: its default one (instance id = driver) first, else any enabled one. */
+/** An account of Execute's the agent says isn't signed in (T3 asks it; unknown counts as signed in). */
+const signedOut = (p: Provider) => p.auth.status === "unauthenticated";
+
+/**
+ * Execute's instance (account) of an agent here: a signed-in one, its default (instance id = driver) first, else any
+ * enabled one, which a thread then can't use (`executeSelection` says so).
+ */
 function providerOf(config: Config, agent: AgentId): Provider | null {
-  const all = config.providers.filter((p) => p.driver === DRIVER[agent]);
-  return all.find((p) => p.instanceId === DRIVER[agent] && p.enabled) ?? all.find((p) => p.enabled) ?? null;
+  const all = config.providers.filter((p) => p.driver === DRIVER[agent] && p.enabled);
+  const first = (list: Provider[]) => list.find((p) => p.instanceId === DRIVER[agent]) ?? list[0] ?? null;
+  return first(all.filter((p) => !signedOut(p))) ?? first(all);
+}
+
+/** How to sign an agent's CLI in on its computer, for the message when Execute has no signed-in account of it. */
+const SIGN_IN: Record<AgentId, string> = { claude: "claude auth login", codex: "codex login" };
+
+/** Why a thread of `agent` can't start on this account here, or null. */
+function signedOutError(agent: AgentId, provider: Provider): string | null {
+  if (!signedOut(provider)) return null;
+  const account = provider.displayName && provider.displayName !== AGENT_LABEL[agent] ? ` (Execute's account ${provider.displayName})` : "";
+  return `${AGENT_LABEL[agent]} isn't signed in on this computer${account}. Sign in there with \`${SIGN_IN[agent]}\` in a terminal, or add a signed-in account in Execute's settings, then start it again.`;
 }
 
 const descriptors = (m: ProviderModel): Descriptor[] => [...(m.capabilities?.optionDescriptors ?? [])];
@@ -75,7 +92,9 @@ export async function executeModels(agent: AgentId, start = false):
       speeds: speedsOf(m),
     };
   });
-  const catalog = modelCatalogOf({ checkedAt: new Date().toISOString(), available: provider.installed && models.length > 0, models })!;
+  const catalog = modelCatalogOf({
+    checkedAt: new Date().toISOString(), available: provider.installed && models.length > 0, models, signedOut: signedOut(provider),
+  })!;
   // Claude Code's own names (opus, sonnet…), which a task's model settings from its CLI's list have, are aliases here.
   return { catalog, defaultModel: defaultModel(config, provider)?.slug ?? null, resolve: (id) => findModel(provider, id)?.slug ?? null };
 }
@@ -132,6 +151,8 @@ export async function executeSelection(agent: AgentId, want: ModelSelection | nu
   const provider = providerOf(config, agent);
   if (!provider) return { error: `Execute has no ${AGENT_LABEL[agent]} on this computer. Turn it on in Execute's settings.` };
   if (!provider.installed) return { error: `Execute can't find ${AGENT_LABEL[agent]} on this computer.` };
+  const out = signedOutError(agent, provider);
+  if (out) return { error: out };
   const runtimeModes = provider.supportedRuntimeModes ?? [];
   const configured = config.settings.defaultRuntimeMode;
   const runtimeMode = !runtimeModes.length || runtimeModes.includes(configured) ? configured : runtimeModes[0];

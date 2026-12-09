@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import Svg, { Circle, Rect, Text as SvgText } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, FadeIn, ICON, Icon, SkeletonRows, TYPE } from "./theme";
-import { EventRow, Section, TaskRow, dayTitle, markDone } from "./tasks";
+import { COLOR, EDGE, TAB_H, TYPE, haptic } from "./theme";
+import { EventRow, LoadingGroup, TaskRow, dayTitle, markDone } from "./tasks";
+import { Empty, Group, PageHead } from "./ui";
 import { useSheet } from "./sheet";
-import { styles as web } from "./web";
 
 const EMPTY = {
   inbox: ["Your inbox is clear", "Tasks without an area or project land here."],
   upcoming: ["Nothing in the next two weeks", "Plan a task for a day and it shows here."],
+  todos: ["No to-dos", "Tasks in this area but in no project land here."],
 };
 
 /**
@@ -16,22 +18,24 @@ const EMPTY = {
  * then fresh, with the same rows as Home. A task opens its page in the planner. As a tab it has no back button;
  * opened from More it has one (`onClose`), and Android's back closes it.
  */
-export function ListScreen({ which, title, origin, api, onOpen, onClose, onSignedOut, active = true, reload = 0 }) {
-  const [list, setList] = useState(() => cached(origin, which)?.data ?? null);
+export function ListScreen({ which, name = which, load, title, origin, api, onOpen, onClose, onSignedOut, onMissing, active = true, reload = 0 }) {
+  // An area's to-dos bring their own load and cache name; Inbox and Upcoming are lists by name.
+  const [list, setList] = useState(() => cached(origin, name)?.data ?? null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const { note } = useSheet();
-  // The first time, sections come in one after another.
-  const [stagger] = useState(() => !list);
 
-  const refresh = useCallback(() => api.list(which).then((next) => {
+  const fetchList = load ?? (() => api.list(which));
+  const refresh = useCallback(() => fetchList().then((next) => {
     setList(next);
     setError(null);
-    cache(origin, which, next);
+    cache(origin, name, next);
   }, (e) => {
     if (e instanceof SignedOut) onSignedOut?.();
+    else if ((e.status === 404 || e.status === 405) && onMissing) onMissing();
     else setError(e.message);
-  }), [api, origin, which, onSignedOut]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- load is made anew each render; the list follows its name.
+  }), [api, origin, which, name, onSignedOut, onMissing]);
 
   useEffect(() => { refresh(); }, [refresh, reload]);
 
@@ -53,13 +57,14 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
   async function toggle(task) {
     const change = (done) => setList((current) => {
       const next = markDone(current, task.id, done);
-      cache(origin, which, next);
+      cache(origin, name, next);
       return next;
     });
     change(!task.done);
     try {
       await api.done(task.id, !task.done);
     } catch (e) {
+      haptic.warning();
       change(task.done);
       note(`Couldn't change the task. ${e.message}`);
     }
@@ -70,51 +75,87 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
   const [emptyTitle, emptyText] = EMPTY[which] ?? ["Nothing here", ""];
 
   return (
-    <View style={web.page}>
-      {onClose && <View style={web.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} hitSlop={8}
-          android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
-          <Icon d={ICON.back} color={COLOR.fg} size={24} />
-        </Pressable>
-        <Text accessibilityRole="header" numberOfLines={1} style={web.headerTitle}>{title}</Text>
-        <View style={web.headerButton} />
-      </View>}
+    <View style={styles.screen}>
       <ScrollView contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        {!onClose && <Text accessibilityRole="header" style={styles.heading}>{title}</Text>}
-        {list && <Text style={styles.summary}>
-          {count ? `${count} ${count === 1 ? "task" : "tasks"}` : emptyTitle}
-        </Text>}
-        {error && <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text>}
-        {!list && !error && <View style={styles.loading}><SkeletonRows rows={6} /></View>}
-        {list?.sections.map((s, i) => {
-          const rows = s.events.length + s.tasks.length;
-          if (!rows) return null;
-          const body = (
-            <Section key={s.id} first={i === 0} title={s.title ? dayTitle(s.title, today) : null} count={s.title ? s.tasks.filter((t) => !t.done).length : 0}>
+        {/* Opened from More: the way back over the title; as a tab, the title alone, as on Home. */}
+        <PageHead title={title} onBack={onClose}
+          subtitle={list ? (count ? `${count} ${count === 1 ? "task" : "tasks"}` : emptyTitle) : null}>
+          {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
+        </PageHead>
+        {!list && !error && <LoadingGroup rows={6} />}
+        {which === "upcoming" && list && <Load sections={list.sections} today={today} />}
+        {list?.sections.map((s) => {
+          if (!(s.events.length + s.tasks.length)) return null;
+          const open = s.title ? s.tasks.filter((t) => !t.done).length : 0;
+          return (
+            <Group key={s.id} label={s.title ? dayTitle(s.title, today) : null} count={open || null}>
               {s.events.map((e, j) => <EventRow key={e.id} event={e} last={!s.tasks.length && j === s.events.length - 1} />)}
               {s.tasks.map((t, j) => <TaskRow key={t.id} task={t} last={j === s.tasks.length - 1}
-                onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key)} />)}
-            </Section>
+                onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />)}
+            </Group>
           );
-          return stagger ? <FadeIn key={s.id} delay={Math.min(i, 6) * 45}>{body}</FadeIn> : body;
         })}
-        {list && !list.sections.some((s) => s.tasks.length || s.events.length) && <FadeIn style={styles.empty}>
-          <Text style={styles.emptyTitle}>{emptyTitle}</Text>
-          <Text style={styles.emptyText}>{emptyText}</Text>
-        </FadeIn>}
+        {list && !list.sections.some((s) => s.tasks.length || s.events.length) && <Empty title={emptyTitle} text={emptyText} />}
       </ScrollView>
     </View>
   );
 }
 
+/** "YYYY-MM-DD" of a date, local. */
+const dayOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * The next two weeks at a glance, over Upcoming's days: a column a day, a dot for each task (a ring of dots while
+ * it's still to do, filled once done) and a short bar for each event, today in navy. How full each day is, before
+ * you read the rows.
+ */
+function Load({ sections, today }) {
+  const { width } = useWindowDimensions();
+  const w = width - 2 * EDGE;
+  const byDay = new Map(sections.filter((s) => s.title).map((s) => [s.title.slice(0, 10), s]));
+  const days = Array.from({ length: 14 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
+  const col = w / days.length;
+  const most = Math.max(4, ...days.map((d) => {
+    const s = byDay.get(dayOf(d));
+    return s ? s.tasks.length + s.events.length : 0;
+  }));
+  const pitch = Math.min(9, 84 / most);
+  const base = 100;
+  return (
+    <View style={styles.load}>
+      <Svg width={w} height={base + 34}>
+        {days.map((d, i) => {
+          const s = byDay.get(dayOf(d));
+          const cx = col * i + col / 2;
+          const isToday = i === 0;
+          const weekend = d.getDay() === 0 || d.getDay() === 6;
+          const items = s ? [...s.events.map((e) => ({ kind: "event", id: e.id, done: e.done })), ...s.tasks.map((t) => ({ kind: "task", id: t.id, done: t.done }))] : [];
+          return [
+            ...items.map((it, k) => {
+              const cy = base - 6 - k * pitch;
+              if (it.kind === "event") return <Rect key={`${i}e${it.id}`} x={cx - 5} y={cy - 1.5} width={10} height={3} rx={1.5} fill={COLOR.mut2} />;
+              return it.done
+                ? <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.6} fill={COLOR.fg} />
+                : <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.4} fill="none" stroke={isToday ? COLOR.accent : COLOR.mut} strokeWidth={1.2} />;
+            }),
+            !items.length && <Circle key={`${i}z`} cx={cx} cy={base - 6} r={1} fill={COLOR.faint} />,
+            <SvgText key={`${i}d`} x={cx} y={base + 14} fill={isToday ? COLOR.accent : weekend ? COLOR.faint : COLOR.dim} fontSize={10.5} fontWeight="500" textAnchor="middle">
+              {d.toLocaleDateString("en-GB", { weekday: "narrow" })}
+            </SvgText>,
+            <SvgText key={`${i}n`} x={cx} y={base + 29} fill={isToday ? COLOR.accent : weekend ? COLOR.faint : COLOR.mut2} fontSize={12} textAnchor="middle">
+              {String(d.getDate())}
+            </SvgText>,
+          ];
+        })}
+      </Svg>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: 16, paddingTop: 24, paddingBottom: 32 },
-  heading: { color: COLOR.strong, fontSize: TYPE.title, fontWeight: "700", letterSpacing: -0.4, marginLeft: 4 },
-  summary: { color: COLOR.mut, fontSize: 16, marginTop: 6, marginLeft: 4 },
-  stale: { color: COLOR.mut2, fontSize: TYPE.small, marginTop: 10, marginLeft: 4 },
-  loading: { marginTop: 20, paddingHorizontal: 6 },
-  empty: { alignItems: "center", paddingVertical: 64, gap: 10 },
-  emptyTitle: { color: COLOR.fg2, fontSize: 18, fontWeight: "600", textAlign: "center" },
-  emptyText: { color: COLOR.mut, fontSize: 15.5, textAlign: "center", lineHeight: 22 },
+  screen: { flex: 1, backgroundColor: COLOR.bg },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
+  stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
+  load: { marginTop: -4, marginBottom: 26 },
 });

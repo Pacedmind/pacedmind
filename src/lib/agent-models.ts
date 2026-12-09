@@ -10,6 +10,8 @@ export interface ModelCatalog {
   checkedAt: string;
   models: ModelOption[];
   available: boolean;
+  /** Execute's: none of its accounts for the agent is signed in there, so a thread of it would fail at once. */
+  signedOut?: boolean;
 }
 export interface ModelSelection {
   agent: AgentId;
@@ -53,7 +55,10 @@ export function modelCatalogOf(value: unknown): ModelCatalog | undefined {
     });
     models.push({ id: m.id, name: label(m.name, m.id), efforts, speeds });
   }
-  return { checkedAt: v.checkedAt, available: v.available === true && models.length > 0, models };
+  return {
+    checkedAt: v.checkedAt, available: v.available === true && models.length > 0, models,
+    ...(v.signedOut === true ? { signedOut: true } : {}),
+  };
 }
 
 /** Only returned capabilities are offered; an older CLI may report models without effort or speed metadata. */

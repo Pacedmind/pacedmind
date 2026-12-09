@@ -1,20 +1,30 @@
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Vibration } from "react-native";
-import Svg, { Path } from "react-native-svg";
+import { AccessibilityInfo, Animated, Easing, LayoutAnimation, Platform, View } from "react-native";
+import * as Haptics from "expo-haptics";
+import Svg, { Circle, Path } from "react-native-svg";
 
 /**
- * The planner's dark palette (src/app/globals.css), a step lighter where a phone needs it: cards and lines you can see
- * in daylight, and secondary text that stays readable at arm's length. As there: color means identity (areas and
- * projects), state is grayscale, the accent is only for now and selection, and muted red only for overdue.
+ * The planner's dark palette (src/app/globals.css). As there: color means identity (areas and projects), state is
+ * grayscale, the accent is only for now and selection, and muted red only for overdue.
  */
 export const COLOR = {
-  bg: "#050506", raised: "#111114", sel: "#18181c", line: "#1c1c20", line2: "#24242a", ctl: "#222227",
-  strong: "#f4f4f5", fg: "#ececee", fg2: "#dcdce0", mut: "#b4b4bb", mut2: "#9d9da5", dim: "#8a8a92", faint: "#5d5d65",
-  accent: "#9fb5e3", accentStrong: "#2e4b91", accentFg: "#c3d1ee", danger: "#e08378", lineStrong: "#3d3d44", ink: "#ffffff",
+  bg: "#010101", raised: "#08080a", sel: "#101012", line: "#121214", line2: "#1a1a1d", ctl: "#1b1b1e",
+  strong: "#ededef", fg: "#e4e4e7", fg2: "#d4d4d8", mut: "#a1a1a8", mut2: "#8a8a91", dim: "#78787e", faint: "#4a4a4f",
+  accent: "#95abd9", accentStrong: "#2e4b91", accentFg: "#bbcbeb", danger: "#d9776e", lineStrong: "#3a3a3f", ink: "#ffffff",
 };
 
-/** Type sizes: a phone is read at arm's length, often on the move. */
-export const TYPE = { title: 30, heading: 19, body: 17, row: 17, meta: 14.5, section: 15, small: 13.5 };
+/** The tab bar's height above the system's bottom inset: screens leave this much room under their last row. */
+export const TAB_H = 72;
+
+/**
+ * Motion: springs that settle without a wobble, as the system's own sheets and pages do. `SPRING` for pages and
+ * sheets coming in, `SNAP` for small things (a tab, a row) answering a tap.
+ */
+export const SPRING = { stiffness: 300, damping: 33, mass: 1, useNativeDriver: true };
+export const SNAP = { stiffness: 420, damping: 36, mass: 0.8, useNativeDriver: true };
+
+/** Type sizes, the planner's on a phone: one clear size for rows, smaller grey for what's around them. */
+export const TYPE = { title: 26, heading: 17, body: 16, row: 16, meta: 13, section: 13, small: 12.5 };
 
 /** Whether the system asks for less motion: then things appear without moving. */
 export function useReducedMotion() {
@@ -28,13 +38,13 @@ export function useReducedMotion() {
   return reduced;
 }
 
-/** Fades and lifts its children in once, `delay` ms after it first shows. */
-export function FadeIn({ delay = 0, distance = 10, style, children }) {
+/** Fades its children in once, `delay` ms after it first shows. */
+export function FadeIn({ delay = 0, distance = 0, style, children }) {
   const reduced = useReducedMotion();
   const [shown] = useState(() => new Animated.Value(0));
   useEffect(() => {
     Animated.timing(shown, {
-      toValue: 1, duration: reduced ? 1 : 260, delay: reduced ? 0 : delay, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      toValue: 1, duration: reduced ? 1 : 160, delay: reduced ? 0 : delay, easing: Easing.out(Easing.quad), useNativeDriver: true,
     }).start();
   }, [shown, delay, reduced]);
   return <Animated.View style={[style, {
@@ -43,34 +53,21 @@ export function FadeIn({ delay = 0, distance = 10, style, children }) {
   }]}>{children}</Animated.View>;
 }
 
-/** A placeholder bar that breathes while what goes there loads. */
+/** A quiet placeholder bar where something is loading. */
 export function Skeleton({ width = "100%", height = 14, radius = 7, style }) {
-  const reduced = useReducedMotion();
-  const [pulse] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (reduced) return;
-    const loop = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-      Animated.timing(pulse, { toValue: 0, duration: 700, easing: Easing.inOut(Easing.quad), useNativeDriver: true }),
-    ]));
-    loop.start();
-    return () => loop.stop();
-  }, [pulse, reduced]);
-  return <Animated.View style={[{
-    width, height, borderRadius: radius, backgroundColor: COLOR.ctl, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
-  }, style]} />;
+  return <View style={[{ width, height, borderRadius: radius, backgroundColor: COLOR.sel }, style]} />;
 }
 
 /** Rows of placeholders, for a list that's on its way. */
 export function SkeletonRows({ rows = 5 }) {
   return Array.from({ length: rows }, (_, i) => (
-    <Animated.View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 14 }}>
-      <Skeleton width={24} height={24} radius={12} />
-      <Animated.View style={{ flex: 1, gap: 8 }}>
-        <Skeleton width={`${78 - ((i * 17) % 35)}%`} height={15} />
-        <Skeleton width={`${34 + ((i * 11) % 20)}%`} height={11} />
-      </Animated.View>
-    </Animated.View>
+    <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 14, paddingVertical: 12 }}>
+      <Skeleton width={22} height={22} radius={11} />
+      <View style={{ flex: 1, gap: 7 }}>
+        <Skeleton width={`${78 - ((i * 17) % 35)}%`} height={14} />
+        <Skeleton width={`${34 + ((i * 11) % 20)}%`} height={10} />
+      </View>
+    </View>
   ));
 }
 
@@ -84,8 +81,35 @@ export function animateLayout() {
   });
 }
 
-/** A short tick under the finger for a change you made (checking a task off, sending). */
-export const tick = () => Vibration.vibrate(12);
+const A = Haptics.AndroidHaptics;
+const { ImpactFeedbackStyle: IMPACT, NotificationFeedbackType: NOTICE } = Haptics;
+
+/**
+ * One feel: on Android the system's own touch feedback (`type`, which follows the phone's setting; `older` on a phone
+ * too old for it), on iOS the Taptic Engine's (`play`). A phone that can't does nothing.
+ */
+const feel = (type, older, play) => () => {
+  const played = Platform.OS === "android"
+    ? Haptics.performAndroidHapticsAsync(type).catch(() => older && Haptics.performAndroidHapticsAsync(older))
+    : play();
+  played.catch(() => {});
+};
+
+/** What you feel under the finger, named by what happened. */
+export const haptic = {
+  /** A choice changed: a tab, a chip, a day, cards or list. */
+  select: feel(A.Segment_Tick, A.Clock_Tick, () => Haptics.selectionAsync()),
+  /** A card dragged far enough that letting go acts. */
+  edge: feel(A.Clock_Tick, null, () => Haptics.impactAsync(IMPACT.Light)),
+  /** A card flung away: to tomorrow, or to its agent. */
+  firm: feel(A.Context_Click, null, () => Haptics.impactAsync(IMPACT.Medium)),
+  /** A long press that opens something. */
+  hold: feel(A.Long_Press, null, () => Haptics.impactAsync(IMPACT.Medium)),
+  /** Something you did took: done, added, sent, started, paired, unlocked. */
+  success: feel(A.Confirm, A.Virtual_Key, () => Haptics.notificationAsync(NOTICE.Success)),
+  /** Something you did failed and was put back. */
+  warning: feel(A.Reject, A.Long_Press, () => Haptics.notificationAsync(NOTICE.Warning)),
+};
 
 /** Springs back from small: something you tapped took. `pop()` plays it. */
 export function usePop() {
@@ -122,7 +146,17 @@ export const ICON = {
   shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
   plus: "M12 5v14 M5 12h14",
   key: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z M16.5 7.5h.01",
+  external: "M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+  down: "M6 9l6 6 6-6",
+  diamond: "M12 2.5l9.5 9.5-9.5 9.5L2.5 12z",
+  spark: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z",
+  repeat: "M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3",
+  play: "M7 4.5v15l12.5-7.5z",
+  list: "M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01",
+  cards: "M6 3.5h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2z M7 21h10",
+  later: "M4 12h13 M13 7l5 5-5 5 M21 5v14",
   pin: "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z",
+  lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
 };
 
 export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8 }) {
@@ -135,3 +169,47 @@ export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8 }) {
 
 /** Who does a task or ran a session, as the planner names them. */
 export const AGENT = { claude: "Claude Code", codex: "Codex", human: "You" };
+
+/** The agents' own colours (the planner's --color-claude and --color-codex), only where an agent is at work. */
+export const AGENT_COLOR = { claude: "#d97757", codex: "#7b8cff" };
+
+/**
+ * The one grid every screen keeps. Content starts EDGE from the screen's side; inside a surface, INSET from its
+ * edge. Today's dot display is the one thing that runs edge to edge.
+ */
+/** How far a card goes before letting go of it acts (the deck), and what the display and buttons fill by. */
+export const SWIPE_FAR = 96;
+
+export const EDGE = 20;
+export const INSET = 20;
+/** A raised surface (a card, a group of rows): one fill, one hairline, one radius everywhere. */
+export const SURFACE = { backgroundColor: "#0c0c0e", borderWidth: 1, borderColor: "#1c1c1f", borderRadius: 24 };
+/** A page's name, light and large as Today's. */
+export const TITLE = { color: COLOR.strong, fontSize: 34, lineHeight: 40, fontWeight: "300", letterSpacing: -0.8 };
+/** What a page's title says under it (a date, a count). */
+export const SUBTITLE = { color: COLOR.dim, fontSize: 14, marginTop: 2 };
+/** A section's name over its rows: small, grey, sentence case. */
+export const LABEL = { color: COLOR.dim, fontSize: 13, fontWeight: "500", marginBottom: 10, marginLeft: 2 };
+
+/**
+ * Icons drawn in dots, as the dot display draws: rows of a small grid, "1" lit. For the few controls that sit with
+ * the display (the cards' buttons, the list switch), so they read as part of it.
+ */
+export const DOT_ICON = {
+  play: ["0100000", "0110000", "0111000", "0111100", "0111000", "0110000", "0100000"],
+  check: ["0000000", "0000001", "0000010", "1000100", "0101000", "0010000", "0000000"],
+  later: ["0000000", "0001000", "0000100", "1111110", "0000100", "0001000", "0000000"],
+  list: ["11011111", "00000000", "11011111", "00000000", "11011111"],
+  cards: ["01111110", "00000000", "11111111", "10000001", "10000001", "11111111"],
+};
+
+/** A dot icon `pitch` points per dot, its lit dots in `color` (and, given `off`, its dark ones too). */
+export function DotIcon({ rows, pitch = 3.4, radius = 1.15, color = COLOR.fg, off }) {
+  return (
+    <Svg width={rows[0].length * pitch} height={rows.length * pitch}>
+      {rows.flatMap((row, r) => [...row].map((bit, c) => (bit === "1" || off
+        ? <Circle key={`${r}.${c}`} cx={c * pitch + pitch / 2} cy={r * pitch + pitch / 2} r={radius} fill={bit === "1" ? color : off} />
+        : null)))}
+    </Svg>
+  );
+}
