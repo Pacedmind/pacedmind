@@ -1,4 +1,4 @@
-import { File, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 
 /**
  * The hosted app's mobile API (src/app/api/mobile/, src/server/mobile.ts). The sign-in lives in the app's WebView as
@@ -58,6 +58,10 @@ export function createApi(origin) {
     subtask: (id, subtask, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { subtask, done } }),
     days: (from, count = 7) => call(`/api/mobile/list?which=days&from=${encodeURIComponent(from)}&count=${count}`),
     timeline: () => call("/api/mobile/list?which=timeline"),
+    // Sessions (waiting for you, at work, earlier), Projects by area, and one project with its open tasks.
+    sessions: () => call("/api/mobile/list?which=sessions"),
+    projects: () => call("/api/mobile/list?which=projects"),
+    project: (id) => call(`/api/mobile/list?which=project&id=${encodeURIComponent(id)}`),
     answer: (id, answer, code) => call("/api/mobile/answer", { method: "POST", body: { id, answer, ...(code ? { code } : {}) } }),
     computers: () => call("/api/mobile/computers"),
     askToPair: (body) => call("/api/mobile/pair", { method: "POST", body }),
@@ -71,7 +75,9 @@ export function createApi(origin) {
  * the app's own storage (backups are off); kept per origin, and deleted when the account signs out.
  */
 const savedFile = (name) => new File(Paths.document, `${name}.json`);
-const SAVED = ["home", "inbox", "upcoming", "computers"];
+const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects"];
+/** Saved one per item: `project-<id>`. */
+const SAVED_EACH = ["project-"];
 
 export function cached(origin, name) {
   try {
@@ -102,6 +108,13 @@ export function forgetAll() {
     } catch {
       // Nothing to forget.
     }
+  }
+  try {
+    for (const item of new Directory(Paths.document).list()) {
+      if (item instanceof File && item.name.endsWith(".json") && SAVED_EACH.some((prefix) => item.name.startsWith(prefix))) item.delete();
+    }
+  } catch {
+    // Nothing to forget.
   }
 }
 

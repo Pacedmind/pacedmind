@@ -177,6 +177,9 @@ export const AGENT_COLOR = { claude: "#d97757", codex: "#7b8cff" };
  * The one grid every screen keeps. Content starts EDGE from the screen's side; inside a surface, INSET from its
  * edge. Today's dot display is the one thing that runs edge to edge.
  */
+/** How far a card goes before letting go of it acts (the deck), and what the display and buttons fill by. */
+export const SWIPE_FAR = 96;
+
 export const EDGE = 20;
 export const INSET = 20;
 /** A raised surface (a card, a group of rows): one fill, one hairline, one radius everywhere. */

@@ -1,11 +1,12 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import Svg, { Circle } from "react-native-svg";
-import { AGENT, COLOR, DOT_ICON, DotIcon, INSET, SNAP, SURFACE, TYPE, haptic, useReducedMotion } from "./theme";
+import { Canvas, Picture, Skia, createPicture } from "@shopify/react-native-skia";
+import { useDerivedValue } from "react-native-reanimated";
+import { AGENT, COLOR, DOT_ICON, DotIcon, INSET, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
 import { shortDate, timeOf } from "./tasks";
 
-/** How far a card goes before letting go of it acts, and how fast a flick may be instead. */
-const FAR = 96;
+/** How far a card goes before letting go of it acts (theme's SWIPE_FAR), and how fast a flick may be instead. */
+const FAR = SWIPE_FAR;
 const FLICK = 0.75;
 /** How far up the card stays while the Execute sheet is open. */
 const LIFT = 64;
@@ -38,10 +39,11 @@ function why(task) {
 /**
  * Today's open tasks as a stack of cards, one at a time: swipe right when it's done, left to put it off to tomorrow,
  * up to hand it to its agent on your computer. The buttons under the stack do the same; a tap opens the task, a hold
- * offers all of it. The deck only animates: `onDone`, `onTomorrow` and `onRun` change Home's copy at once (and put it
+ * offers all of it. Where the top card is goes into `drag` ({ x, y } shared values: the buttons under it fill as it
+ * goes their way, and Home's display answers too), and `onSlide` says a drag began. The deck only animates: `onDone`, `onTomorrow` and `onRun` change Home's copy at once (and put it
  * back when the server refuses), so a card that comes back simply shows again.
  */
-export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onOpen, onHold, onDrag }) {
+export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onOpen, onHold, onDrag, onSlide, drag }) {
   const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [pan] = useState(() => new Animated.ValueXY());
@@ -55,6 +57,16 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
   now.current = { top, busy: leaving !== null };
   // Where the drag is now (zoneOf), so crossing into a zone ticks once.
   const zone = useRef(null);
+
+  // Where the top card is, for what fills by it on the UI thread (the buttons, Home's display).
+  useEffect(() => {
+    if (!drag) return undefined;
+    const id = pan.addListener(({ x, y }) => {
+      drag.x.set(x);
+      drag.y.set(y);
+    });
+    return () => pan.removeListener(id);
+  }, [pan, drag]);
 
   // After a card left: the one now in front takes its place from where it sat behind, and the drag starts over. Before
   // the frame is drawn, so the card that left never shows back in the middle.
@@ -111,6 +123,7 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
     onPanResponderGrant: () => {
       zone.current = null;
       onDrag?.(true);
+      onSlide?.();
     },
     // The card follows the finger, and the phone ticks each time the drag crosses into a zone where letting go acts.
     onPanResponderMove: (e, g) => {
@@ -198,9 +211,9 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
         })}
       </View>
       <View style={styles.buttons}>
-        <Round rows={DOT_ICON.later} label="Tomorrow" onPress={() => fling("left")} />
-        <Round rows={DOT_ICON.play} label="Execute" primary onPress={() => fling("up")} />
-        <Round rows={DOT_ICON.check} label="Done" onPress={() => fling("right")} />
+        <Round rows={DOT_ICON.later} label="Tomorrow" direction="left" fill={COLOR.mut} drag={drag} onPress={() => fling("left")} />
+        <Round rows={DOT_ICON.play} label="Execute" primary direction="up" fill={COLOR.accent} drag={drag} onPress={() => fling("up")} />
+        <Round rows={DOT_ICON.check} label="Done" direction="right" fill={COLOR.strong} drag={drag} onPress={() => fling("right")} />
       </View>
     </View>
   );
@@ -215,20 +228,97 @@ function ring(size, n) {
   });
 }
 
+/** A stable scatter, 0 to 1, so each dot of a button fills at its own moment. */
+function scatter(i) {
+  const h = Math.imul(i + 1, 2654435761) >>> 0;
+  return ((h ^ (h >>> 15)) >>> 0) % 1000 / 1000;
+}
+
 /**
- * A button drawn as the dot display draws: a ring of dots with its icon in dots. Execute, the one primary action,
- * in navy and a little larger. Still: only a press dims it.
+ * The dots inside a button's ring, on the display's grid, each with the moment it lights as the button fills: from
+ * the bottom up, a little ragged, like the display's dots coming on.
  */
-const Round = memo(function Round({ rows, label, primary, onPress }) {
-  const size = primary ? 70 : 56;
-  const dots = ring(size, primary ? 28 : 22);
+function disc(size, pitch) {
+  const inner = size / 2 - 7;
+  const out = [];
+  let i = 0;
+  for (let y = -inner; y <= inner + 0.01; y += pitch) {
+    for (let x = -inner; x <= inner + 0.01; x += pitch) {
+      if (Math.hypot(x, y) > inner) continue;
+      const from = (inner - y) / (2 * inner);
+      out.push({ x: size / 2 + x, y: size / 2 + y, at: Math.min(0.97, from * 0.82 + scatter(i++) * 0.15) });
+    }
+  }
+  return out;
+}
+
+/** The icon's dots, centred in the button, each with the moment the fill reaches it (it turns dark on the light). */
+function iconDots(rows, size, pitch) {
+  const inner = size / 2 - 7;
+  const w = rows[0].length;
+  const out = [];
+  rows.forEach((row, r) => [...row].forEach((bit, c) => {
+    if (bit !== "1") return;
+    const x = size / 2 + (c - (w - 1) / 2) * pitch;
+    const y = size / 2 + (r - (rows.length - 1) / 2) * pitch;
+    out.push({ x, y, at: Math.min(0.97, ((inner - (y - size / 2)) / (2 * inner)) * 0.82 + 0.07) });
+  }));
+  return out;
+}
+
+/** How far a drag has gone toward `toward` (right, left, up), 0 to 1: full where letting go acts. */
+function toward(direction, x, y) {
+  "worklet";
+  const up = -y > Math.abs(x);
+  const d = direction === "up" ? (up ? -y : 0) : up ? 0 : direction === "right" ? x : -x;
+  return Math.min(1, Math.max(0, (d - 16) / (SWIPE_FAR - 16)));
+}
+
+/**
+ * A button drawn as the dot display draws: a ring of dots with its icon in dots. Dragging the card its way fills it
+ * with dots from the bottom up, full where letting go acts, the icon standing out dark on them; Execute, the one
+ * primary action, in navy and a little larger. A tap fills it the same way, as the card goes.
+ */
+const Round = memo(function Round({ rows, label, primary, direction, fill, drag, onPress }) {
+  const size = primary ? 72 : 58;
+  const pitch = primary ? 4.4 : 4.2;
+  const shape = useMemo(() => ({
+    ring: ring(size, primary ? 30 : 24),
+    disc: disc(size, pitch),
+    icon: iconDots(rows, size, primary ? 3.6 : 3.2),
+  }), [size, pitch, primary, rows]);
+  const idle = primary ? COLOR.accent : "#3a3a3f";
+  const iconColor = primary ? COLOR.accentFg : COLOR.fg;
+  const picture = useDerivedValue(() => createPicture((canvas) => {
+    const p = drag ? toward(direction, drag.x.get(), drag.y.get()) : 0;
+    const paint = Skia.Paint();
+    paint.setAntiAlias(true);
+    paint.setColor(Skia.Color(idle));
+    for (const d of shape.ring) canvas.drawCircle(d.x, d.y, primary ? 1.6 : 1.4, paint);
+    if (p > 0) {
+      paint.setColor(Skia.Color(fill));
+      paint.setAlphaf(p);
+      for (const d of shape.ring) canvas.drawCircle(d.x, d.y, primary ? 1.6 : 1.4, paint);
+      for (const d of shape.disc) {
+        const a = Math.min(1, (p - d.at) * 9);
+        if (a <= 0) continue;
+        paint.setAlphaf(a);
+        canvas.drawCircle(d.x, d.y, 1.35, paint);
+      }
+    }
+    for (const d of shape.icon) {
+      const lit = p - d.at > 0.05;
+      paint.setColor(Skia.Color(lit ? COLOR.bg : iconColor));
+      paint.setAlphaf(1);
+      canvas.drawCircle(d.x, d.y, primary ? 1.25 : 1.1, paint);
+    }
+  }, { width: size, height: size }));
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={10}
-      style={({ pressed }) => [styles.round, { width: size, height: size }, pressed && styles.pressed]}>
-      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
-        {dots.map((d, i) => <Circle key={i} cx={d.x} cy={d.y} r={primary ? 1.6 : 1.4} fill={primary ? COLOR.accent : "#3a3a3f"} />)}
-      </Svg>
-      <DotIcon rows={rows} pitch={primary ? 3.6 : 3.2} radius={primary ? 1.25 : 1.1} color={primary ? COLOR.accentFg : COLOR.fg} />
+      style={({ pressed }) => [{ width: size, height: size }, pressed && styles.pressed]}>
+      <Canvas style={{ width: size, height: size }} pointerEvents="none">
+        <Picture picture={picture} />
+      </Canvas>
     </Pressable>
   );
 });
@@ -252,7 +342,6 @@ const styles = StyleSheet.create({
   markLeft: { left: INSET },
   markUp: { left: 0, right: 0, top: undefined, bottom: 14, alignItems: "center" },
   buttons: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26 },
-  round: { alignItems: "center", justifyContent: "center" },
   dark: { backgroundColor: "#000", borderRadius: SURFACE.borderRadius },
   pressed: { opacity: 0.55 },
 });

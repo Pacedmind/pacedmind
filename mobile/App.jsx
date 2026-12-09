@@ -20,6 +20,8 @@ import { Opening } from "./opening";
 import { TaskScreen } from "./task";
 import { CalendarScreen } from "./calendar";
 import { TimelineScreen } from "./timeline";
+import { SessionsScreen } from "./sessions";
+import { ProjectScreen, ProjectsScreen } from "./projects";
 import { LockProvider, useLockOffer } from "./lock";
 
 // A development build (Metro) may use the hosted app running on the developer's computer, over USB (adb reverse).
@@ -27,8 +29,15 @@ const origin = (__DEV__ && devOrigin(process.env.EXPO_PUBLIC_PACEDMIND_DEV_ORIGI
 const api = createApi(origin);
 /** The pages pinned to the tab bar (ids from PAGES). */
 const PINS_KEY = "pacedmind.pins";
-/** The planner's pages the phone shows as its own screens (lists.jsx, calendar.jsx, timeline.jsx), by path. */
-const NATIVE = { "/inbox": "inbox", "/upcoming": "upcoming", "/calendar": "calendar", "/timeline": "timeline" };
+/**
+ * The planner's pages the phone shows as its own screens (lists.jsx, calendar.jsx, timeline.jsx, sessions.jsx,
+ * projects.jsx), by path; a project's page (/project/<id>, without a task in its address) too. Anything else is the web page.
+ */
+const NATIVE = {
+  "/inbox": "inbox", "/upcoming": "upcoming", "/calendar": "calendar", "/timeline": "timeline", "/sessions": "sessions", "/projects": "projects",
+};
+const PROJECT_PATH = /^\/project\/([^/?#]+)$/;
+const nativeKind = (path) => NATIVE[path] ?? (PROJECT_PATH.test(path) ? "project" : "web");
 /** How far the page underneath moves back while another slides over it, as a share of the width. */
 const BEHIND = 0.28;
 
@@ -163,10 +172,13 @@ function Companion() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Opens a page over what's there: a task (`task`, a row from a list) or one of the planner's pages by path. */
-  function open(path, title, task) {
+  /**
+   * Opens a page over what's there: a task (`task`, a row from a list) or one of the planner's pages by path, as the
+   * phone's own screen where it has one, unless `kind` says otherwise ("web": the planner's page itself).
+   */
+  function open(path, title, task, kind = task ? "task" : nativeKind(path)) {
     const progress = new Animated.Value(reduced ? 1 : 0);
-    const entry = { key: `${Date.now()}`, kind: task ? "task" : (NATIVE[path] ?? "web"), url: `${origin}${path}`, title, task, progress };
+    const entry = { key: `${Date.now()}`, kind, url: `${origin}${path}`, path, title, task, progress };
     setStack((s) => [...s, entry]);
     if (!reduced) Animated.spring(progress, { toValue: 1, ...SPRING }).start();
   }
@@ -257,11 +269,18 @@ function Companion() {
   // The page under the one at `i` moves back and darkens as it slides in.
   const behind = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, -width * BEHIND] });
   const shade = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] });
-  const screen = (kind, { title, url, key, task, active, reload = 0, onClose }) => {
+  const openWeb = (path, name) => open(path, name, null, "web");
+  const screen = (kind, { title, url, path, key, task, active, reload = 0, onClose }) => {
     const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload, onClose };
-    if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={(path, name) => open(path, name)} onChanged={refresh} />;
+    if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={openWeb} onChanged={refresh} />;
     if (kind === "calendar") return <CalendarScreen {...common} />;
     if (kind === "timeline") return <TimelineScreen {...common} />;
+    // On a server without their answers yet, these show the planner's page in their place (PageFrame in sessions.jsx).
+    if (kind === "sessions") return <SessionsScreen {...common} url={url} title={title} onOpenWeb={openWeb} />;
+    if (kind === "projects") return <ProjectsScreen {...common} url={url} title={title} onOpenWeb={openWeb} />;
+    if (kind === "project") {
+      return <ProjectScreen key={path} id={decodeURIComponent(PROJECT_PATH.exec(path)[1])} {...common} url={url} title={title} onOpenWeb={openWeb} />;
+    }
     if (kind !== "web") return <ListScreen which={kind} title={title} {...common} />;
     return <WebPage key={key} origin={origin} url={url} title={title} onClose={onClose} active={active} />;
   };
@@ -275,7 +294,7 @@ function Companion() {
           <BlurTargetView ref={blurTarget} style={styles.content}>
             <Animated.View style={shown("home")}>
               <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll}
-                controls={homeControls} start={!opening} awake={tab === "home"} onExecute={() => {
+                controls={homeControls} start={!opening} awake={tab === "home" && stack.length === 0} onExecute={() => {
                   haptic.select();
                   select("agents");
                 }} />
@@ -284,7 +303,7 @@ function Companion() {
               <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} active={tab === "agents" && !page} />
             </Animated.View>}
             {pinned.filter((p) => opened.has(p.id)).map((p) => {
-              const kind = NATIVE[p.path] ?? "web";
+              const kind = nativeKind(p.path);
               return (
                 <Animated.View key={p.id} style={[shown(p.id), kind === "web" && styles.aboveTabs]}>
                   {screen(kind, { title: p.label, url: `${origin}${p.path}`, key: reloads[p.id] ?? 0, reload: reloads[p.id] ?? 0, active: tab === p.id && !page })}

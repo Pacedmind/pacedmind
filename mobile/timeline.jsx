@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, FadeIn, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, haptic } from "./theme";
-import { TaskRow, shortDate } from "./tasks";
+import { COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, TAB_H, TYPE, haptic } from "./theme";
+import { LoadingGroup, TaskRow, shortDate } from "./tasks";
+import { Group, PageHead, Row } from "./ui";
 import { useSheet } from "./sheet";
-import { styles as web } from "./web";
 
 const parse = (s) => {
   const [y, m, d] = s.slice(0, 10).split("-").map(Number);
@@ -73,22 +73,17 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, acti
 
   return (
     <View style={styles.screen}>
-      {/* Opened from More: only the way back up here; the page's name is the large title below, as on Home. */}
-      {onClose && <View style={styles.bar}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} hitSlop={8}
-          android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
-          <Icon d={ICON.back} color={COLOR.fg} size={24} />
-        </Pressable>
-      </View>}
-      <ScrollView contentContainerStyle={[styles.scroll, onClose && styles.under]}
+      <ScrollView contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        <Text accessibilityRole="header" numberOfLines={1} style={TITLE}>Timeline</Text>
-        {data?.overdue > 0 && <Text style={[SUBTITLE, styles.danger]}>{data.overdue} overdue: they&apos;re on Home</Text>}
-        {!data && !error && <View style={[styles.group, styles.loading]}><SkeletonRows rows={6} /></View>}
-        {!data && error && <Text style={styles.error}>{error}</Text>}
+        {/* Opened from More: the way back over the title; as a tab, the title alone, as on Home. */}
+        <PageHead title="Timeline" onBack={onClose}>
+          {data?.overdue > 0 && <Text style={[SUBTITLE, styles.danger]}>{data.overdue} overdue: they&apos;re on Home</Text>}
+          {!data && error ? <Text style={styles.error}>{error}</Text> : null}
+        </PageHead>
+        {!data && !error && <LoadingGroup rows={6} />}
 
-        {/* The projects under way, as raised cards in a row that runs off the screen's side. */}
-        {data?.underway.length > 0 && <FadeIn style={[styles.section, styles.bleed]}>
+        {/* The projects under way, as cards on surfaces in a row that runs off the screen's side. */}
+        {data?.underway.length > 0 && <View style={styles.bleed}>
           <Text style={[LABEL, styles.bleedLabel]}>Under way</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
             {data.underway.map((p) => {
@@ -105,36 +100,26 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, acti
               );
             })}
           </ScrollView>
-        </FadeIn>}
+        </View>}
 
-        {/* Week by week: its name (this week's dot in navy), then its rows on one surface, each by its day. */}
+        {/* Week by week: its name (this week's dot in navy), then its rows on one surface, each with its day at the end. */}
         {weeks.map((w) => {
           const rows = w.projects.length + w.tasks.length;
           return (
-            <FadeIn key={w.start} delay={Math.min(w.i, 4) * 40} style={styles.section}>
+            <View key={w.start}>
               <View style={styles.weekHead}>
                 <View style={[styles.node, w.i === 0 && styles.nodeNow]} />
                 <Text style={styles.weekTitle}>{weekTitle(w.start, w.i)}</Text>
               </View>
-              <View style={styles.group}>
-                {w.projects.map((p, i) => (
-                  <View key={p.id} style={[styles.line, i < rows - 1 && styles.divider]}>
-                    <Text style={styles.day}>{weekday(p.target)}</Text>
-                    <View style={styles.landingMark}><Icon d={ICON.diamond} size={15} color={p.color ?? COLOR.mut} width={2} /></View>
-                    <Text numberOfLines={1} style={styles.landingText}>{p.name} lands</Text>
-                  </View>
-                ))}
-                {w.tasks.map((t, i) => (
-                  <View key={t.id} style={[styles.taskLine, w.projects.length + i < rows - 1 && styles.divider]}>
-                    <Text style={[styles.day, styles.taskDay]}>{weekday(t.planned ?? t.due)}</Text>
-                    <View style={{ flex: 1 }}>
-                      <TaskRow task={t} last onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />
-                    </View>
-                  </View>
-                ))}
-                {!rows && <Text style={styles.empty}>Nothing dated this week.</Text>}
-              </View>
-            </FadeIn>
+              <Group>
+                {/* A project landing sits in a task's columns: its mark where the circle is, its name, its day. */}
+                {w.projects.map((p, i) => <Row key={p.id} last={i === rows - 1} title={`${p.name} lands`} end={weekday(p.target)}
+                  start={<Icon d={ICON.diamond} size={15} color={p.color ?? COLOR.mut} width={2} />} />)}
+                {w.tasks.map((t, i) => <TaskRow key={t.id} task={t} last={w.projects.length + i === rows - 1} end={weekday(t.planned ?? t.due)}
+                  onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />)}
+                {!rows && <Row meta="Nothing dated this week." last />}
+              </Group>
+            </View>
           );
         })}
       </ScrollView>
@@ -142,42 +127,27 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, acti
   );
 }
 
-const DAY_W = 50;
+// A week's name sits where a Group's label does; the node before it is this week's mark.
+const { marginBottom: LABEL_GAP, marginLeft: LABEL_SIDE, ...LABEL_TEXT } = LABEL;
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
-  // The back button's chevron lines up with the page's edge.
-  bar: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: EDGE - 18 },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 32 },
-  under: { paddingTop: 4 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
   danger: { color: COLOR.danger },
   error: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
-  loading: { marginTop: 24, paddingVertical: 4 },
-  section: { marginTop: 28 },
   // Out to the screen's sides, so the cards scroll from edge to edge and start where the page does.
-  bleed: { marginHorizontal: -EDGE },
-  bleedLabel: { marginLeft: EDGE + LABEL.marginLeft },
+  bleed: { marginHorizontal: -EDGE, marginBottom: 28 },
+  bleedLabel: { marginLeft: EDGE + LABEL_SIDE },
   cards: { gap: 12, paddingHorizontal: EDGE },
   card: { ...SURFACE, width: 220, padding: INSET, gap: 12 },
   cardHead: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  cardName: { color: COLOR.fg, fontSize: 15, fontWeight: "500", flex: 1 },
+  cardName: { color: COLOR.fg, fontSize: TYPE.row, flex: 1 },
   track: { height: 4, borderRadius: 2, backgroundColor: COLOR.ctl, overflow: "hidden" },
   fill: { height: 4, borderRadius: 2 },
   cardMeta: { color: COLOR.dim, fontSize: TYPE.meta },
-  weekHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: LABEL.marginBottom, marginLeft: LABEL.marginLeft },
+  weekHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: LABEL_GAP, marginLeft: LABEL_SIDE },
   node: { width: 7, height: 7, borderRadius: 4, borderWidth: 1.2, borderColor: COLOR.faint },
   nodeNow: { borderColor: COLOR.accent, backgroundColor: COLOR.accent },
-  weekTitle: { color: LABEL.color, fontSize: LABEL.fontSize, fontWeight: LABEL.fontWeight },
-  group: { ...SURFACE, paddingHorizontal: INSET, overflow: "hidden" },
-  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
-  // A project landing sits in the same columns as a task: its day, its mark where the circle is, its name.
-  line: { flexDirection: "row", alignItems: "flex-start", gap: 10, minHeight: 54, paddingVertical: 15 },
-  landingMark: { width: 22, height: 22, alignItems: "center", justifyContent: "center", marginRight: 4 },
-  landingText: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22, flex: 1 },
-  taskLine: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  day: { width: DAY_W, color: COLOR.mut2, fontSize: TYPE.meta, lineHeight: 22, fontVariant: ["tabular-nums"] },
-  // Level with the task's first line (the row's own padding).
-  taskDay: { paddingTop: 15 },
-  empty: { color: COLOR.dim, fontSize: 14.5, paddingVertical: 17 },
+  weekTitle: LABEL_TEXT,
 });

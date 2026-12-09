@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
-import { COLOR, EDGE, ICON, INSET, Icon, SURFACE, TAB_H, TITLE, TYPE } from "./theme";
+import { COLOR, EDGE, ICON, INSET, Icon, SURFACE, TAB_H, TYPE } from "./theme";
+import { Group, PageHead, Row } from "./ui";
 import { useLock } from "./lock";
 
 /** The planner's pages, as tiles. Up to two can be pinned to the tab bar. */
@@ -25,7 +26,7 @@ export function More({ inbox, review, pins, onOpen, onHold }) {
   const counts = { inbox, sessions: review };
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
-      <Text accessibilityRole="header" style={TITLE}>More</Text>
+      <PageHead title="More" />
       <View style={styles.grid}>
         {PAGES.map((p) => {
           const pinned = pins.includes(p.id);
@@ -34,7 +35,7 @@ export function More({ inbox, review, pins, onOpen, onHold }) {
             <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.label}
               accessibilityHint={pinned ? "Pinned to the tab bar. Hold to unpin." : "Hold to pin it to the tab bar."}
               onPress={() => onOpen(p.path, p.label)} onLongPress={() => onHold(p)}
-              android_ripple={{ color: COLOR.ctl }} style={[styles.tile, { width: tile }]}>
+              android_ripple={{ color: COLOR.sel }} style={({ pressed }) => [styles.tile, { width: tile }, pressed && styles.pressed]}>
               <View style={styles.tileTop}>
                 <Icon d={p.icon} color={COLOR.fg2} />
                 {pinned && <Icon d={ICON.pin} size={15} color={COLOR.dim} />}
@@ -70,33 +71,34 @@ function LockRow() {
   }
 
   return (
-    <Pressable accessibilityRole="switch" accessibilityLabel={way.label} accessibilityState={{ checked: on, busy }}
-      onPress={flip} android_ripple={{ color: COLOR.ctl }} style={styles.lock}>
-      <Icon d={ICON.lock} color={COLOR.fg2} />
-      <View style={styles.lockText}>
-        <Text numberOfLines={1} style={styles.lockLabel}>{way.label}</Text>
-        <Text style={styles.lockMeta}>PacedMind asks for it when you open the app.</Text>
-      </View>
-      {/* Shows the state only: the row takes the tap. */}
-      <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-        <Switch value={on} trackColor={{ false: COLOR.lineStrong, true: COLOR.mut2 }} thumbColor={on ? COLOR.ink : COLOR.mut}
-          ios_backgroundColor={COLOR.lineStrong} />
-      </View>
-    </Pressable>
+    <Group style={styles.lock}>
+      {/* The whole row is the switch: a Row inside it for the look, the press and its state here. */}
+      <Pressable accessibilityRole="switch" accessibilityLabel={way.label} accessibilityState={{ checked: on, busy }}
+        onPress={flip} android_ripple={{ color: COLOR.sel }} style={({ pressed }) => pressed && styles.pressed}>
+        <Row last title={way.label} start={<Icon d={ICON.lock} color={COLOR.fg2} />}
+          end={/* Shows the state only: the row takes the tap. */
+            <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+              <Switch value={on} trackColor={{ false: COLOR.lineStrong, true: COLOR.mut2 }} thumbColor={on ? COLOR.ink : COLOR.mut}
+                ios_backgroundColor={COLOR.lineStrong} />
+            </View>}>
+          <Text style={styles.lockMeta}>PacedMind asks for it when you open the app.</Text>
+        </Row>
+      </Pressable>
+    </Group>
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 32 },
-  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP, marginTop: 24 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
+  grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
+  // A tile is a surface as a Group is, its name in a row's type.
   tile: { ...SURFACE, height: 116, padding: INSET, justifyContent: "space-between", overflow: "hidden" },
+  pressed: { backgroundColor: COLOR.sel },
   tileTop: { flexDirection: "row", justifyContent: "space-between" },
   tileBottom: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 },
-  label: { color: COLOR.fg, fontSize: TYPE.row, fontWeight: "500", flexShrink: 1 },
-  count: { color: COLOR.mut2, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
+  label: { color: COLOR.fg, fontSize: TYPE.row, flexShrink: 1 },
+  count: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
   hint: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 12, marginLeft: 2 },
-  lock: { ...SURFACE, flexDirection: "row", alignItems: "center", gap: 14, marginTop: 28, minHeight: 72, paddingVertical: 14, paddingLeft: INSET, paddingRight: INSET - 6, overflow: "hidden" },
-  lockText: { flex: 1, gap: 3 },
-  lockLabel: { color: COLOR.fg, fontSize: TYPE.row },
-  lockMeta: { color: COLOR.mut2, fontSize: TYPE.meta },
+  lock: { marginTop: 28 },
+  lockMeta: { color: COLOR.dim, fontSize: TYPE.meta, lineHeight: 18 },
 });

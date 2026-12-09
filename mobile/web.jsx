@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, BackHandler, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { Animated, BackHandler, Easing, Platform, Share, StyleSheet, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
-import { COLOR, ICON, Icon, Skeleton, SkeletonRows } from "./theme";
+import { COLOR, EDGE, ICON, SURFACE, Skeleton, SkeletonRows, useReducedMotion } from "./theme";
+import { Button, RoundButton } from "./ui";
 import { navigationDecision, shareableUrl } from "./navigation.cjs";
 import { useOpenOutside, useSheet } from "./sheet";
 
@@ -25,29 +26,46 @@ export const HARDENED = {
   mixedContentMode: "never",
 };
 
-/** A thin line along the top while a page loads. */
+/** "More" as three round dots, solid at a round button's stroke (ICON.more's are drawn for a heavier one). */
+const MORE = "M4.2 12a.8.8 0 1 0 1.6 0a.8.8 0 1 0 -1.6 0 M11.2 12a.8.8 0 1 0 1.6 0a.8.8 0 1 0 -1.6 0 M18.2 12a.8.8 0 1 0 1.6 0a.8.8 0 1 0 -1.6 0";
+
+/**
+ * A thin grey line along the top while a page loads, easing forward as the page comes (one view scaled on the native
+ * driver); a new page starts it over at once.
+ */
 export function Progress({ value }) {
+  const reduced = useReducedMotion();
+  const target = Math.max(value, 0.1);
+  const [scale] = useState(() => new Animated.Value(target));
+  const at = useRef(target);
+  useEffect(() => {
+    const back = target < at.current;
+    at.current = target;
+    if (back || reduced) scale.setValue(target);
+    else Animated.timing(scale, { toValue: target, duration: 260, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+  }, [target, scale, reduced]);
   return <View pointerEvents="none" accessibilityLabel="Loading" style={styles.progressTrack}>
-    <View style={[styles.progress, { width: `${Math.round(Math.max(value, 0.1) * 100)}%` }]} />
+    <Animated.View style={[styles.progress, { transform: [{ scaleX: scale }] }]} />
   </View>;
 }
 
 /**
- * What a page shows before its first paint: the shape of a page, breathing, with the progress line over it, then
- * fading away once the page is there (instead of a black screen). Once gone, it stays gone.
+ * What a page shows before its first paint: the shape of a page, still, with the progress line over it, then fading
+ * away once the page is there (instead of a black screen). Once gone, it stays gone.
  */
 export function Loading({ progress, label = "Loading", shown = true }) {
   const [opacity] = useState(() => new Animated.Value(1));
   const [gone, setGone] = useState(false);
   useEffect(() => {
     if (shown) return;
-    Animated.timing(opacity, { toValue: 0, duration: 180, useNativeDriver: true }).start(({ finished }) => { if (finished) setGone(true); });
+    Animated.timing(opacity, { toValue: 0, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: true })
+      .start(({ finished }) => { if (finished) setGone(true); });
   }, [shown, opacity]);
   if (gone) return null;
   return (
     <Animated.View pointerEvents={shown ? "auto" : "none"} accessibilityLabel={label} style={[styles.cover, { opacity }]}>
       <View style={styles.coverBody}>
-        <Skeleton width="58%" height={24} radius={8} />
+        <Skeleton width="58%" height={28} radius={10} />
         <Skeleton width="36%" height={13} style={styles.coverGap} />
         <SkeletonRows rows={6} />
       </View>
@@ -119,16 +137,10 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
 
   return (
     <View style={styles.page}>
-      {!bare && <View style={styles.header}>
-        {(onClose || canGoBack) ? <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back} hitSlop={8}
-          android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={styles.headerButton}>
-          <Icon d={ICON.back} color={COLOR.fg} size={24} />
-        </Pressable> : <View style={styles.headerButton} />}
+      {!bare && <View style={styles.bar}>
+        {(onClose || canGoBack) ? <RoundButton icon={ICON.back} label="Back" onPress={back} /> : <View style={styles.barSpace} />}
         <Text accessibilityRole="header" numberOfLines={1} style={styles.headerTitle}>{title}</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="More" onPress={more} hitSlop={8}
-          android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={styles.headerButton}>
-          <Icon d={ICON.more} color={COLOR.fg} size={24} width={2.6} />
-        </Pressable>
+        <RoundButton icon={MORE} label="More" onPress={more} />
       </View>}
       <View style={styles.body}>
         <WebView
@@ -173,30 +185,36 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
         {failed && <View style={styles.failure} accessibilityLiveRegion="polite">
           <Text style={styles.failureTitle}>This page could not load</Text>
           <Text style={styles.message}>Check your connection and try again.</Text>
-          <Pressable accessibilityRole="button" onPress={reload} style={styles.retry}>
-            <Text style={styles.retryText}>Try again</Text>
-          </Pressable>
+          <Button small label="Try again" onPress={reload} style={styles.failureButton} />
         </View>}
       </View>
     </View>
   );
 }
 
+/**
+ * Also the look other screens borrow (`styles as web`): `header`, `headerButton` and `headerTitle` for their bars,
+ * `failure`, `failureTitle`, `message`, `retry` and `retryText` for a page that couldn't load.
+ */
 export const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: COLOR.bg },
-  header: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
+  // The page's bar: round buttons on the screen's edge, its name between them, no line under it.
+  bar: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: EDGE, paddingTop: 6, paddingBottom: 10 },
+  barSpace: { width: 40, height: 40 },
+  header: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 6 },
   headerButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  headerTitle: { flex: 1, textAlign: "center", color: COLOR.strong, fontSize: 17, fontWeight: "600" },
+  headerTitle: { flex: 1, textAlign: "center", color: COLOR.strong, fontSize: 16, fontWeight: "500" },
   body: { flex: 1 },
   webview: { flex: 1, backgroundColor: COLOR.bg },
   cover: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg },
-  coverBody: { paddingHorizontal: 20, paddingTop: 28, gap: 6 },
+  coverBody: { paddingHorizontal: EDGE, paddingTop: 24, gap: 6 },
   coverGap: { marginTop: 8, marginBottom: 12 },
-  progressTrack: { position: "absolute", top: 0, left: 0, right: 0, height: 2 },
-  progress: { height: 2, backgroundColor: COLOR.accent },
-  failure: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg, justifyContent: "center", alignItems: "center", padding: 28, gap: 16 },
-  failureTitle: { color: COLOR.strong, fontSize: 18, fontWeight: "600" },
+  progressTrack: { position: "absolute", top: 0, left: 0, right: 0, height: 2, overflow: "hidden" },
+  progress: { height: 2, width: "100%", backgroundColor: COLOR.dim, transformOrigin: "0% 50%" },
+  failure: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg, justifyContent: "center", alignItems: "center", paddingHorizontal: EDGE, gap: 10 },
+  failureTitle: { color: COLOR.strong, fontSize: 22, lineHeight: 28, fontWeight: "300", letterSpacing: -0.3, textAlign: "center" },
   message: { color: COLOR.mut, fontSize: 15, textAlign: "center", lineHeight: 22 },
-  retry: { minHeight: 46, paddingHorizontal: 22, backgroundColor: COLOR.ctl, borderRadius: 23, justifyContent: "center" },
-  retryText: { color: COLOR.fg, fontSize: 15, fontWeight: "500" },
+  failureButton: { marginTop: 10 },
+  retry: { ...SURFACE, borderRadius: 20, minHeight: 40, paddingHorizontal: 16, justifyContent: "center", marginTop: 6 },
+  retryText: { color: COLOR.fg, fontSize: 14.5, fontWeight: "500" },
 });

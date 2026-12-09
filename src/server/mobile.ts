@@ -8,7 +8,7 @@ import { computerAccessProblem } from "./computer-access";
 import { offeredDevice } from "./devices";
 import { isOpen } from "./views";
 import { projectColor } from "@/lib/colors";
-import { attentionOf, attentionWords, dateOnly, parseLocal, timeOf, todayStr } from "@/lib/dates";
+import { attentionOf, attentionWords, dateOnly, eventLine, isNeutralEvent, parseLocal, timeOf, todayStr } from "@/lib/dates";
 import { AGENT_LABEL, LIVE_STATUSES, agentOf, deviceOnline, isLiveSession, taskHref, type AgentId, type Area, type Device, type Project, type Session, type Task } from "@/lib/types";
 import { modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
 
@@ -263,6 +263,135 @@ export async function mobileTimeline() {
     underway: projects.filter((p) => open.some((t) => t.projectId === p.id) && (dated(p) || tasks.some((t) => t.projectId === p.id && t.status === "done")))
       .map(project).sort((a, b) => (a.target ?? "9999").localeCompare(b.target ?? "9999")).slice(0, 8),
     weeks,
+  };
+}
+
+const EARLIER_SESSIONS = 20;
+const LINE_MAX = 160;
+
+/** A local stamp as milliseconds since the epoch (the server's time zone), for the phone's clocks. */
+const msOf = (stamp: string | null | undefined) => (stamp ? parseLocal(stamp).getTime() : null);
+
+/** The first line of a text, its Markdown marks taken off, cut to a line's length. */
+function firstLine(text: string) {
+  const line = (text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/^(#{1,6}|[-*+>]|\d+\.)\s+/, "").replace(/(\*\*|__|`)/g, "");
+  return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX - 1).trimEnd()}…` : line;
+}
+
+/**
+ * Sessions on the phone: the finished ones waiting for your review (newest first, with their report's outcome and its
+ * summary's first line), the running ones (oldest first, with what each waits for you about, else its latest line),
+ * and the last twenty that ended. Each with its task as the phone's rows show one. No events, reports' details or
+ * usage: the planner's Sessions page (`href`) has those.
+ */
+export async function mobileSessions() {
+  const [sessions, tasks, projects, areas, devices] = await Promise.all([
+    repo.listSessions(), repo.listTasks(), repo.listProjects(), repo.listAreas(), repo.listDevices().catch(() => [] as Device[]),
+  ]);
+  const byTask = new Map(tasks.map((t) => [t.id, t]));
+  const byProject = new Map(projects.map((p) => [p.id, p]));
+  const computers = new Map(devices.map((d) => [d.id, d.name]));
+  // When a session stopped needing anything: its terminal closed, it handed back, or its task was marked done.
+  const endAt = (s: Session) => s.endedAt ?? s.finishedAt ?? (s.status === "done" ? byTask.get(s.taskId)?.completedAt : null) ?? s.startedAt;
+  const live = sessions.filter(isLiveSession).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  const finished = sessions.filter((s) => s.status === "finished")
+    .sort((a, b) => (b.finishedAt ?? b.startedAt).localeCompare(a.finishedAt ?? a.startedAt));
+  const earlier = sessions.filter((s) => !isLiveSession(s) && s.status !== "finished")
+    .sort((a, b) => endAt(b).localeCompare(endAt(a))).slice(0, EARLIER_SESSIONS);
+  const liveIds = live.map((s) => s.id);
+  const reported = [...finished, ...earlier].map((s) => s.id);
+  const [reports, events, pending] = await Promise.all([
+    reported.length ? repo.reportsForSessions(reported) : new Map() as Awaited<ReturnType<typeof repo.reportsForSessions>>,
+    liveIds.length ? repo.sessionEventsFor(liveIds) : ({} as Awaited<ReturnType<typeof repo.sessionEventsFor>>),
+    liveIds.length ? repo.listAsks({ sessionIds: liveIds, status: ["pending"] }) : [],
+  ]);
+  const item = (s: Session) => {
+    const task = byTask.get(s.taskId);
+    // Newest first: the last hand-back.
+    const report = reports.get(s.id)?.[0];
+    return {
+      id: s.id, agent: s.agent, surface: s.surface, status: s.status,
+      computer: s.deviceId ? computers.get(s.deviceId) ?? null : null,
+      startedAt: msOf(s.startedAt), endedAt: isLiveSession(s) ? null : msOf(endAt(s)),
+      title: task?.title ?? s.note ?? null,
+      task: task ? mobileTask(task, byProject, areas) : null,
+      report: report ? { outcome: report.outcome, summary: firstLine(report.summary), questions: report.questions.length } : null,
+      // The planner's Sessions page, on this session.
+      href: `/sessions?s=${encodeURIComponent(s.id)}`,
+    };
+  };
+  const now = Date.now();
+  const asked = new Map<string, (typeof pending)[number]["kind"]>();
+  for (const a of pending) if (Date.parse(a.expiresAt) > now && !asked.has(a.sessionId)) asked.set(a.sessionId, a.kind);
+  return {
+    waiting: finished.map(item),
+    running: live.map((s) => {
+      const list = events[s.id] ?? [];
+      const attention = attentionOf(list);
+      const waits = asked.get(s.id) ?? attention?.kind ?? null;
+      const last = list.findLast((e) => !isNeutralEvent(e.kind));
+      return {
+        ...item(s),
+        // What it waits for you about ("Has a question", "Paused: usage limit"…), else what it said last.
+        waits: waits ? attentionWords(waits) : null,
+        latest: !waits && last ? firstLine(eventLine(last)) || null : null,
+      };
+    }),
+    earlier: earlier.map(item),
+  };
+}
+
+/** How far along a project is: its tasks done of those not canceled, as the planner counts them, and the open ones. */
+function progressOf(id: string, tasks: Task[]) {
+  const own = tasks.filter((t) => t.projectId === id && t.status !== "canceled");
+  return { done: own.filter((t) => t.status === "done").length, total: own.length, open: own.filter(isOpen).length };
+}
+
+/**
+ * Projects on the phone: your areas in their order, each with its projects in theirs (colour, how far along, the open
+ * tasks, the target date) and how many open to-dos it has outside them. Hidden areas and projects are left out.
+ */
+export async function mobileProjects() {
+  const [areas, projects, tasks] = await Promise.all([repo.listAreas(), repo.listProjects(), repo.listTasks()]);
+  const bySort = <T extends { sort: number; name: string }>(a: T, b: T) => a.sort - b.sort || a.name.localeCompare(b.name);
+  return {
+    count: projects.length,
+    areas: [...areas].sort(bySort).map((a) => ({
+      id: a.id, name: a.name, color: a.color,
+      // Its open to-dos (in the area, in no project), and their planner page.
+      todos: tasks.filter((t) => t.areaId === a.id && !t.projectId && isOpen(t)).length,
+      todosHref: `/area/${encodeURIComponent(a.id)}/todos`,
+      projects: projects.filter((p) => p.areaId === a.id).sort(bySort).map((p) => ({
+        id: p.id, name: p.name, color: projectColor(p, areas), target: p.targetDate, ...progressOf(p.id, tasks),
+        href: `/project/${encodeURIComponent(p.id)}`,
+      })),
+    })),
+  };
+}
+
+/**
+ * One project on the phone: what its page's header says (area, dates, its default agent, how far along), its open
+ * tasks in the roadmap's order, and the open tasks about it that live in its area's to-dos (`related`). Null for a
+ * project that doesn't exist or is hidden, as its planner page does.
+ */
+export async function mobileProject(id: string) {
+  if (!id || id.length > 100) return null;
+  const [projects, areas, tasks] = await Promise.all([repo.listProjects(), repo.listAreas(), repo.listTasks()]);
+  const project = projects.find((p) => p.id === id);
+  if (!project) return null;
+  const byProject = new Map(projects.map((p) => [p.id, p]));
+  const order = (a: Task, b: Task) => a.sortOrder - b.sortOrder || a.id - b.id;
+  const area = areas.find((a) => a.id === project.areaId);
+  return {
+    id: project.id, name: project.name, color: projectColor(project, areas),
+    area: area ? { id: area.id, name: area.name, color: area.color } : null,
+    start: project.startDate, target: project.targetDate,
+    // Who does its tasks unless a task says otherwise.
+    agent: project.agent,
+    ...progressOf(project.id, tasks),
+    tasks: tasks.filter((t) => t.projectId === id && isOpen(t)).sort(order).map((t) => mobileTask(t, byProject, areas)),
+    related: tasks.filter((t) => t.relatedProjectId === id && !t.projectId && isOpen(t)).sort(order).map((t) => mobileTask(t, byProject, areas)),
+    href: `/project/${encodeURIComponent(project.id)}`,
   };
 }
 

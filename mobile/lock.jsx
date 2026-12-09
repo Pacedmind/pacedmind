@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, BackHandler, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, AppState, BackHandler, Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
-import { COLOR, haptic, useReducedMotion } from "./theme";
+import { COLOR, EDGE, TITLE, haptic, useReducedMotion } from "./theme";
+import { Button } from "./ui";
 import { Emblem } from "./opening";
 
 /** Whether the app opens locked: "on" or "off". */
@@ -206,10 +207,7 @@ function LockScreen({ fade, onUnlock }) {
         <View accessible accessibilityLabel="PacedMind"><Emblem size={88} /></View>
         <Text accessibilityRole="header" style={styles.locked}>Locked</Text>
       </View>
-      <Pressable accessibilityRole="button" onPress={onUnlock}
-        style={({ pressed }) => [styles.unlock, pressed && styles.pressed]}>
-        <Text style={styles.unlockText}>Unlock</Text>
-      </Pressable>
+      <Button kind="primary" label="Unlock" onPress={onUnlock} />
     </Animated.View>
   );
 }
@@ -253,10 +251,8 @@ export function useLockOffer(when, ask) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLOR.bg },
   // Over everything in the app's window, the pages' own raised layers too.
-  cover: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg, paddingHorizontal: 24, zIndex: 100, elevation: 100 },
-  middle: { flex: 1, alignItems: "center", justifyContent: "center", gap: 20 },
-  locked: { color: COLOR.mut, fontSize: 17, fontWeight: "500" },
-  unlock: { minHeight: 54, borderRadius: 27, backgroundColor: COLOR.strong, alignItems: "center", justifyContent: "center", paddingHorizontal: 20 },
-  unlockText: { color: COLOR.bg, fontSize: 17, fontWeight: "600" },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
+  cover: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg, paddingHorizontal: EDGE, zIndex: 100, elevation: 100 },
+  middle: { flex: 1, alignItems: "center", justifyContent: "center", gap: 24 },
+  // The page's own title, light and large as Today's.
+  locked: { ...TITLE, textAlign: "center" },
 });

@@ -3,7 +3,8 @@ import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWind
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode, SignedOut } from "./api";
-import { AGENT, COLOR, SPRING, Skeleton, animateLayout, haptic, useReducedMotion } from "./theme";
+import { AGENT, COLOR, EDGE, LABEL, SPRING, Skeleton, animateLayout, haptic, useReducedMotion } from "./theme";
+import { Button, Choice, ChoiceText, SCRIM, SHEET, SheetHead } from "./ui";
 import { useSheet } from "./sheet";
 import { useLock } from "./lock";
 
@@ -196,75 +197,61 @@ export function ExecuteProvider({ api, children }) {
       <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => close(null)}>
         <View style={styles.modal}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => close(null)} />
-          <Animated.View accessibilityViewIsModal style={[styles.panel, { paddingBottom: insets.bottom + 12, maxHeight: height * 0.88,
+          <Animated.View accessibilityViewIsModal style={[SHEET, { paddingBottom: insets.bottom + 12, maxHeight: height * 0.88,
             transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [64, 0] }) }] }]}>
-            <View style={styles.handle} />
-            <Text style={styles.kicker}>Execute</Text>
-            <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>{task?.title}</Text>
+            <SheetHead kicker="Execute" title={task?.title} />
             <ScrollView ref={body} style={styles.body} contentContainerStyle={styles.bodyInside} showsVerticalScrollIndicator={false}
               onContentSizeChange={() => { if (reveal.current) { reveal.current = false; body.current?.scrollToEnd({ animated: true }); } }}>
               {failed ? <View style={styles.failed}>
-                <Text style={styles.failedText}>{failed}</Text>
-                <Pressable accessibilityRole="button" onPress={() => load(task)} style={styles.retry}><Text style={styles.retryText}>Try again</Text></Pressable>
-              </View> : !options || !pick ? <View style={styles.group}>
+                <Text style={styles.note}>{failed}</Text>
+                <Button small label="Try again" onPress={() => load(task)} />
+              </View> : !options || !pick ? <View style={styles.skeleton}>
                 <Skeleton width={90} height={12} />
-                <View style={styles.row}>{[120, 104, 132].map((w) => <Skeleton key={w} width={w} height={40} radius={20} />)}</View>
+                <View style={styles.row}>{[120, 104, 132].map((w) => <Skeleton key={w} width={w} height={42} radius={21} />)}</View>
                 <Skeleton width={70} height={12} style={styles.gap} />
-                <Skeleton height={40} radius={12} />
-              </View> : !options.computers.length ? <Text style={styles.failedText}>
-                There's no computer to run it on yet. Sign in to PacedMind on your computer and it shows here.
+                <Skeleton height={42} radius={21} />
+              </View> : !options.computers.length ? <Text style={[styles.note, styles.part]}>
+                {"There's no computer to run it on yet. Sign in to PacedMind on your computer and it shows here."}
               </Text> : <>
-                <Group label={options.pinned ? "Runs on its own computer" : "Runs on"}>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-                    {options.computers.map((c) => (
-                      <Chip key={c.id} on={c.id === pick.deviceId} off={!c.takes} onPress={() => change({ deviceId: c.id })}
-                        label={`${c.name}${c.online ? "" : ", offline"}${c.takes ? "" : ", doesn't take sessions from elsewhere"}`}>
-                        <View style={[styles.online, !c.online && styles.away, c.id === pick.deviceId && c.online && styles.onlineOn]} />
-                        <Text numberOfLines={1} style={[styles.chipText, c.id === pick.deviceId && styles.chipTextOn]}>{c.name}</Text>
-                      </Chip>
-                    ))}
-                  </ScrollView>
-                </Group>
-                <Group label="Agent">
-                  <View style={styles.segments} accessibilityRole="radiogroup">
-                    {AGENTS.map((a) => {
-                      const has = computer?.agents[a]?.has;
-                      const on = a === pick.agent;
+                <Part label={options.pinned ? "Runs on its own computer" : "Runs on"}>
+                  {/* Out to the sheet's edges, so a long list scrolls in from the side instead of stopping at the margin. */}
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={[styles.row, styles.bleedInside]}>
+                    {options.computers.map((c) => {
+                      const on = c.id === pick.deviceId;
                       return (
-                        <Pressable key={a} accessibilityRole="radio" accessibilityState={{ selected: on, disabled: !has }} disabled={!has}
-                          onPress={() => pickAgent(a)} style={[styles.segment, on && styles.segmentOn]}>
-                          <Text numberOfLines={1} style={[styles.segmentText, on && styles.segmentTextOn, !has && styles.segmentOff]}>
-                            {AGENT[a]}{has ? "" : " · not there"}
-                          </Text>
-                        </Pressable>
+                        <Choice key={c.id} on={on} off={!c.takes} onPress={() => change({ deviceId: c.id })}
+                          label={`${c.name}${c.online ? "" : ", offline"}${c.takes ? "" : ", doesn't take sessions from elsewhere"}`}>
+                          <View style={[styles.online, on && styles.onlineOn, !c.online && styles.away]} />
+                          <ChoiceText on={on}>{c.name}</ChoiceText>
+                        </Choice>
                       );
                     })}
+                  </ScrollView>
+                </Part>
+                <Part label="Agent">
+                  <View style={styles.row} accessibilityRole="radiogroup">
+                    {AGENTS.map((a) => {
+                      const has = computer?.agents[a]?.has;
+                      return <Choice key={a} flex on={a === pick.agent} off={!has} onPress={() => pickAgent(a)} label={`${AGENT[a]}${has ? "" : " · not there"}`} />;
+                    })}
                   </View>
-                </Group>
-                <Group label="Model">
+                </Part>
+                <Part label="Model">
                   <View style={[styles.row, styles.wrap]}>
-                    <Chip on={!pick.model} onPress={() => pickModel(null)} label="Default">
-                      <Text style={[styles.chipText, !pick.model && styles.chipTextOn]}>Default</Text>
-                    </Chip>
-                    {shownModels.map((m) => (
-                      <Chip key={m.id} on={m.id === pick.model} onPress={() => pickModel(m.id)} label={m.name}>
-                        <Text numberOfLines={1} style={[styles.chipText, m.id === pick.model && styles.chipTextOn]}>{m.name}</Text>
-                      </Chip>
-                    ))}
-                    {shownModels.length < listed.length && <Chip label="Older models" onPress={() => { animateLayout(); setAllModels(true); }}>
-                      <Text style={styles.chipMore}>{`${listed.length - shownModels.length} more`}</Text>
-                    </Chip>}
+                    <Choice on={!pick.model} onPress={() => pickModel(null)} label="Default" />
+                    {shownModels.map((m) => <Choice key={m.id} on={m.id === pick.model} onPress={() => pickModel(m.id)} label={m.name} />)}
+                    {shownModels.length < listed.length && <Choice label="Older models" onPress={() => { animateLayout(); setAllModels(true); }}>
+                      <ChoiceText>{`${listed.length - shownModels.length} more`}</ChoiceText>
+                    </Choice>}
                   </View>
-                </Group>
-                {model?.efforts.length > 0 && <Group label="Thinking">
+                </Part>
+                {model?.efforts.length > 0 && <Part label="Thinking">
                   <View style={[styles.row, styles.wrap]}>
                     {[null, ...model.efforts].map((e) => (
-                      <Chip key={e ?? "default"} on={e === pick.effort} onPress={() => change({ effort: e })} label={e ? thinking(e) : "Default"}>
-                        <Text style={[styles.chipText, e === pick.effort && styles.chipTextOn]}>{e ? thinking(e) : "Default"}</Text>
-                      </Chip>
+                      <Choice key={e ?? "default"} on={e === pick.effort} onPress={() => change({ effort: e })} label={e ? thinking(e) : "Default"} />
                     ))}
                   </View>
-                </Group>}
+                </Part>}
               </>}
             </ScrollView>
             {computer && <Text style={styles.how}>
@@ -272,13 +259,8 @@ export function ExecuteProvider({ api, children }) {
                 : [computer.starts ? "Starts right away" : "Asks you there first", computer.code && "needs a code",
                   !computer.online && "offline, waits 10 min"].filter(Boolean).join(" · ")}
             </Text>}
-            <Pressable accessibilityRole="button" disabled={!computer?.takes} onPress={go}
-              style={({ pressed }) => [styles.go, !computer?.takes && styles.goOff, pressed && styles.pressed]}>
-              <Text numberOfLines={1} style={styles.goText}>{computer ? `Start on ${computer.name}` : "Start"}</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => close(null)} style={styles.cancel}>
-              <Text style={styles.cancelText}>Cancel</Text>
-            </Pressable>
+            <Button kind="primary" label={computer ? `Start on ${computer.name}` : "Start"} disabled={!computer?.takes} onPress={go} style={styles.go} />
+            <Button kind="quiet" label="Cancel" onPress={() => close(null)} />
           </Animated.View>
         </View>
       </Modal>
@@ -286,61 +268,34 @@ export function ExecuteProvider({ api, children }) {
   );
 }
 
-function Group({ label, children }) {
+/** One of the sheet's choices: its name, small and grey, over its pills. */
+function Part({ label, children }) {
   return (
-    <View style={styles.group}>
-      <Text style={styles.label}>{label}</Text>
+    <View style={styles.part}>
+      <Text style={LABEL}>{label}</Text>
       {children}
     </View>
   );
 }
 
-function Chip({ on, off, label, onPress, children }) {
-  return (
-    <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: on, disabled: off }} disabled={off} onPress={onPress}
-      style={({ pressed }) => [styles.chip, on && styles.chipOn, off && styles.chipOff, pressed && styles.pressed]}>
-      {children}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  modal: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.62)" },
-  panel: { backgroundColor: "#141417", borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: COLOR.lineStrong, paddingHorizontal: 20, paddingTop: 10 },
-  handle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: COLOR.faint, marginBottom: 16 },
-  kicker: { color: COLOR.mut2, fontSize: 13, fontWeight: "600", letterSpacing: 0.6, textTransform: "uppercase" },
-  title: { color: COLOR.strong, fontSize: 21, lineHeight: 27, fontWeight: "700", letterSpacing: -0.3, marginTop: 4 },
-  body: { flexGrow: 0, marginTop: 6 },
-  bodyInside: { paddingBottom: 4 },
-  group: { marginTop: 18, gap: 10 },
-  gap: { marginTop: 8 },
-  label: { color: COLOR.mut2, fontSize: 13, fontWeight: "500" },
+  modal: { flex: 1, justifyContent: "flex-end", backgroundColor: SCRIM },
+  // The body runs to the sheet's sides (its content back on the edge), so the computers' row can scroll out to them.
+  body: { flexGrow: 0, marginTop: 2, marginHorizontal: -EDGE },
+  bodyInside: { paddingBottom: 4, paddingHorizontal: EDGE },
+  part: { marginTop: 22 },
+  skeleton: { marginTop: 22, gap: 10 },
+  gap: { marginTop: 12 },
   row: { flexDirection: "row", gap: 8 },
   wrap: { flexWrap: "wrap" },
-  chip: { height: 40, borderRadius: 20, paddingHorizontal: 15, backgroundColor: COLOR.ctl, flexDirection: "row", alignItems: "center", gap: 8, maxWidth: 260 },
-  chipOn: { backgroundColor: COLOR.strong },
-  chipOff: { opacity: 0.4 },
-  chipText: { color: COLOR.fg, fontSize: 15, fontWeight: "500" },
-  chipTextOn: { color: COLOR.bg, fontWeight: "600" },
-  chipMore: { color: COLOR.mut, fontSize: 15 },
-  online: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLOR.fg2 },
-  onlineOn: { backgroundColor: COLOR.bg },
+  bleed: { marginHorizontal: -EDGE },
+  bleedInside: { paddingHorizontal: EDGE },
+  // Online is a filled dot, offline an empty ring: the state in grey, the chosen computer's in its chosen text's colour.
+  online: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLOR.mut },
+  onlineOn: { backgroundColor: COLOR.strong },
   away: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: COLOR.dim },
-  segments: { flexDirection: "row", backgroundColor: COLOR.ctl, borderRadius: 12, padding: 3, height: 42 },
-  segment: { flex: 1, borderRadius: 9, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
-  segmentOn: { backgroundColor: "#3a3a40" },
-  segmentText: { color: COLOR.mut, fontSize: 15, fontWeight: "500" },
-  segmentTextOn: { color: COLOR.strong, fontWeight: "600" },
-  segmentOff: { color: COLOR.faint },
-  how: { color: COLOR.mut2, fontSize: 13, lineHeight: 18, marginTop: 18, textAlign: "center" },
-  go: { marginTop: 12, minHeight: 54, borderRadius: 27, backgroundColor: COLOR.strong, alignItems: "center", justifyContent: "center", paddingHorizontal: 20 },
-  goOff: { opacity: 0.35 },
-  goText: { color: COLOR.bg, fontSize: 17, fontWeight: "600" },
-  pressed: { opacity: 0.8, transform: [{ scale: 0.98 }] },
-  cancel: { minHeight: 46, alignItems: "center", justifyContent: "center", marginTop: 4 },
-  cancelText: { color: COLOR.mut, fontSize: 16 },
-  failed: { marginTop: 18, gap: 12, alignItems: "flex-start" },
-  failedText: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 18 },
-  retry: { height: 38, borderRadius: 19, paddingHorizontal: 16, backgroundColor: COLOR.ctl, justifyContent: "center" },
-  retryText: { color: COLOR.fg, fontSize: 15, fontWeight: "500" },
+  how: { color: COLOR.dim, fontSize: 13, lineHeight: 18, marginTop: 22, textAlign: "center" },
+  go: { marginTop: 12 },
+  note: { color: COLOR.mut, fontSize: 15, lineHeight: 22 },
+  failed: { marginTop: 22, gap: 14, alignItems: "flex-start" },
 });

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, BackHandler, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, FadeIn, ICON, INSET, Icon, LABEL, SNAP, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, haptic, useReducedMotion } from "./theme";
-import { TaskRow, timeOf } from "./tasks";
+import { COLOR, EDGE, FadeIn, SNAP, SURFACE, TAB_H, haptic, useReducedMotion } from "./theme";
+import { EventRow, LoadingGroup, TaskRow } from "./tasks";
+import { Button, Group, PageHead, Row } from "./ui";
 import { useSheet } from "./sheet";
-import { styles as web } from "./web";
 
 const pad = (n) => String(n).padStart(2, "0");
 const toStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -131,72 +131,51 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
     }
   }
 
-  const rows = shown ? shown.events.length + shown.tasks.length : 0;
+  const events = shown?.events ?? [];
+  const tasks = shown?.tasks ?? [];
 
   return (
     <View style={styles.screen}>
-      {/* Opened from More: the way back up here; the month is the large title below, as on Home. */}
-      {onClose && <View style={styles.bar}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} hitSlop={8}
-          android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
-          <Icon d={ICON.back} color={COLOR.fg} size={24} />
-        </Pressable>
-      </View>}
-      <View style={[styles.head, onClose && styles.headUnder]}>
-        <Text accessibilityRole="header" numberOfLines={1} style={[TITLE, styles.month]}>{month}</Text>
-        <Pressable accessibilityRole="button" onPress={() => pick(today)} hitSlop={8} style={styles.todayButton}>
-          <Text style={[styles.todayText, day === today && styles.todayOff]}>Today</Text>
-        </Pressable>
-      </View>
+      <View style={styles.top}>
+        {/* The month is the page's title; opened from More, the way back is over it. */}
+        <PageHead title={month} onBack={onClose}
+          right={<Button small label="Today" disabled={day === today} onPress={() => pick(today)} />} />
 
-      {/* The week on a raised surface; a swipe slides the days inside it. */}
-      <View style={styles.week}>
-        <Animated.View {...stripHandlers} style={[styles.strip, { transform: [{ translateX: reduced ? 0 : stripX }] }]}>
-          {LETTERS.map((letter, i) => {
-            const d = addDays(week, i);
-            const selected = d === day;
-            return (
-              <Pressable key={d} accessibilityRole="button" accessibilityState={{ selected }}
-                accessibilityLabel={parse(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
-                onPress={() => pick(d)} style={styles.cell}>
-                <Text style={[styles.letter, selected && styles.letterOn]}>{letter}</Text>
-                <View style={[styles.num, selected && styles.numOn, !selected && d === today && styles.numToday]}>
-                  <Text style={[styles.numText, selected && styles.numTextOn, !selected && d === today && styles.numTextToday]}>{parse(d).getDate()}</Text>
-                </View>
-                <View style={[styles.mark, busy.has(d) && styles.markOn]} />
-              </Pressable>
-            );
-          })}
-        </Animated.View>
+        {/* The week on a surface; a swipe slides the days inside it. */}
+        <View style={styles.week}>
+          <Animated.View {...stripHandlers} style={[styles.strip, { transform: [{ translateX: reduced ? 0 : stripX }] }]}>
+            {LETTERS.map((letter, i) => {
+              const d = addDays(week, i);
+              const selected = d === day;
+              return (
+                <Pressable key={d} accessibilityRole="button" accessibilityState={{ selected }}
+                  accessibilityLabel={parse(d).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
+                  onPress={() => pick(d)} style={styles.cell}>
+                  <Text style={[styles.letter, selected && styles.letterOn]}>{letter}</Text>
+                  <View style={[styles.num, selected && styles.numOn, !selected && d === today && styles.numToday]}>
+                    <Text style={[styles.numText, selected && styles.numTextOn, !selected && d === today && styles.numTextToday]}>{parse(d).getDate()}</Text>
+                  </View>
+                  <View style={[styles.mark, busy.has(d) && styles.markOn]} />
+                </Pressable>
+              );
+            })}
+          </Animated.View>
+        </View>
       </View>
 
       <Animated.View {...dayHandlers} style={[styles.agenda, { transform: [{ translateX: reduced ? 0 : dayX }] }]}>
         <ScrollView contentContainerStyle={styles.scroll}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-          <Text style={LABEL}>{heading}</Text>
-          {!data && !error && <View style={styles.group}><SkeletonRows rows={4} /></View>}
-          {!data && error && <Text style={styles.empty}>{error}</Text>}
-          {shown && <FadeIn key={day}>
-            {/* The day's events in time order, then its tasks, as rows of one surface. */}
-            {rows > 0 && <View style={styles.group}>
-              {shown.events.map((e, i) => {
-                const start = timeOf(e.start);
-                const end = timeOf(e.end);
-                return (
-                  <View key={e.id} style={[styles.event, i < rows - 1 && styles.divider]}>
-                    <View style={styles.eventTimes}>
-                      <Text style={styles.eventTime}>{start ?? "All day"}</Text>
-                      {end && <Text style={styles.eventEnd}>{end}</Text>}
-                    </View>
-                    <View style={styles.eventBar} />
-                    <Text numberOfLines={2} style={[styles.eventTitle, e.done && styles.doneText]}>{e.title}</Text>
-                  </View>
-                );
-              })}
-              {shown.tasks.map((t, i) => <TaskRow key={t.id} task={t} last={i === shown.tasks.length - 1}
+          {!data && !error && <LoadingGroup label={heading} rows={4} />}
+          {!data && error && <Group label={heading}><Row meta={error} last /></Group>}
+          {/* The day's events in time order, then its tasks, as rows of one surface. */}
+          {data && <FadeIn key={day}>
+            <Group label={heading}>
+              {events.map((e, i) => <EventRow key={e.id} event={e} last={!tasks.length && i === events.length - 1} />)}
+              {tasks.map((t, i) => <TaskRow key={t.id} task={t} last={i === tasks.length - 1}
                 onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />)}
-            </View>}
-            {!rows && <Text style={styles.empty}>Nothing planned. Swipe for other days.</Text>}
+              {!events.length && !tasks.length && <Row meta="Nothing planned. Swipe for other days." last />}
+            </Group>
           </FadeIn>}
         </ScrollView>
       </Animated.View>
@@ -206,15 +185,8 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
-  // The back button's chevron lines up with the page's edge.
-  bar: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: EDGE - 18 },
-  head: { flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: EDGE, paddingRight: EDGE - 8, paddingTop: 18 },
-  headUnder: { paddingTop: 4 },
-  month: { flex: 1 },
-  todayButton: { minHeight: 44, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
-  todayText: { color: COLOR.accent, fontSize: 15, fontWeight: "500" },
-  todayOff: { color: COLOR.faint },
-  week: { ...SURFACE, marginHorizontal: EDGE, marginTop: 20, overflow: "hidden" },
+  top: { paddingHorizontal: EDGE, paddingTop: 18 },
+  week: { ...SURFACE, overflow: "hidden" },
   strip: { flexDirection: "row", paddingHorizontal: 8, paddingTop: 14, paddingBottom: 10 },
   cell: { flex: 1, alignItems: "center", gap: 6 },
   letter: { color: COLOR.dim, fontSize: 12, fontWeight: "500" },
@@ -229,15 +201,5 @@ const styles = StyleSheet.create({
   mark: { width: 4, height: 4, borderRadius: 2 },
   markOn: { backgroundColor: COLOR.faint },
   agenda: { flex: 1 },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 28, paddingBottom: TAB_H + 32 },
-  group: { ...SURFACE, paddingHorizontal: INSET, overflow: "hidden" },
-  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
-  event: { flexDirection: "row", alignItems: "stretch", gap: 14, minHeight: 54, paddingVertical: 15 },
-  eventTimes: { width: 52 },
-  eventTime: { color: COLOR.fg2, fontSize: 14, lineHeight: 22, fontVariant: ["tabular-nums"] },
-  eventEnd: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
-  eventBar: { width: 3, borderRadius: 2, backgroundColor: COLOR.lineStrong },
-  eventTitle: { flex: 1, color: COLOR.fg, fontSize: TYPE.row, lineHeight: 22 },
-  doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
-  empty: { color: COLOR.dim, fontSize: 15, marginTop: 8, marginLeft: 2 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 28, paddingBottom: TAB_H + 40 },
 });

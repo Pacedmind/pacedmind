@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, StyleSheet, View } from "react-native";
 import { Canvas, Picture, Skia, createPicture } from "@shopify/react-native-skia";
 import { useDerivedValue, useFrameCallback, useSharedValue } from "react-native-reanimated";
-import { AGENT, AGENT_COLOR, COLOR, animateLayout, haptic, useReducedMotion } from "./theme";
+import { AGENT, AGENT_COLOR, COLOR, SWIPE_FAR, animateLayout, haptic, useReducedMotion } from "./theme";
 
 /**
  * The dot display: a field of LEDs, one every PITCH points, ROWS high, as wide as the screen. It's one Skia canvas
@@ -81,27 +81,67 @@ function hash(c, r, seed) {
 const pad = (n) => String(n).padStart(2, "0");
 const minutes = (s) => Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16));
 
-/** Screen: what's left today, big, with how much of the day's list is done. */
+// Where a screen draws: from column A to right(cols), both included, so its text starts and ends on the page's edges.
+const A = 2;
+const right = (cols) => cols - 3;
+const room = (cols) => cols - 4;
+
+/** `text` cut letter by letter until it fits `width` columns at `scale`. */
+function fit(text, width, scale = 1) {
+  let s = text;
+  while (s && textWidth(s, scale) > width) s = s.slice(0, -1).trimEnd();
+  return s;
+}
+
+/**
+ * A number, big, with two short lines beside it (the first brighter), at the biggest size where both fit side by
+ * side; else the number big on its own and the words on one line under it. `tx` is where the words start beside it
+ * (null when they went under), so a screen can draw more there.
+ */
+function figure(cols, big, first, second, color) {
+  const W = room(cols);
+  const words = Math.max(textWidth(first), second ? textWidth(second) : 0);
+  for (const scale of [3, 2]) {
+    const bw = textWidth(big, scale);
+    if (bw + 4 + words > W) continue;
+    const tx = A + bw + 4;
+    return {
+      tx,
+      cells: [
+        ...textCells(big, scale, A, scale === 3 ? 0 : 3, color),
+        ...textCells(first, 1, tx, 3, COLOR.fg),
+        ...(second ? textCells(second, 1, tx, 12, COLOR.dim) : []),
+      ],
+    };
+  }
+  const scale = textWidth(big, 2) <= W ? 2 : 1;
+  const line = fit(`${first}${second ? ` ${second}` : ""}`, W);
+  return { tx: null, cells: [...textCells(big, scale, A, 0, color), ...textCells(line, 1, A, 15, COLOR.fg)] };
+}
+
+/**
+ * Screen: what's left today, big, with how much of the day's list is done as a row of dots. `bar` is the stretch of
+ * that row the next card fills: it lights as you drag a card toward done (DotDisplay's `drag`).
+ */
 function leftScreen(cols, left, total) {
-  const big = String(left);
-  const words = Math.max(textWidth("LEFT"), textWidth(`OF ${total}`));
-  const scale = 2 + textWidth(big, 3) + 4 + words <= cols - 2 ? 3 : 2;
-  const tx = 2 + textWidth(big, scale) + 4;
-  const cells = [
-    ...textCells(big, scale, 2, scale === 3 ? 0 : 3, COLOR.strong),
-    ...textCells("LEFT", 1, tx, 3, COLOR.fg),
-    ...textCells(`OF ${total}`, 1, tx, 12, COLOR.dim),
-  ];
-  const n = cols - 3 - tx + 1;
-  const lit = total ? Math.round((n * (total - left)) / total) : n;
+  const { tx, cells } = figure(cols, String(left), "LEFT", `OF ${total}`, COLOR.strong);
+  if (tx === null) return { cells, pulse: null, bar: null };
+  const n = right(cols) - tx + 1;
+  const done = total - left;
+  const lit = total ? Math.round((n * done) / total) : n;
+  const next = total ? Math.round((n * Math.min(total, done + 1)) / total) : n;
   for (let i = 0; i < n; i++) cells.push({ c: tx + i, r: 20, color: i < lit ? COLOR.fg : DARK });
-  return { cells, pulse: left > 0 && lit < n ? { c: tx + lit, r: 20 } : null };
+  return {
+    cells,
+    pulse: left > 0 && lit < n ? { c: tx + lit, r: 20 } : null,
+    bar: left > 0 && lit < n ? { from: tx + lit, to: tx + Math.max(lit, next - 1), r: 20 } : null,
+  };
 }
 
 /** Screen: the day, a column per slice of time; the calendar's blocks, what's past dimmer, now in navy. */
 function dayScreen(cols, events, now) {
-  const a = 2;
-  const b = cols - 3;
+  const a = A;
+  const b = right(cols);
   const span = b - a + 1;
   const timed = (events ?? []).filter((e) => e.start?.length > 10);
   const at = now.getHours() * 60 + now.getMinutes();
@@ -114,7 +154,8 @@ function dayScreen(cols, events, now) {
   to = Math.min(to, 24 * 60);
   const col = (m) => a + Math.min(span - 1, Math.max(0, Math.floor(((m - from) / (to - from)) * span)));
   const nowCol = col(at);
-  const cells = textCells(`${pad(now.getHours())}:${pad(now.getMinutes())}`, 1, 2, 0, COLOR.accent);
+  const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const cells = textCells(clock, 1, a, 0, COLOR.accent);
   for (const e of timed) {
     const start = minutes(e.start);
     const end = e.end?.length > 10 ? minutes(e.end) : start + 30;
@@ -123,11 +164,16 @@ function dayScreen(cols, events, now) {
   }
   for (let h = Math.ceil(from / 60); h <= to / 60; h++) cells.push({ c: col(h * 60), r: 19, color: DARK });
   for (let c = a; c <= b; c++) cells.push({ c, r: 20, color: c <= nowCol ? COLOR.lineStrong : BASE });
-  for (let r = 9; r <= 20; r++) cells.push({ c: nowCol, r, color: COLOR.accent });
+  // Now's column over whatever is under it (one dot per place, so none flickers twice).
+  const under = cells.filter((d) => !(d.c === nowCol && d.r >= 9));
+  under.push(...Array.from({ length: 12 }, (_, i) => ({ c: nowCol, r: 9 + i, color: COLOR.accent })));
+  cells.length = 0;
+  cells.push(...under);
   const next = timed.find((e) => minutes(e.start) > at);
   if (next) {
     const text = next.start.slice(11, 16);
-    cells.push(...textCells(text, 1, b - textWidth(text) + 1, 0, COLOR.dim));
+    // Only when it clears the clock on the left.
+    if (textWidth(clock) + 6 + textWidth(text) <= span) cells.push(...textCells(text, 1, b - textWidth(text) + 1, 0, COLOR.dim));
   }
   return { cells, pulse: { c: nowCol, r: 9 } };
 }
@@ -142,77 +188,77 @@ function elapsed(since, now) {
 function agentScreen(cols, agent, count, now) {
   const name = (AGENT[agent.agent] ?? "Agent").split(" ")[0];
   const color = AGENT_COLOR[agent.agent] ?? COLOR.fg;
-  const cells = textCells(name, 1, 2, 0, color);
-  if (agent.waiting) cells.push(...textCells("WAITS", 1, 2, 9, COLOR.accent));
-  else if (agent.since) cells.push(...textCells(elapsed(agent.since, now), 1, 2, 9, COLOR.strong));
-  else cells.push(...textCells("AT WORK", 1, 2, 9, COLOR.strong));
-  if (count > 1) {
-    const more = `+${count - 1}`;
-    cells.push(...textCells(more, 1, cols - 3 - textWidth(more) + 1, 0, COLOR.dim));
-  }
-  return { cells, pulse: agent.waiting ? { c: cols - 3, r: 21 } : null, activity: agent.waiting ? null : INK[color] ?? INK[COLOR.fg] };
+  const more = count > 1 ? `+${count - 1}` : "";
+  const cells = textCells(fit(name, room(cols) - (more ? textWidth(more) + 6 : 0)), 1, A, 0, color);
+  if (agent.waiting) cells.push(...textCells("WAITS", 1, A, 9, COLOR.accent));
+  else if (agent.since) cells.push(...textCells(elapsed(agent.since, now), 1, A, 9, COLOR.strong));
+  else cells.push(...textCells("AT WORK", 1, A, 9, COLOR.strong));
+  if (more) cells.push(...textCells(more, 1, right(cols) - textWidth(more) + 1, 0, COLOR.dim));
+  return { cells, pulse: agent.waiting ? { c: right(cols), r: 20 } : null, activity: agent.waiting ? null : INK[color] ?? INK[COLOR.fg] };
 }
 
-/** Text the dot font can draw: accents dropped (ą → A, ł → L), anything else a space, cut to `max` letters. */
-function plain(text, max) {
-  const s = String(text).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[łŁ]/g, "L").replace(/ß/g, "SS").toUpperCase();
-  const out = [...s].map((ch) => (GLYPHS[ch] ? ch : " ")).join("").replace(/ +/g, " ").trim();
-  return out.length > max ? `${out.slice(0, max - 1).trimEnd()}` : out;
+/** Text the dot font can draw: accents dropped (ą → A, ł → L), anything else a space. */
+function plain(text) {
+  const s = String(text).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[łŁ]/g, "L").replace(/ß/g, "SS").toUpperCase();
+  return [...s].map((ch) => (GLYPHS[ch] ? ch : " ")).join("").replace(/ +/g, " ").trim();
 }
 
 /** A number, big, with two words beside it (the first brighter): what's overdue, what's in the Inbox. */
 function countScreen(cols, n, first, second, color) {
-  const big = String(n);
-  const scale = 2 + textWidth(big, 3) + 4 + Math.max(textWidth(first), textWidth(second)) <= cols - 2 ? 3 : 2;
-  const tx = 2 + textWidth(big, scale) + 4;
-  return {
-    cells: [
-      ...textCells(big, scale, 2, scale === 3 ? 0 : 3, color),
-      ...textCells(first, 1, tx, 3, COLOR.fg),
-      ...textCells(second, 1, tx, 12, COLOR.dim),
-    ],
-    pulse: null,
-  };
+  return { cells: figure(cols, String(n), first, second, color).cells, pulse: null };
 }
 
 /** Screen: the next thing in the calendar today: how long until it (or that it's on now), its time and its name. */
 function nextScreen(cols, event, now) {
+  const W = room(cols);
   const at = now.getHours() * 60 + now.getMinutes();
   const start = minutes(event.start);
-  const end = event.end?.length > 10 ? minutes(event.end) : start + 30;
   const on = start <= at;
   const wait = start - at;
   const big = on ? "NOW" : wait >= 60 ? `${Math.floor(wait / 60)}H${pad(wait % 60)}` : `${wait}M`;
-  const cells = textCells(big, 2, 2, 0, on ? COLOR.accent : COLOR.strong);
-  const when = on ? `TO ${event.end?.slice(11, 16) ?? ""}` : event.start.slice(11, 16);
-  cells.push(...textCells(when, 1, cols - 3 - textWidth(when) + 1, 0, COLOR.dim));
-  const max = Math.floor((cols - 4) / 6);
-  cells.push(...textCells(plain(event.title, max), 1, 2, 16, COLOR.fg));
-  return { cells, pulse: on ? { c: cols - 3, r: 9 } : null, until: end };
+  const scale = textWidth(big, 2) <= W ? 2 : 1;
+  const cells = textCells(big, scale, A, 0, on ? COLOR.accent : COLOR.strong);
+  const when = on ? (event.end?.length > 10 ? `TO ${event.end.slice(11, 16)}` : "") : event.start.slice(11, 16);
+  const title = plain(event.title);
+  // Its time at the top right when that clears the big text, else at the start of its name's line.
+  if (when && textWidth(big, scale) + 6 + textWidth(when) <= W) {
+    cells.push(...textCells(when, 1, right(cols) - textWidth(when) + 1, 0, COLOR.dim));
+    cells.push(...textCells(fit(title, W), 1, A, 15, COLOR.fg));
+  } else {
+    const lead = when ? textWidth(when) + 4 : 0;
+    if (when) cells.push(...textCells(when, 1, A, 15, COLOR.dim));
+    cells.push(...textCells(fit(title, W - lead), 1, A + lead, 15, COLOR.fg));
+  }
+  return { cells, pulse: on ? { c: right(cols), r: 6 } : null };
 }
 
 /** Screen: the time, big, and the day under it. */
 function clockScreen(cols, now) {
+  const W = room(cols);
   const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const cells = textCells(time, 2, 2, 0, COLOR.strong);
+  const scale = textWidth(time, 2) <= W ? 2 : 1;
+  const cells = textCells(time, scale, A, 0, COLOR.strong);
   const day = now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(/,/g, "");
-  cells.push(...textCells(plain(day, 12), 1, 2, 16, COLOR.dim));
-  return { cells, pulse: { c: 2 + textWidth(time.slice(0, 2), 2) + 2, r: 13 } };
+  cells.push(...textCells(fit(plain(day), W), 1, A, 15, COLOR.dim));
+  return { cells, pulse: { c: A + textWidth(time.slice(0, 2), scale) + scale, r: scale === 2 ? 4 : 2 } };
 }
 
 /**
  * A screen as the canvas reads it: plain arrays of each dot's centre, colour and its own random number. Screens are
  * laid out two columns narrower than the display and drawn one column in, so their text starts on the page's edge.
  */
-function pack({ cells, pulse, activity = null }, seed) {
-  const out = { x: [], y: [], k: [], s: [], pulse: null, activity };
+const X = (c) => (c + 1) * PITCH + PITCH / 2;
+const Y = (r) => r * PITCH + PITCH / 2;
+function pack({ cells, pulse, activity = null, bar = null }, seed) {
+  const out = { x: [], y: [], k: [], s: [], pulse: null, activity, bar: null };
   for (const d of cells) {
-    out.x.push((d.c + 1) * PITCH + PITCH / 2);
-    out.y.push(d.r * PITCH + PITCH / 2);
+    out.x.push(X(d.c));
+    out.y.push(Y(d.r));
     out.k.push(INK[d.color] ?? INK[COLOR.fg]);
     out.s.push(hash(d.c, d.r, seed));
   }
-  if (pulse) out.pulse = { x: (pulse.c + 1) * PITCH + PITCH / 2, y: pulse.r * PITCH + PITCH / 2 };
+  if (pulse) out.pulse = { x: X(pulse.c), y: Y(pulse.r) };
+  if (bar) out.bar = { x: X(bar.from), n: bar.to - bar.from + 1, y: Y(bar.r) };
   return out;
 }
 
@@ -241,11 +287,16 @@ function lightOut(since, s) {
 }
 
 /**
- * Today's dot display, across the whole width: what's left, the day, and the agent at work (when one is), one screen
- * at a time, each coming on dot by dot at random. A tap sends a wave through the dots. `right` sits at the end of the
- * page markers under it. `awake` is whether Home is in front: the canvas stops drawing when it isn't.
+ * Today's dot display, across the whole width: what's left, the day, the next event, the agent at work, what's
+ * overdue, the Inbox and the time, one screen at a time, each coming on dot by dot at random once the one before has
+ * gone out. A tap sends a wave through the dots, a swipe sideways goes to the next screen or back. `right` sits at
+ * the end of the page markers under it. `awake` is whether Home is in front: the canvas stops drawing when it isn't.
+ *
+ * It answers the cards under it: `drag` ({ x, y }, shared values the deck keeps at where its top card is) lights the
+ * stretch of the done row the card would fill, toward done in white, tomorrow in grey, Execute in navy; and
+ * `ref.current.show("left")` brings that screen up as a drag starts.
  */
-export function DotDisplay({ width, left, total, overdue = 0, inbox = 0, events, live, start, awake = true, right }) {
+export function DotDisplay({ ref, width, left, total, overdue = 0, inbox = 0, events, live, start, awake = true, right: end, drag }) {
   const reduced = useReducedMotion();
   const cols = Math.floor(width / PITCH);
   const w = cols * PITCH;
@@ -272,6 +323,12 @@ export function DotDisplay({ width, left, total, overdue = 0, inbox = 0, events,
     setNow(new Date());
     setCurrent(next);
   }
+  useImperativeHandle(ref, () => ({
+    show: (name) => {
+      const i = screens.indexOf(name);
+      if (i >= 0 && screens[Math.min(current, screens.length - 1)] !== name) go(i);
+    },
+  }));
 
   // On to the next screen now and then (not when the system asks for less motion: then the markers do).
   useEffect(() => {
@@ -333,13 +390,22 @@ export function DotDisplay({ width, left, total, overdue = 0, inbox = 0, events,
     frames.setActive(!!start && awake && !reduced);
   }, [frames, start, awake, reduced]);
 
-  // The dark dots, drawn once.
+  // The dark dots, drawn once, fading toward the display's edges so it ends softly instead of being cut off.
   const grid = useMemo(() => createPicture((canvas) => {
     const paint = Skia.Paint();
     paint.setAntiAlias(true);
     paint.setColor(Skia.Color(OFF));
-    for (let c = 0; c < cols; c++) for (let r = 0; r < ROWS; r++) canvas.drawCircle(c * PITCH + PITCH / 2, r * PITCH + PITCH / 2, R, paint);
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < ROWS; r++) {
+        const edge = Math.min(Math.min(c, cols - 1 - c) / 4, Math.min(r, ROWS - 1 - r) / 2.5);
+        paint.setAlphaf(Math.min(1, 0.25 + 0.75 * edge));
+        canvas.drawCircle(c * PITCH + PITCH / 2, r * PITCH + PITCH / 2, R, paint);
+      }
+    }
   }, { width: w, height: h }), [cols, w, h]);
+
+  const dragX = drag?.x;
+  const dragY = drag?.y;
 
   const still = reduced;
   const lit = useDerivedValue(() => createPicture((canvas) => {
@@ -366,18 +432,36 @@ export function DotDisplay({ width, left, total, overdue = 0, inbox = 0, events,
       }
     };
 
-    // The screen going out, then the one coming on.
+    // The screen going out, then the one coming on once it has: the two never show at once.
     if (s.prev && !still && since < 400) dots(s.prev, (seed) => lightOut(since, seed));
+    const after = s.prev && !still ? since - 330 : since;
     if (s.cur) {
-      dots(s.cur, (seed) => (still ? 1 : lightIn(since, seed, t)));
+      dots(s.cur, (seed) => (still ? 1 : lightIn(after, seed, t)));
+      // A card being dragged: the stretch of the done row it would fill lights from the left as it goes.
+      if (s.cur.bar && dragX && dragY) {
+        const x = dragX.get();
+        const y = dragY.get();
+        const up = -y > Math.abs(x);
+        const p = Math.min(1, Math.max(0, ((up ? -y : Math.abs(x)) - 16) / (SWIPE_FAR - 16)));
+        if (p > 0) {
+          const k = up ? ACCENT : x > 0 ? INK[COLOR.strong] : INK[COLOR.dim];
+          const pp = paint(k);
+          for (let i = 0; i < s.cur.bar.n; i++) {
+            const a = Math.min(1, p * s.cur.bar.n - i);
+            if (a <= 0) break;
+            pp.setAlphaf(a);
+            canvas.drawCircle(s.cur.bar.x + i * PITCH, s.cur.bar.y, R + 0.3 * a, pp);
+          }
+        }
+      }
       // Its navy dot, beating.
-      if (s.cur.pulse && since > 700) {
+      if (s.cur.pulse && after > 700) {
         const p = paint(ACCENT);
         p.setAlphaf(still ? 1 : 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t / 175)));
         canvas.drawCircle(s.cur.pulse.x, s.cur.pulse.y, R + 0.35, p);
       }
       // The agent at work: an equaliser along the bottom rows in its colour, its levels jumping at random.
-      if (s.cur.activity !== null && s.cur.activity !== undefined && !still && since > 500) {
+      if (s.cur.activity !== null && s.cur.activity !== undefined && !still && after > 500) {
         const p = paint(s.cur.activity);
         const step = Math.floor(t / 150);
         for (let c = 3; c < cols - 3; c++) {
@@ -482,15 +566,20 @@ export function DotDisplay({ width, left, total, overdue = 0, inbox = 0, events,
       </View>
       <View style={styles.markers}>
         {screens.map((name, i) => (
-          <Pressable key={name} onPress={() => pick(i)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Show ${name === "left" ? "what's left" : name === "day" ? "the day" : "the agent"}`}>
+          <Pressable key={name} onPress={() => pick(i)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Show ${SCREEN_NAME[name] ?? name}`}>
             <View style={[styles.marker, showing === name && styles.markerOn]} />
           </Pressable>
         ))}
-        <View style={styles.markersEnd}>{right}</View>
+        <View style={styles.markersEnd}>{end}</View>
       </View>
     </View>
   );
 }
+
+const SCREEN_NAME = {
+  left: "what's left", day: "the day", next: "the next event", agent: "the agent at work",
+  overdue: "what's overdue", inbox: "the Inbox", clock: "the time",
+};
 
 const styles = StyleSheet.create({
   markers: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 20, marginTop: 12, minHeight: 28 },

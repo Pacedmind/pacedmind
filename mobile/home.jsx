@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSharedValue } from "react-native-reanimated";
 import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode } from "./api";
@@ -35,6 +36,11 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
   const [answering, setAnswering] = useState(null);
   const [view, setView] = useState("cards");
   const [locked, setLocked] = useState(false);
+  // Where the top card is while you drag it: its buttons fill by it and the display answers (deck.jsx, dots.jsx).
+  const dragX = useSharedValue(0);
+  const dragY = useSharedValue(0);
+  const [drag] = useState(() => ({ x: dragX, y: dragY }));
+  const display = useRef(null);
   const { ask, note, askText } = useSheet();
   const execute = useExecute(onSignedOut);
   const { width } = useWindowDimensions();
@@ -234,7 +240,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
         </View>
 
         {home && <View style={styles.display}>
-          <DotDisplay width={width} left={left} total={total} overdue={overdue} inbox={home.inbox ?? 0} events={home.events} live={live}
+          <DotDisplay ref={display} drag={drag} width={width} left={left} total={total} overdue={overdue} inbox={home.inbox ?? 0} events={home.events} live={live}
             start={start} awake={awake}
             right={home.sections.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel={view === "cards" ? "Show as a list" : "Show as cards"}
               onPress={() => switchView(view === "cards" ? "list" : "cards")} hitSlop={10} style={({ pressed }) => pressed && styles.headPressed}>
@@ -252,7 +258,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
         {view === "cards" && home && (cards.length > 0
           ? <View style={styles.deck}>
             <Deck tasks={cards} progress={{ done: total - left, total }} onDone={toggle} onTomorrow={tomorrow}
-              onChoose={execute.choose} onRun={run} onHold={hold} onDrag={setLocked} onOpen={(t) => onOpen(t.href, t.key, t)} />
+              onChoose={execute.choose} onRun={run} onHold={hold} onDrag={setLocked} drag={drag} onSlide={() => display.current?.show("left")} onOpen={(t) => onOpen(t.href, t.key, t)} />
           </View>
           : home.sections.length > 0 && <View style={styles.empty}>
             <Icon d={ICON.check} size={28} color={COLOR.mut} width={2} />

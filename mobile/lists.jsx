@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, FadeIn, ICON, INSET, Icon, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, haptic } from "./theme";
-import { EventRow, Section, TaskRow, dayTitle, markDone } from "./tasks";
+import { COLOR, EDGE, TAB_H, TYPE, haptic } from "./theme";
+import { EventRow, LoadingGroup, TaskRow, dayTitle, markDone } from "./tasks";
+import { Empty, Group, PageHead } from "./ui";
 import { useSheet } from "./sheet";
-import { styles as web } from "./web";
 
 const EMPTY = {
   inbox: ["Your inbox is clear", "Tasks without an area or project land here."],
@@ -21,8 +21,6 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const { note } = useSheet();
-  // The first time, sections come in one after another.
-  const [stagger] = useState(() => !list);
 
   const refresh = useCallback(() => api.list(which).then((next) => {
     setList(next);
@@ -71,51 +69,34 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
   const [emptyTitle, emptyText] = EMPTY[which] ?? ["Nothing here", ""];
 
   return (
-    <View style={web.page}>
-      {/* Opened from More: only the way back up here; the page's name is the large title below, as on Home. */}
-      {onClose && <View style={styles.bar}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onClose} hitSlop={8}
-          android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
-          <Icon d={ICON.back} color={COLOR.fg} size={24} />
-        </Pressable>
-      </View>}
-      <ScrollView contentContainerStyle={[styles.scroll, onClose && styles.under]}
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.scroll}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        <Text accessibilityRole="header" numberOfLines={1} style={TITLE}>{title}</Text>
-        {list && <Text style={SUBTITLE}>
-          {count ? `${count} ${count === 1 ? "task" : "tasks"}` : emptyTitle}
-        </Text>}
-        {error && <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text>}
-        {!list && !error && <View style={styles.loading}><SkeletonRows rows={6} /></View>}
-        {list?.sections.map((s, i) => {
-          const rows = s.events.length + s.tasks.length;
-          if (!rows) return null;
-          const body = (
-            <Section key={s.id} first={i === 0} title={s.title ? dayTitle(s.title, today) : null} count={s.title ? s.tasks.filter((t) => !t.done).length : 0}>
+        {/* Opened from More: the way back over the title; as a tab, the title alone, as on Home. */}
+        <PageHead title={title} onBack={onClose}
+          subtitle={list ? (count ? `${count} ${count === 1 ? "task" : "tasks"}` : emptyTitle) : null}>
+          {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
+        </PageHead>
+        {!list && !error && <LoadingGroup rows={6} />}
+        {list?.sections.map((s) => {
+          if (!(s.events.length + s.tasks.length)) return null;
+          const open = s.title ? s.tasks.filter((t) => !t.done).length : 0;
+          return (
+            <Group key={s.id} label={s.title ? dayTitle(s.title, today) : null} count={open || null}>
               {s.events.map((e, j) => <EventRow key={e.id} event={e} last={!s.tasks.length && j === s.events.length - 1} />)}
               {s.tasks.map((t, j) => <TaskRow key={t.id} task={t} last={j === s.tasks.length - 1}
                 onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />)}
-            </Section>
+            </Group>
           );
-          return stagger ? <FadeIn key={s.id} delay={Math.min(i, 6) * 45}>{body}</FadeIn> : body;
         })}
-        {list && !list.sections.some((s) => s.tasks.length || s.events.length) && <FadeIn style={styles.empty}>
-          <Text style={styles.emptyTitle}>{emptyTitle}</Text>
-          <Text style={styles.emptyText}>{emptyText}</Text>
-        </FadeIn>}
+        {list && !list.sections.some((s) => s.tasks.length || s.events.length) && <Empty title={emptyTitle} text={emptyText} />}
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // The back button's chevron lines up with the page's edge.
-  bar: { height: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: EDGE - 18 },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 32 },
-  under: { paddingTop: 4 },
+  screen: { flex: 1, backgroundColor: COLOR.bg },
+  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
   stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
-  loading: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 4, marginTop: 24 },
-  empty: { alignItems: "center", paddingVertical: 64, gap: 8 },
-  emptyTitle: { color: COLOR.fg2, fontSize: 17, fontWeight: "500", textAlign: "center" },
-  emptyText: { color: COLOR.mut2, fontSize: 14.5, textAlign: "center", lineHeight: 21 },
 });
