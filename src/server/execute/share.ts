@@ -10,6 +10,7 @@ import type { ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import { pairCode } from "@/lib/pair-code";
 import { platformName } from "@/lib/types";
 import * as repo from "@/server/repo";
+import { pictureHash } from "@/server/store/shared";
 import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients, t3Millis } from "./engine";
 import { accountExecuteLinks, executeAreas, executeLinks } from "./plan";
 import { executeUiBuilt, executeUiDir, executeUiFile, executeUiPage } from "./ui";
@@ -102,6 +103,8 @@ const isT3Path = (pathname: string) => T3_PATHS.some((p) => pathname === p || pa
 
 /** Where the phone's thread list reads the plan's areas (`usePlan` in the fork). */
 export const PLAN_PATH = "/pacedmind/plan";
+/** An area's own picture for the thread list: `/pacedmind/areas/<id>/picture?v=<its hash>`. */
+const AREA_PICTURE = /^\/pacedmind\/areas\/([A-Za-z0-9-]{1,100})\/picture$/;
 const FORK_PREFIX = "/execute-app/";
 
 // Headers about one hop, which each side sets for itself.
@@ -218,8 +221,8 @@ function signedIn(req: http.IncomingMessage, port: number): Promise<boolean> {
 /**
  * The plan's areas for the thread list on a device of yours: names, colors, icons, their projects' names, their folders
  * on this computer (which a device signed in to T3 browses there anyway) and which area each of T3's projects is under
- * (ids). No pictures, computers or anything else of the account, and only for a request T3 says is signed in, from
- * this page's own address.
+ * (ids), and each area's picture's hash (the picture itself from areaPicture). No computers or anything else of the
+ * account, and only for a request T3 says is signed in, from this page's own address.
  */
 async function phonePlan(req: http.IncomingMessage, res: http.ServerResponse, port: number) {
   const json = (status: number, body: unknown) => {
@@ -239,7 +242,7 @@ async function phonePlan(req: http.IncomingMessage, res: http.ServerResponse, po
     }
     json(200, {
       areas: areas.map((a) => ({
-        id: a.id, name: a.name, color: a.color, icon: a.icon, picture: null, workspace: a.workspace, deviceId: null,
+        id: a.id, name: a.name, color: a.color, icon: a.icon, picture: a.picture, workspace: a.workspace, deviceId: null,
         folders: a.folders, projects: a.projects,
       })),
       links: [...links.values()],
@@ -249,6 +252,30 @@ async function phonePlan(req: http.IncomingMessage, res: http.ServerResponse, po
   } catch {
     json(503, { error: "The plan isn't readable now." });
   }
+}
+
+/**
+ * An area's own picture (a small PNG the store already checked, area-picture.ts) for its mark in the thread list, as
+ * `/api/areas/[id]/picture` gives it to the app's window: only for a request T3 says is signed in, from this page's own
+ * address, and only the data in use's own area.
+ */
+async function areaPicture(req: http.IncomingMessage, res: http.ServerResponse, port: number, id: string) {
+  const fail = (status: number) => {
+    res.writeHead(status, { ...HARDENING, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(req.method === "HEAD" ? undefined : "Not found");
+  };
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://${req.headers.host}`) return fail(403);
+  if (!(await signedIn(req, port))) return fail(401);
+  const picture = await repo.areaPicture(id).catch(() => null);
+  if (!picture) return fail(404);
+  const data = Buffer.from(picture, "base64");
+  const current = new URL(req.url ?? "/", "http://share").searchParams.get("v") === pictureHash(picture);
+  res.writeHead(200, {
+    ...HARDENING, "Content-Type": "image/png", "Content-Length": String(data.length),
+    "Cache-Control": current ? "private, max-age=31536000, immutable" : "private, no-cache",
+  });
+  res.end(req.method === "HEAD" ? undefined : data);
 }
 
 function serve(req: http.IncomingMessage, res: http.ServerResponse) {
@@ -265,6 +292,8 @@ function serve(req: http.IncomingMessage, res: http.ServerResponse) {
     return forward(req, res, port);
   }
   if (read && pathname === PLAN_PATH) return void phonePlan(req, res, port);
+  const picture = read ? AREA_PICTURE.exec(pathname) : null;
+  if (picture) return void areaPicture(req, res, port, picture[1]);
   const root = executeUiDir();
   if (!read || isT3Path(pathname) || !executeUiBuilt(root)) return forward(req, res, port);
   // Everything else is the fork's, never T3's own web app: its page for the app's routes (/, /pair, a thread's

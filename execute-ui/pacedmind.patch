@@ -1,8 +1,8 @@
 diff --git a/apps/web/index.html b/apps/web/index.html
-index 051e3090a5..40f4c308f8 100644
+index 051e3090a5..26cb95dd2a 100644
 --- a/apps/web/index.html
 +++ b/apps/web/index.html
-@@ -392,7 +392,61 @@
+@@ -392,7 +392,68 @@
          }
        })();
      </script>
@@ -19,6 +19,13 @@ index 051e3090a5..40f4c308f8 100644
 +          // PacedMind's phone app, over a computer's share port: no PacedMind page around it, and dark, as the
 +          // phone app is, unless light was picked here.
 +          root.dataset.pacedmindPhone = "";
++          // The phone app already keeps this page inside the screen's safe area (its WebView sits under the status
++          // bar and above its tab bar): edge-to-edge insets here would count twice, as a strip above the header.
++          const viewport = document.querySelector('meta[name="viewport"]');
++          viewport?.setAttribute(
++            "content",
++            (viewport.getAttribute("content") || "").replace(/,\s*viewport-fit=cover/, ""),
++          );
 +          let saved = null;
 +          try {
 +            saved = window.localStorage.getItem("pacedmind-theme");
@@ -388,10 +395,26 @@ index eae9e43459..655bce4698 100644
          <div className="contents @xl/composer-surface:hidden">
            <RunContextSelector
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec562059..d99812d0bc 100644
+index fbec562059..16a929d853 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -151,6 +151,8 @@ import {
+@@ -125,6 +125,7 @@ import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
+ import { useAtomValue } from "@effect/atom-react";
+ import {
+   type MouseEvent as ReactMouseEvent,
++  type ReactNode,
+   type SetStateAction,
+   use,
+   useEffect,
+@@ -132,6 +133,7 @@ import {
+   useRef,
+   useState,
+ } from "react";
++import { createPortal } from "react-dom";
+ import { BackgroundThreadContext } from "./chat/backgroundThread";
+ import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
+ import { useLocation, useNavigate } from "@tanstack/react-router";
+@@ -151,6 +153,8 @@ import {
  } from "@t3tools/client-runtime/state/runtime";
  import { AsyncResult } from "effect/reactivity";
  import { isElectron } from "../env";
@@ -400,7 +423,7 @@ index fbec562059..d99812d0bc 100644
  import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
  import { composerRequiresModifier } from "../composer-logic";
  import {
-@@ -284,6 +286,7 @@ import {
+@@ -284,6 +288,7 @@ import {
  import { useEnvironmentShellHasSnapshot } from "../state/shell";
  import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
  import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -408,17 +431,22 @@ index fbec562059..d99812d0bc 100644
  import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
  import {
    BranchRestoreConfirmHost,
-@@ -1790,6 +1793,9 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1790,6 +1795,14 @@ export default function ChatView(props: ChatViewProps) {
            providerSubagentModels,
            reportedModelSelection,
          );
 +  // PacedMind: a new thread picks its computer and its place under the composer, in place of T3's machine picker.
 +  const pacedMindPlaceBar =
 +    isPacedMind && routeKind === "draft" && draftId !== null && !draftThread?.promotedTo;
++  // PacedMind's phone: the thread's branch and how it runs go into the composer's menu (ChatComposer's phone menu,
++  // whose host this is while it's open); under the composer stays only where a new thread runs.
++  const [phoneMenuHost, setPhoneMenuHost] = useState<HTMLDivElement | null>(null);
++  const inPhoneMenu = (node: ReactNode) =>
++    isPacedMindPhone ? (phoneMenuHost ? createPortal(node, phoneMenuHost) : null) : node;
    const showComposerContextStrip =
      !embedded &&
      shouldShowComposerContextStrip({
-@@ -3335,7 +3341,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3335,7 +3348,7 @@ export default function ChatView(props: ChatViewProps) {
            state={deviceState}
          />
        )}
@@ -427,7 +455,7 @@ index fbec562059..d99812d0bc 100644
        <div
          className={cn(
            "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-@@ -3360,7 +3366,12 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3360,7 +3373,12 @@ export default function ChatView(props: ChatViewProps) {
                        "wco:pr-(--workspace-native-controls-inset)",
                    )
                  : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
@@ -441,7 +469,7 @@ index fbec562059..d99812d0bc 100644
              )}
            >
              {isElectron && rightPanelControlsAtRoot ? (
-@@ -3369,7 +3380,10 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3369,7 +3387,10 @@ export default function ChatView(props: ChatViewProps) {
                  className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
                />
              ) : null}
@@ -453,7 +481,7 @@ index fbec562059..d99812d0bc 100644
              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
              <ChatHeader
                activeThreadEnvironmentId={activeThread.environmentId}
-@@ -3577,11 +3591,15 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3577,11 +3598,15 @@ export default function ChatView(props: ChatViewProps) {
                              : undefined
                          }
                        >
@@ -474,7 +502,20 @@ index fbec562059..d99812d0bc 100644
                        </div>
                      </div>
                    ) : null}
-@@ -3730,6 +3748,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3596,7 +3621,11 @@ export default function ChatView(props: ChatViewProps) {
+                   >
+                     <ChildThreadApprovals threadRef={activeThreadRef} />
+                     <div className="relative">
+-                      <ComposerSurface.Shell contextRow={showComposerContextStrip}>
++                      <ComposerSurface.Shell
++                        contextRow={
++                          showComposerContextStrip && (!isPacedMindPhone || pacedMindPlaceBar)
++                        }
++                      >
+                         <ComposerSurface.Host
+                           inert={queuedRunEdit.isSaving}
+                           aria-busy={queuedRunEdit.isSaving}
+@@ -3730,6 +3759,7 @@ export default function ChatView(props: ChatViewProps) {
                                  getShortcutContext={getShortcutContextStable}
                                  terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                  gitCwd={gitCwd}
@@ -482,33 +523,164 @@ index fbec562059..d99812d0bc 100644
                                  pullRequestProjectId={
                                    supportsPullRequests ? (activeProject?.id ?? null) : null
                                  }
-@@ -3817,7 +3836,7 @@ export default function ChatView(props: ChatViewProps) {
-                                   {...(canCheckoutPullRequestIntoThread
-                                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
-                                     : {})}
+@@ -3743,6 +3773,7 @@ export default function ChatView(props: ChatViewProps) {
+                                 permissionsShownInStrip={
+                                   showComposerContextStrip && !isServerThread
+                                 }
++                                {...(isPacedMindPhone ? { onPhoneMenuHost: setPhoneMenuHost } : {})}
+                                 promptRef={promptRef}
+                                 composerImagesRef={composerImagesRef}
+                                 composerFilesRef={composerFilesRef}
+@@ -3789,64 +3820,93 @@ export default function ChatView(props: ChatViewProps) {
+                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
+                             className="relative z-0"
+                           >
+-                            {showComposerContextStrip && (
++                            {showComposerContextStrip && isPacedMindPhone && pacedMindPlaceBar ? (
++                              // The phone: under a new thread's composer only where it runs, the plan's area and
++                              // project; the rest of the strip is in the composer's menu.
+                               <div className="pointer-events-auto">
+-                                <BranchToolbar
+-                                  forceNewWorktree={multipleModelSelections !== null}
+-                                  ref={branchToolbarRef}
+-                                  environmentId={activeThread.environmentId}
+-                                  threadId={activeThread.id}
+-                                  projectId={activeThread.projectId}
+-                                  worktreePath={activeThread.worktreePath}
+-                                  isServerThread={isServerThread}
+-                                  showGitControls={isGitRepo}
+-                                  {...(routeKind === "draft" && draftId ? { draftId } : {})}
+-                                  onEnvModeChange={onEnvModeChangeStable}
+-                                  startFromOrigin={startFromOrigin}
+-                                  onStartFromOriginChange={onStartFromOriginChange}
+-                                  envMode={envMode}
+-                                  {...(canOverrideServerThreadEnvMode
+-                                    ? {
+-                                        activeThreadBranchOverride: activeThreadBranch,
+-                                        onActiveThreadBranchOverrideChange:
+-                                          setPendingServerThreadBranch,
+-                                      }
+-                                    : {})}
+-                                  envLocked={envLocked}
+-                                  onComposerFocusRequest={scheduleComposerFocusStable}
+-                                  {...(canCheckoutPullRequestIntoThread
+-                                    ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
+-                                    : {})}
 -                                  {...(canChangeEnvironment
-+                                  {...(canChangeEnvironment && !pacedMindPlaceBar
-                                     ? { onEnvironmentChange: onEnvironmentChangeStable }
-                                     : {})}
-                                   autoEnvironmentLabel={autoEnvironmentLabel}
-@@ -3829,7 +3848,16 @@ export default function ChatView(props: ChatViewProps) {
-                                       ? onAutoEnvironmentStable
-                                       : undefined
-                                   }
+-                                    ? { onEnvironmentChange: onEnvironmentChangeStable }
+-                                    : {})}
+-                                  autoEnvironmentLabel={autoEnvironmentLabel}
+-                                  onAutoEnvironment={
+-                                    draftId &&
+-                                    !envLocked &&
+-                                    canAutoBalanceEnvironments &&
+-                                    loadBalancingSettings.loadBalancingEnabled
+-                                      ? onAutoEnvironmentStable
+-                                      : undefined
+-                                  }
 -                                  availableEnvironments={logicalProjectEnvironments}
-+                                  {...(pacedMindPlaceBar
-+                                    ? {
-+                                        leading: (
-+                                          <PacedMindPlaceBar
-+                                            draftId={draftId}
-+                                            activeProjectRef={activeProjectRef}
-+                                          />
-+                                        ),
-+                                      }
-+                                    : { availableEnvironments: logicalProjectEnvironments })}
-                                   {...(isServerThread
-                                     ? {}
-                                     : {
+-                                  {...(isServerThread
+-                                    ? {}
+-                                    : {
+-                                        trailing: (
+-                                          <ComposerContextPermissions
+-                                            environmentId={environmentId}
+-                                            runtimeMode={runtimeMode}
+-                                            supportedRuntimeModes={
+-                                              activeProviderStatus?.supportedRuntimeModes
+-                                            }
+-                                            onRuntimeModeChange={handleRuntimeModeChangeStable}
+-                                          />
+-                                        ),
+-                                      })}
+-                                />
++                                <ComposerSurface.ContextStrip className="text-muted-foreground">
++                                  <PacedMindPlaceBar
++                                    draftId={draftId}
++                                    activeProjectRef={activeProjectRef}
++                                  />
++                                </ComposerSurface.ContextStrip>
+                               </div>
+-                            )}
++                            ) : null}
++                            {showComposerContextStrip &&
++                              (!isPacedMindPhone || isGitRepo) &&
++                              inPhoneMenu(
++                                <div className="pointer-events-auto">
++                                  <BranchToolbar
++                                    forceNewWorktree={multipleModelSelections !== null}
++                                    ref={branchToolbarRef}
++                                    environmentId={activeThread.environmentId}
++                                    threadId={activeThread.id}
++                                    projectId={activeThread.projectId}
++                                    worktreePath={activeThread.worktreePath}
++                                    isServerThread={isServerThread}
++                                    showGitControls={isGitRepo}
++                                    {...(routeKind === "draft" && draftId ? { draftId } : {})}
++                                    onEnvModeChange={onEnvModeChangeStable}
++                                    startFromOrigin={startFromOrigin}
++                                    onStartFromOriginChange={onStartFromOriginChange}
++                                    envMode={envMode}
++                                    {...(canOverrideServerThreadEnvMode
++                                      ? {
++                                          activeThreadBranchOverride: activeThreadBranch,
++                                          onActiveThreadBranchOverrideChange:
++                                            setPendingServerThreadBranch,
++                                        }
++                                      : {})}
++                                    envLocked={envLocked}
++                                    onComposerFocusRequest={scheduleComposerFocusStable}
++                                    {...(canCheckoutPullRequestIntoThread
++                                      ? {
++                                          onCheckoutPullRequestRequest: openPullRequestDialogStable,
++                                        }
++                                      : {})}
++                                    {...(canChangeEnvironment &&
++                                    !pacedMindPlaceBar &&
++                                    !isPacedMindPhone
++                                      ? { onEnvironmentChange: onEnvironmentChangeStable }
++                                      : {})}
++                                    autoEnvironmentLabel={autoEnvironmentLabel}
++                                    onAutoEnvironment={
++                                      draftId &&
++                                      !envLocked &&
++                                      canAutoBalanceEnvironments &&
++                                      loadBalancingSettings.loadBalancingEnabled
++                                        ? onAutoEnvironmentStable
++                                        : undefined
++                                    }
++                                    {...(isPacedMindPhone
++                                      ? {}
++                                      : pacedMindPlaceBar
++                                        ? {
++                                            leading: (
++                                              <PacedMindPlaceBar
++                                                draftId={draftId}
++                                                activeProjectRef={activeProjectRef}
++                                              />
++                                            ),
++                                          }
++                                        : { availableEnvironments: logicalProjectEnvironments })}
++                                    {...(isServerThread || isPacedMindPhone
++                                      ? {}
++                                      : {
++                                          trailing: (
++                                            <ComposerContextPermissions
++                                              environmentId={environmentId}
++                                              runtimeMode={runtimeMode}
++                                              supportedRuntimeModes={
++                                                activeProviderStatus?.supportedRuntimeModes
++                                              }
++                                              onRuntimeModeChange={handleRuntimeModeChangeStable}
++                                            />
++                                          ),
++                                        })}
++                                  />
++                                </div>,
++                              )}
+                           </div>
+                         </div>
+                       </ComposerSurface.Shell>
 diff --git a/apps/web/src/components/CommandPalette.logic.ts b/apps/web/src/components/CommandPalette.logic.ts
 index 2456ca357e..d7b5d02587 100644
 --- a/apps/web/src/components/CommandPalette.logic.ts
@@ -676,7 +848,7 @@ index d6977fc043..a4c7c2312a 100644
    <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>
 diff --git a/apps/web/src/components/PacedMindPhone.tsx b/apps/web/src/components/PacedMindPhone.tsx
 new file mode 100644
-index 0000000000..d5744fd002
+index 0000000000..66abb537a8
 --- /dev/null
 +++ b/apps/web/src/components/PacedMindPhone.tsx
 @@ -0,0 +1,20 @@
@@ -694,9 +866,9 @@ index 0000000000..d5744fd002
 +      type="button"
 +      aria-label="Threads"
 +      onClick={() => void navigate({ to: "/" })}
-+      className="-ml-1 flex size-10 shrink-0 items-center justify-center rounded-lg text-(--secondary-label) active:bg-(--sidebar-row-hover)"
++      className="-ml-1 flex size-11 shrink-0 items-center justify-center rounded-lg text-(--secondary-label) active:bg-(--sidebar-row-hover)"
 +    >
-+      <ChevronLeftIcon className="size-[22px]" strokeWidth={1.75} />
++      <ChevronLeftIcon className="size-5" strokeWidth={1.75} />
 +    </button>
 +  );
 +}
@@ -903,7 +1075,7 @@ index 8bedc8b2e7..6ccfb8ac2c 100644
    );
  }
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index be3144efb4..3a4eb85828 100644
+index be3144efb4..e60f09c290 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -48,6 +48,7 @@ import {
@@ -914,16 +1086,18 @@ index be3144efb4..3a4eb85828 100644
  import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
  import * as Schema from "effect/Schema";
  import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
-@@ -239,6 +240,8 @@ import { observeResize } from "~/lib/observeResize";
+@@ -239,7 +240,9 @@ import { observeResize } from "~/lib/observeResize";
  
  const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
  import { toastManager } from "../ui/toast";
+-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 +import { pacedmindTaskFile } from "./pacedmindTasks";
-+import { pacedmindFrame } from "~/pacedmind";
- import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
++import { isPacedMindPhone, pacedmindFrame } from "~/pacedmind";
++import { BuildingIcon, PlayIcon, PlusIcon, ReplyIcon } from "lucide-react";
  import { useNavigate } from "@tanstack/react-router";
  import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-@@ -424,6 +427,8 @@ export interface ChatComposerProps {
+ import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
+@@ -424,12 +427,19 @@ export interface ChatComposerProps {
    getShortcutContext: (eventTarget: EventTarget | null) => ShortcutMatchContext;
    terminalOpen: boolean;
    gitCwd: string | null;
@@ -932,7 +1106,18 @@ index be3144efb4..3a4eb85828 100644
    pullRequestProjectId: ProjectId | null;
    pullRequestRepository: string | null;
    threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
-@@ -538,6 +543,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   onComposerOverlayHeightChange: (height: number) => void;
+   /** The new-thread strip names the permissions, so the controls row hides its chip. */
+   permissionsShownInStrip: boolean;
++  /**
++   * PacedMind's phone: where the thread view puts its own controls for the thread (its branch, how it runs) inside the
++   * composer's menu, while the menu is open.
++   */
++  onPhoneMenuHost?: (host: HTMLDivElement | null) => void;
+ 
+   promptRef: React.RefObject<string>;
+   composerImagesRef: React.RefObject<ComposerImageAttachment[]>;
+@@ -538,6 +548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      getShortcutContext,
      terminalOpen,
      gitCwd,
@@ -940,7 +1125,32 @@ index be3144efb4..3a4eb85828 100644
      pullRequestProjectId,
      pullRequestRepository,
      threadPullRequests,
-@@ -1141,6 +1147,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1018,12 +1029,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+   const hasMultilinePrompt = prompt.includes("\n") || hasWrappedPrompt;
+   // A pending question stays expanded: its card moves into the banner dock,
+   // so collapsing would leave the surface empty and squashed beneath it.
++  // PacedMind's phone keeps one composer, its controls in its own menu (phoneMenuOpen), never T3's two-row collapse.
+   const isComposerCollapsedMobile =
++    !isPacedMindPhone &&
+     isMobileViewport &&
+     !forceExpandedOnMobile &&
+     !isComposerFocused &&
+     !hasMultilinePrompt &&
+     pendingUserInputs.length === 0;
++  // PacedMind's phone: the composer's controls (model, permissions, attachments, the thread's branch) in one menu,
++  // closed behind a button docked to the input and opened on top of the input. Open for one thread's composer at a
++  // time: another thread, a second tap or sending closes it.
++  const [phoneMenuFor, setPhoneMenuFor] = useState<string | null>(null);
++  const phoneMenuOpen = isPacedMindPhone && phoneMenuFor === composerDraftTargetKey;
++  const phoneMenuId = useId();
++  // Where ChatView puts the branch and worktree pickers on the phone (inside the menu), called as the menu mounts.
++  const phoneMenuHostRef = useStableCallback((host: HTMLDivElement | null) =>
++    props.onPhoneMenuHost?.(host),
++  );
+ 
+   const composerEditorRef = useRef<ComposerPromptEditorHandle>(null);
+   const pasteAsTextShortcutUntilRef = useRef(0);
+@@ -1141,6 +1164,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      workspaceSkillsScanning,
      questionAttachmentTarget,
      modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
@@ -948,7 +1158,7 @@ index be3144efb4..3a4eb85828 100644
    });
  
    const composerMenuOpen = Boolean(composerTrigger);
-@@ -1986,6 +1993,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -1986,6 +2010,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        }
        return;
      }
@@ -974,7 +1184,101 @@ index be3144efb4..3a4eb85828 100644
      if (item.type === "pull-request") {
        if (
          trigger.kind !== "pull-request" ||
-@@ -3562,7 +3588,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2184,6 +2227,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     });
+     setComposerSubmissionError(submission.validationMessage);
+     if (!submission.didDispatch) return false;
++    setPhoneMenuFor(null);
+     onTypingGuardSend();
+     if (shouldBlurMobileComposerOnSubmit()) {
+       blurMobileComposerAfterSend();
+@@ -2459,10 +2503,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       handleRuntimeModeChange={handleRuntimeModeChange}
+       composerControlsCollapsed={composerControlsCollapsed}
+       effortDisplay={settings.effortDisplay}
+-      permissionsShownInStrip={props.permissionsShownInStrip}
++      // The phone's menu lists every control by name, its permissions too.
++      permissionsShownInStrip={isPacedMindPhone ? false : props.permissionsShownInStrip}
++      alwaysShowPermissions={isPacedMindPhone}
+       composerControlsHidden={composerControlsHidden}
+-      restingHiddenBlockCount={restingHiddenBlockCount}
+-      iconOnlyBlockCount={iconOnlyBlockCount}
++      restingHiddenBlockCount={isPacedMindPhone ? 0 : restingHiddenBlockCount}
++      iconOnlyBlockCount={isPacedMindPhone ? 0 : iconOnlyBlockCount}
+       showProviderUnavailable={showProviderUnavailable}
+       providerSetupInstanceId={providerSetupInstanceId}
+       onOpenProviderSetup={onOpenProviderSetup}
+@@ -3448,6 +3494,57 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+               composerProviderState.composerSurfaceClassName,
+             )}
+           >
++            {phoneMenuOpen ? (
++              // On top of the input, inside the same card: the controls by name, one row each, then the thread's own
++              // (its branch, how it runs) that the thread view puts in its host below.
++              <div
++                id={phoneMenuId}
++                data-phone-composer-menu=""
++                className="border-b border-border/60 p-1.5"
++                onKeyDown={(event) => {
++                  if (event.key !== "Escape") return;
++                  event.stopPropagation();
++                  setPhoneMenuFor(null);
++                }}
++              >
++                <div data-phone-composer-rows="" className="flex flex-col">
++                  {composerControls}
++                  {showComposerAttachAction ? (
++                    <ComposerAttachButton
++                      labeled
++                      addComposerAttachments={addComposerAttachments}
++                      focusComposer={focusComposer}
++                      onPicked={() => setPhoneMenuFor(null)}
++                    />
++                  ) : null}
++                </div>
++                <div
++                  ref={phoneMenuHostRef}
++                  className="mt-1 border-t border-border/60 pt-1 empty:hidden"
++                />
++              </div>
++            ) : null}
++            {isPacedMindPhone ? (
++              <button
++                type="button"
++                data-phone-composer-toggle=""
++                aria-expanded={phoneMenuOpen}
++                aria-controls={phoneMenuOpen ? phoneMenuId : undefined}
++                aria-label={phoneMenuOpen ? "Close the menu" : "Model, permissions, files"}
++                // Keeps the keyboard where it is: open, the menu sits over the input above it.
++                onPointerDown={(event) => event.preventDefault()}
++                onClick={() => setPhoneMenuFor(phoneMenuOpen ? null : composerDraftTargetKey)}
++                className="m-1 me-0 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-expanded:bg-accent aria-expanded:text-foreground"
++              >
++                <PlusIcon
++                  aria-hidden="true"
++                  className={cn(
++                    "size-5 transition-transform duration-200 motion-reduce:transition-none",
++                    phoneMenuOpen && "rotate-45",
++                  )}
++                />
++              </button>
++            ) : null}
+             {showCollapsedMobilePromptRow ? (
+               <div className="flex items-center justify-between gap-2 px-3 py-2">
+                 <button
+@@ -3534,8 +3631,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+               }}
+               data-chat-composer-body="true"
+               className={cn(
+-                "relative px-4 pb-2",
+-                "pt-3.5 sm:pt-4",
++                "relative",
++                // One 26px line between 13px paddings: as high as the 44px buttons beside it with their 4px margins.
++                isPacedMindPhone ? "px-2 py-3.25" : "px-4 pb-2 pt-3.5 sm:pt-4",
+                 isComposerCollapsedMobile && "hidden",
+               )}
+             >
+@@ -3562,7 +3660,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                  {composerSuggestionsVisible && composerMenuItems.length === 0
                    ? isComposerMenuLoading
                      ? composerTriggerKind === "pull-request"
@@ -985,8 +1289,57 @@ index be3144efb4..3a4eb85828 100644
                        : composerTriggerKind === "skill" || composerTriggerKind === "slash-command"
                          ? "Searching workspace skills..."
                          : "Searching workspace files..."
+@@ -3718,14 +3818,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+               <div
+                 data-chat-composer-footer="true"
+                 className={cn(
+-                  "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
++                  "flex min-w-0 flex-nowrap items-center overflow-visible",
++                  isPacedMindPhone ? "p-1 ps-0" : "px-2 pb-2",
+                   pendingUserInputs.length > 0 && "pt-2",
+                   showMobilePendingAnswerActions &&
+                     speechInput.state.phase === "idle" &&
+                     "hidden sm:flex",
+                 )}
+               >
+-                {composerAttachButton && !dictationTakesFooter ? (
++                {composerAttachButton && !dictationTakesFooter && !isPacedMindPhone ? (
+                   <div className="me-2">{composerAttachButton}</div>
+                 ) : null}
+                 <div
+@@ -3736,17 +3837,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                   }
+                   className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                 >
+-                  <div
+-                    ref={attachExpandedComposerControls}
+-                    data-chat-composer-controls="footer"
+-                    data-chat-composer-footer-controls="true"
+-                    className={cn(
+-                      "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
+-                      dictationTakesFooter && "hidden",
+-                    )}
+-                  >
+-                    {composerControls}
+-                  </div>
++                  {isPacedMindPhone ? null : (
++                    <div
++                      ref={attachExpandedComposerControls}
++                      data-chat-composer-controls="footer"
++                      data-chat-composer-footer-controls="true"
++                      className={cn(
++                        "relative flex min-w-0 flex-1 items-center justify-end gap-0.5",
++                        dictationTakesFooter && "hidden",
++                      )}
++                    >
++                      {composerControls}
++                    </div>
++                  )}
+                   <ComposerFooterPrimaryActions
+                     // Stop state belongs to one thread; the composer stays mounted across threads.
+                     key={`${environmentId}:${activeThreadId ?? "new"}`}
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
-index 22e02b228a..87058d648a 100644
+index 22e02b228a..3ddc0c2ab0 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
 +++ b/apps/web/src/components/chat/ChatHeader.tsx
 @@ -43,6 +43,8 @@ import { cn } from "~/lib/utils";
@@ -1099,7 +1452,7 @@ index 22e02b228a..87058d648a 100644
                <Tooltip>
                  <TooltipTrigger
                    render={
-@@ -318,12 +341,23 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -318,12 +341,25 @@ export const ChatHeader = memo(function ChatHeader({
                  <TooltipPopup side="top">{parentThreadLink.title}</TooltipPopup>
                </Tooltip>
              </WorkspaceBreadcrumbItem>
@@ -1121,12 +1474,14 @@ index 22e02b228a..87058d648a 100644
 +                "font-semibold text-(--pacedmind-strong)",
 +                renamingTitle === null && "flex-initial shrink",
 +              ),
++            // The phone: the body size, medium, as its other screens title a page in their header row.
++            isPacedMindPhone && "text-base font-medium",
 +          )}
 +        >
            {renamingTitle !== null ? (
              <input
                autoFocus
-@@ -397,6 +431,7 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -397,6 +433,7 @@ export const ChatHeader = memo(function ChatHeader({
              </Tooltip>
            ) : null}
          </WorkspaceBreadcrumbItem>
@@ -1134,6 +1489,88 @@ index 22e02b228a..87058d648a 100644
        </WorkspaceBreadcrumb>
        {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
      </div>
+diff --git a/apps/web/src/components/chat/ComposerAttachmentStrip.tsx b/apps/web/src/components/chat/ComposerAttachmentStrip.tsx
+index ca98b4d2f6..3e2820d2c8 100644
+--- a/apps/web/src/components/chat/ComposerAttachmentStrip.tsx
++++ b/apps/web/src/components/chat/ComposerAttachmentStrip.tsx
+@@ -33,6 +33,7 @@ import { AttachmentImage } from "../media/AttachmentImage";
+ import { Button } from "../ui/button";
+ import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { ComposerControl } from "./ComposerControl";
+ import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
+ import { composerFloatingLayerProps } from "./composerEventScope";
+ import type { PreparingComposerImage } from "./preparingComposerImages";
+@@ -702,29 +703,53 @@ export function ComposerQueuedAttachmentRow({
+ export function ComposerAttachButton({
+   addComposerAttachments,
+   focusComposer,
++  labeled = false,
++  onPicked,
+ }: {
+   readonly addComposerAttachments: (files: File[]) => Promise<boolean>;
+   readonly focusComposer: () => void;
++  /** PacedMind's phone: a row of its composer's menu, named, in place of the paperclip alone. */
++  readonly labeled?: boolean;
++  readonly onPicked?: () => void;
+ }) {
+   const inputRef = useRef<HTMLInputElement>(null);
++  const input = (
++    <input
++      ref={inputRef}
++      type="file"
++      multiple
++      className="hidden"
++      onChange={(event) => {
++        const files = Array.from(event.currentTarget.files ?? []);
++        event.currentTarget.value = "";
++        onPicked?.();
++        // Inserting a chip refocuses the editor after the draft renders;
++        // focusing synchronously here would report the editor's stale text
++        // over the prompt that was just written.
++        void addComposerAttachments(files).then((inserted) => {
++          if (!inserted) focusComposer();
++        });
++      }}
++    />
++  );
++  if (labeled) {
++    return (
++      <>
++        {input}
++        <ComposerControl
++          type="button"
++          onPointerDown={(event) => event.preventDefault()}
++          onClick={() => inputRef.current?.click()}
++        >
++          <PaperclipIcon aria-hidden="true" />
++          <span data-composer-control-label>Attach files</span>
++        </ComposerControl>
++      </>
++    );
++  }
+   return (
+     <>
+-      <input
+-        ref={inputRef}
+-        type="file"
+-        multiple
+-        className="hidden"
+-        onChange={(event) => {
+-          const files = Array.from(event.currentTarget.files ?? []);
+-          event.currentTarget.value = "";
+-          // Inserting a chip refocuses the editor after the draft renders;
+-          // focusing synchronously here would report the editor's stale text
+-          // over the prompt that was just written.
+-          void addComposerAttachments(files).then((inserted) => {
+-            if (!inserted) focusComposer();
+-          });
+-        }}
+-      />
++      {input}
+       <Tooltip>
+         <TooltipTrigger
+           render={
 diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
 index 7d1bbd6121..5599e3dd4e 100644
 --- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
@@ -1214,6 +1651,29 @@ index 7d1bbd6121..5599e3dd4e 100644
    "slash-command": "Commands",
    skill: "Skills",
  };
+diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
+index 302330f291..eea7715ccc 100644
+--- a/apps/web/src/components/chat/ComposerControlsBar.tsx
++++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
+@@ -56,6 +56,8 @@ export function ComposerControlsBar(props: {
+   effortDisplay: EffortDisplay;
+   /** The strip under a new thread names the permissions, so the row does not repeat them. */
+   permissionsShownInStrip: boolean;
++  /** PacedMind's phone: its composer menu names the permissions even while they're the default. */
++  alwaysShowPermissions?: boolean;
+   compatibleRuntimeMode: RuntimeMode;
+   defaultRuntimeMode: RuntimeMode | undefined;
+   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+@@ -140,7 +142,8 @@ export function ComposerControlsBar(props: {
+     overflowShowsPermissions,
+     pickerOwnsModeShortcut,
+   } = resolveComposerControlsOwnership({
+-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
++    matchesDefault:
++      !props.alwaysShowPermissions && (accessMatchesDefault || props.permissionsShownInStrip),
+     collapsed: composerControlsCollapsed,
+     measuredHiddenBlockCount,
+   });
 diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
 index e7e3253d2c..d2bfb3e96a 100644
 --- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
@@ -2081,10 +2541,10 @@ index 0000000000..7f482ed824
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..1ecd9d18c9
+index 0000000000..d23e5767e2
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,849 @@
+@@ -0,0 +1,1005 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -2154,6 +2614,7 @@ index 0000000000..1ecd9d18c9
 +  useMachines,
 +  useStartInArea,
 +  type PlanArea,
++  type PlanLink,
 +  type Places,
 +  type Target,
 +} from "./PacedMindNewThread";
@@ -2163,7 +2624,13 @@ index 0000000000..1ecd9d18c9
 +/** The headline over a new thread's composer. */
 +export function PacedMindDraftHeadline() {
 +  return (
-+    <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
++    <h1
++      className={cn(
++        "w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl",
++        // The phone's titles are light, as its own app's pages are.
++        isPacedMindPhone && "font-light",
++      )}
++    >
 +      What should we work on?
 +    </h1>
 +  );
@@ -2309,23 +2776,144 @@ index 0000000000..1ecd9d18c9
 +type PhonePlace = {
 +  value: string;
 +  label: string;
++  /** The area's name, searched with the label. */
++  areaName: string;
 +  area: PlanArea | null;
++  /** Under its area, indented. */
++  nested: boolean;
++  kind: "area" | "project" | "folder" | "none";
++  /** Its folder on this computer, when it has one. */
 +  folder: string | null;
++  /** A folder of the plan: its T3 project here, made the first time it's picked. */
++  target: Target | null;
++  /** A folder Execute already has here. */
 +  project: EnvironmentProject | null;
++  disabled: boolean;
 +};
 +
 +/**
-+ * On PacedMind's phone app the thread runs on the computer the phone is paired with, in a folder its Execute already
-+ * has: the place is one of those (named by the plan's area and project when linked), or no folder. Linking a new
-+ * folder, other computers and Add a computer stay in PacedMind's window, which has the plan and the folder dialog.
++ * The places on the phone's computer, from the plan: each area (its folder here) with its projects (theirs), then the
++ * folders Execute has here outside the areas, then no folder. An area or project without a folder on this computer is
++ * listed, but its folder is chosen in PacedMind's window, which has the folder dialog.
 + */
-+function PhonePlaceBar(props: { draftId: DraftId | null; activeProjectRef: ScopedProjectRef | null }) {
++function phonePlaces(input: {
++  areas: ReadonlyArray<PlanArea>;
++  links: ReadonlyArray<PlanLink>;
++  projects: ReadonlyArray<EnvironmentProject>;
++  primary: EnvironmentId;
++  areaOf: (project: EnvironmentProject) => PlanArea | null;
++  scratch: boolean;
++}): PhonePlace[] {
++  const { primary } = input;
++  const here = input.projects.filter((p) => p.environmentId === primary);
++  const byFolder = new Map(here.map((p) => [folderKey(p.workspaceRoot ?? ""), p]));
++  const shown = new Set<string>();
++  const places: PhonePlace[] = [];
++  const own = (folder: string | null) => (folder && !isOwnFolder(folder) ? folder : null);
++  const place = (
++    row: Omit<PhonePlace, "project" | "target" | "disabled"> & { planProjectId: string | null },
++  ) => {
++    const { planProjectId, ...rest } = row;
++    const project = row.folder ? (byFolder.get(folderKey(row.folder)) ?? null) : null;
++    if (row.folder) shown.add(folderKey(row.folder));
++    places.push({
++      ...rest,
++      project,
++      target: row.folder ? { environmentId: primary, folder: row.folder, planProjectId } : null,
++      disabled: row.folder === null,
++    });
++  };
++  for (const area of input.areas) {
++    place({
++      value: `area:${area.id}`,
++      label: area.name,
++      areaName: area.name,
++      area,
++      nested: false,
++      kind: "area",
++      folder: own(area.workspace),
++      planProjectId: null,
++    });
++    for (const p of area.projects) {
++      place({
++        value: `project:${area.id}:${p.id}`,
++        label: p.name,
++        areaName: area.name,
++        area,
++        nested: true,
++        kind: "project",
++        folder: own(p.folder),
++        planProjectId: p.id,
++      });
++    }
++    // Other folders Execute has for the area here (used for it before, or inside its folder).
++    for (const project of here) {
++      const folder = own(project.workspaceRoot ?? null);
++      if (!folder || shown.has(folderKey(folder)) || input.areaOf(project)?.id !== area.id)
++        continue;
++      const link = input.links.find(
++        (l) => l.environmentId === project.environmentId && l.projectId === project.id,
++      );
++      place({
++        value: `folder:${project.id}`,
++        label: area.projects.find((p) => p.id === link?.planProjectId)?.name ?? project.title,
++        areaName: area.name,
++        area,
++        nested: true,
++        kind: "folder",
++        folder,
++        planProjectId: link?.planProjectId ?? null,
++      });
++    }
++  }
++  for (const project of here) {
++    const folder = own(project.workspaceRoot ?? null);
++    if (!folder || shown.has(folderKey(folder))) continue;
++    place({
++      value: `folder:${project.id}`,
++      label: project.title,
++      areaName: "",
++      area: null,
++      nested: false,
++      kind: "folder",
++      folder,
++      planProjectId: null,
++    });
++  }
++  if (input.scratch) {
++    places.push({
++      value: "none",
++      label: "No folder",
++      areaName: "",
++      area: null,
++      nested: false,
++      kind: "none",
++      folder: null,
++      target: null,
++      project: null,
++      disabled: false,
++    });
++  }
++  return places;
++}
++
++/**
++ * On PacedMind's phone app the thread runs on the computer the phone is paired with: in one of the plan's areas or
++ * projects that has its folder there (Execute makes that folder its project the first time), in another folder its
++ * Execute has, or in no folder. Choosing a folder for an area or a project, other computers and Add a computer stay in
++ * PacedMind's window, which has the folder dialog.
++ */
++function PhonePlaceBar(props: {
++  draftId: DraftId | null;
++  activeProjectRef: ScopedProjectRef | null;
++}) {
 +  const { draftId, activeProjectRef } = props;
-+  const { plan } = usePlan();
++  const { plan, reload } = usePlan();
 +  const projects = useProjects();
 +  const primary = usePrimaryEnvironmentId();
 +  const { scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
 +  const moveDraft = useMoveDraft(draftId, activeProjectRef);
++  const { start, busy } = useStartInArea(null, reload);
 +  const [open, setOpen] = useState(false);
 +  const [moving, setMoving] = useState(false);
 +  const [query, setQuery] = useState("");
@@ -2334,31 +2922,22 @@ index 0000000000..1ecd9d18c9
 +  const isScratch = (p: EnvironmentProject) =>
 +    isScratchProject(p, scratchWorkspaceRootFor(p.environmentId));
 +
-+  const named = (p: EnvironmentProject): PhonePlace => {
-+    const area = areaOf(p);
-+    const link = plan?.links.find((l) => l.environmentId === p.environmentId && l.projectId === p.id);
-+    const planProject = area?.projects.find((x) => x.id === link?.planProjectId) ?? null;
-+    return {
-+      value: p.id,
-+      label: area ? (planProject ? `${area.name} / ${planProject.name}` : area.name) : p.title,
-+      area,
-+      folder: p.workspaceRoot ?? null,
-+      project: p,
-+    };
-+  };
-+  const places: PhonePlace[] = projects
-+    .filter((p) => p.environmentId === primary && p.archivedAt == null && !isScratch(p))
-+    .map(named)
-+    .sort(
-+      (a, b) =>
-+        Number(b.area !== null) - Number(a.area !== null) || a.label.localeCompare(b.label),
-+    );
-+  if (primary !== null && scratchWorkspaceRootFor(primary) !== null) {
-+    places.push({ value: "none", label: "No folder", area: null, folder: null, project: null });
-+  }
++  const places =
++    primary === null
++      ? []
++      : phonePlaces({
++          areas: plan?.areas ?? [],
++          links: plan?.links ?? [],
++          projects: projects.filter((p) => p.archivedAt == null && !isScratch(p)),
++          primary,
++          areaOf,
++          scratch: scratchWorkspaceRootFor(primary) !== null,
++        });
 +  const search = query.trim();
 +  const shown = search
-+    ? places.filter((p) => filter.contains(p, search, (c) => `${c.label} ${c.folder ?? ""}`))
++    ? places.filter((p) =>
++        filter.contains(p, search, (c) => `${c.areaName} ${c.label} ${c.folder ?? ""}`),
++      )
 +    : places;
 +  const active =
 +    activeProjectRef === null
@@ -2368,29 +2947,47 @@ index 0000000000..1ecd9d18c9
 +            p.environmentId === activeProjectRef.environmentId &&
 +            p.id === activeProjectRef.projectId,
 +        ) ?? null);
-+  const current = active
-+    ? isScratch(active)
-+      ? (places.find((p) => p.value === "none") ?? null)
-+      : (places.find((p) => p.value === active.id) ?? null)
-+    : null;
++  const activeFolder = active?.workspaceRoot ? folderKey(active.workspaceRoot) : null;
++  const current = !active
++    ? null
++    : isScratch(active)
++      ? (places.find((p) => p.kind === "none") ?? null)
++      : (places.find((p) => p.project?.id === active.id) ??
++        places.find((p) => p.folder !== null && folderKey(p.folder) === activeFolder) ??
++        null);
++  const currentLabel =
++    current === null
++      ? (active?.title ?? "Choose where")
++      : current.area && current.kind !== "area"
++        ? `${current.area.name} / ${current.label}`
++        : current.label;
 +
 +  const pick = async (place: PhonePlace) => {
 +    setOpen(false);
-+    setMoving(true);
-+    try {
-+      if (place.project) {
++    if (place.disabled) return;
++    if (place.project) {
++      setMoving(true);
++      try {
 +        await moveDraft(scopeProjectRef(place.project.environmentId, place.project.id));
-+      } else if (primary !== null) {
++      } finally {
++        setMoving(false);
++      }
++    } else if (place.target) {
++      await start(place.target, place.area, moveDraft);
++    } else if (place.kind === "none" && primary !== null) {
++      setMoving(true);
++      try {
 +        const scratch = await openScratchProject(primary);
 +        if (scratch) await moveDraft(scopeProjectRef(scratch.environmentId, scratch.id));
++      } finally {
++        setMoving(false);
 +      }
-+    } finally {
-+      setMoving(false);
 +    }
 +  };
 +
++  const working = busy || moving;
 +  return (
-+    <div className="flex min-w-0 items-center gap-0.5" data-pacedmind-place-bar>
++    <div className="flex min-w-0 items-center" data-pacedmind-place-bar>
 +      <Combobox
 +        items={places}
 +        filteredItems={shown}
@@ -2408,11 +3005,10 @@ index 0000000000..1ecd9d18c9
 +        }}
 +      >
 +        <ComboboxTrigger
-+          disabled={moving}
++          disabled={working}
 +          render={
 +            <ComposerControl
-+              size="xs"
-+              className="min-w-0 max-w-[16rem]"
++              className="h-11 min-w-0 max-w-full gap-2.5 px-3 font-normal text-[15px] text-foreground/85"
 +              aria-label="Where it runs"
 +              data-composer-context-control
 +            />
@@ -2420,55 +3016,68 @@ index 0000000000..1ecd9d18c9
 +        >
 +          {current?.area ? (
 +            <AreaMark area={current.area} />
-+          ) : current?.value === "none" ? (
-+            <MessageSquareDashedIcon className="size-3 shrink-0" />
++          ) : current?.kind === "none" ? (
++            <MessageSquareDashedIcon className="size-[18px]! shrink-0" />
 +          ) : (
-+            <FolderIcon className="size-3 shrink-0" />
++            <FolderIcon className="size-[18px]! shrink-0" />
 +          )}
-+          <span className="min-w-0 truncate">
-+            {moving ? "Moving…" : (current?.label ?? "Choose where")}
-+          </span>
-+          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
++          <span className="min-w-0 truncate">{working ? "Moving…" : currentLabel}</span>
++          <ChevronDownIcon className="size-4! shrink-0 opacity-70" />
 +        </ComboboxTrigger>
 +        <ComboboxPopup
 +          align="start"
-+          className="w-[min(22rem,calc(100vw-1.5rem))] overflow-hidden"
++          className="w-[min(24rem,calc(100vw-1.5rem))] overflow-hidden"
 +          {...composerFloatingLayerProps}
 +        >
 +          <ComboboxSearchInput
-+            aria-label="Search areas and folders"
-+            placeholder="Search areas and folders…"
++            aria-label="Search areas and projects"
++            placeholder="Search areas and projects…"
 +            value={query}
 +            onChange={(event) => setQuery(event.target.value)}
 +          />
 +          <ComboboxEmpty>Nothing matches.</ComboboxEmpty>
-+          <ComboboxList className="max-h-80">
++          <ComboboxList className="max-h-[min(26rem,60dvh)]">
 +            {(item: PhonePlace) => (
 +              <ComboboxItem
 +                key={item.value}
 +                hideIndicator
 +                value={item}
-+                className={cn("min-h-11", item.value === "none" && "mt-1")}
++                disabled={item.disabled}
++                className={cn("min-h-11", item.kind === "none" && "mt-1")}
 +              >
-+                {item.area ? (
-+                  <AreaMark area={item.area} />
-+                ) : item.value === "none" ? (
-+                  <MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />
-+                ) : (
-+                  <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
-+                )}
-+                <span className="flex min-w-0 flex-1 flex-col">
-+                  <span className="truncate text-sm">{item.label}</span>
-+                  {item.folder ? (
-+                    <FolderPath
-+                      folder={item.folder}
-+                      className="text-[11px] leading-4 text-muted-foreground"
-+                    />
++                <span
++                  className={cn(
++                    "flex min-w-0 flex-1 items-center gap-3 py-1.5",
++                    item.nested && !search && "ps-8",
++                  )}
++                >
++                  <PhonePlaceIcon place={item} />
++                  <span className="flex min-w-0 flex-1 flex-col">
++                    <span
++                      className={cn(
++                        "truncate text-[15px] leading-5",
++                        item.kind === "area" && "font-medium",
++                      )}
++                    >
++                      {search && item.nested && item.area
++                        ? `${item.area.name} / ${item.label}`
++                        : item.label}
++                    </span>
++                    {item.folder ? (
++                      <FolderPath
++                        folder={item.folder}
++                        className="text-[13px] leading-4.5 text-muted-foreground"
++                      />
++                    ) : item.disabled ? (
++                      <span className="truncate text-[13px] leading-4.5 text-muted-foreground">
++                        No folder on this computer
++                      </span>
++                    ) : null}
++                  </span>
++                  {current?.value === item.value ? (
++                    <CheckIcon className="size-4 shrink-0 text-foreground" />
 +                  ) : null}
 +                </span>
-+                {current?.value === item.value ? (
-+                  <CheckIcon className="size-3.5 shrink-0 text-foreground" />
-+                ) : null}
 +              </ComboboxItem>
 +            )}
 +          </ComboboxList>
@@ -2476,6 +3085,13 @@ index 0000000000..1ecd9d18c9
 +      </Combobox>
 +    </div>
 +  );
++}
++
++function PhonePlaceIcon({ place }: { place: PhonePlace }): ReactNode {
++  if (place.kind === "area" && place.area) return <AreaMark area={place.area} />;
++  const className = "size-[18px] shrink-0 text-muted-foreground";
++  if (place.kind === "none") return <MessageSquareDashedIcon className={className} />;
++  return <FolderIcon className={className} />;
 +}
 +
 +function WindowPlaceBar(props: {
@@ -3150,10 +3766,10 @@ index 0000000000..8faea99d31
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindNewThread.tsx b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
 new file mode 100644
-index 0000000000..01749c83e0
+index 0000000000..781266f92a
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindNewThread.tsx
-@@ -0,0 +1,1408 @@
+@@ -0,0 +1,1411 @@
 +// PacedMind: starting a thread in an area. An area has one folder, on one of your computers (its computer, Area.deviceId,
 +// and its workspace there), which you choose the first time: then "+" starts there at once, and its chevron lists the
 +// area's projects (each in its own folder, usually one inside the area's, picked from its subfolders), a folder for one
@@ -3197,6 +3813,7 @@ index 0000000000..01749c83e0
 +  type AccountComputer,
 +} from "./PacedMindAccountComputers";
 +import { pickFolderForArea } from "./pacedmindAreaIntent";
++import { isPacedMindPhone } from "../../pacedmind";
 +
 +/** An area as /api/execute/plan gives it (ExecArea in PacedMind's src/lib/execute.ts). */
 +export interface PlanArea {
@@ -3512,7 +4129,9 @@ index 0000000000..01749c83e0
 +    }
 +    const ref = scopeProjectRef(target.environmentId, projectId);
 +    await waitForProject(ref);
-+    if (inArea) {
++    // The phone has no PacedMind to link with (the share port serves the plan, never its links): there the area finds
++    // the folder by its path, which comes from the plan.
++    if (inArea && !isPacedMindPhone) {
 +      const save = target.keep ? { folder: target.folder, deviceId: target.keep.deviceId } : null;
 +      const { asked } = await linkToArea(
 +        ref,
@@ -4564,10 +5183,10 @@ index 0000000000..01749c83e0
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..aa375c45c0
+index 0000000000..dd4b36f28e
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,784 @@
+@@ -0,0 +1,816 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
@@ -4779,7 +5398,10 @@ index 0000000000..aa375c45c0
 +          if (event.key === "Escape") finish(null);
 +        }}
 +        onBlur={(event) => finish(event.currentTarget.value)}
-+        className="h-[30px] w-full rounded-md border border-sidebar-border bg-transparent px-2 text-[13px] text-sidebar-foreground outline-none focus:border-ring"
++        className={cn(
++          "h-[30px] w-full rounded-md border border-sidebar-border bg-transparent px-2 text-[13px] text-sidebar-foreground outline-none focus:border-ring",
++          isPacedMindPhone && "h-11 rounded-lg px-3 text-base",
++        )}
 +      />
 +    );
 +  }
@@ -4827,7 +5449,13 @@ index 0000000000..aa375c45c0
 +        )}
 +      >
 +        {thread.pinnedAt != null ? (
-+          <PinIcon aria-label="Pinned" className="size-3 shrink-0 text-sidebar-muted-foreground" />
++          <PinIcon
++            aria-label="Pinned"
++            className={cn(
++              "size-3 shrink-0 text-sidebar-muted-foreground",
++              isPacedMindPhone && "size-3.5",
++            )}
++          />
 +        ) : null}
 +        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
 +        {remote ? (
@@ -4851,7 +5479,7 @@ index 0000000000..aa375c45c0
 +        <div
 +          className={cn(
 +            "absolute top-[5px] right-1 flex items-center",
-+            isPacedMindPhone && "top-3",
++            isPacedMindPhone && "top-0 h-11",
 +          )}
 +        >
 +          <button
@@ -4860,12 +5488,15 @@ index 0000000000..aa375c45c0
 +            aria-label={`${kids.open ? "Hide" : "Show"} ${kidsLabel}`}
 +            title={kidsLabel}
 +            onClick={kids.toggle}
-+            className="flex h-5 w-5 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++            className={cn(
++              "flex h-5 w-5 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++              isPacedMindPhone && "h-11 w-8",
++            )}
 +          >
 +            {kids.open ? (
-+              <ChevronDownIcon className="size-3" />
++              <ChevronDownIcon className={isPacedMindPhone ? "size-4" : "size-3"} />
 +            ) : (
-+              <ChevronRightIcon className="size-3" />
++              <ChevronRightIcon className={isPacedMindPhone ? "size-4" : "size-3"} />
 +            )}
 +          </button>
 +          <span className="relative">
@@ -4874,6 +5505,7 @@ index 0000000000..aa375c45c0
 +              title={kidsLabel}
 +              className={cn(
 +                KIDS_COUNT,
++                isPacedMindPhone && "text-[13px]",
 +                "text-sidebar-muted-foreground transition-opacity duration-150 group-hover/thread:opacity-0 group-has-[[data-thread-more]:focus-visible]/thread:opacity-0 motion-reduce:transition-none",
 +              )}
 +            >
@@ -4982,8 +5614,7 @@ index 0000000000..aa375c45c0
 +        const group = area ? byArea.get(`area:${area.id}`) : undefined;
 +        if (!area || !group) continue;
 +        const atWorkspace =
-+          !!area.workspace &&
-+          folderKey(project.workspaceRoot ?? "") === folderKey(area.workspace);
++          !!area.workspace && folderKey(project.workspaceRoot ?? "") === folderKey(area.workspace);
 +        if (!group.home || atWorkspace) group.home = project;
 +      }
 +    }
@@ -5020,7 +5651,9 @@ index 0000000000..aa375c45c0
 +    const areaGroups = [...byArea.values()];
 +    // While searching, only the groups with a match; on a phone, only areas with threads.
 +    return [
-+      ...(words.length || isPacedMindPhone ? areaGroups.filter((g) => g.threads.length) : areaGroups),
++      ...(words.length || isPacedMindPhone
++        ? areaGroups.filter((g) => g.threads.length)
++        : areaGroups),
 +      ...others.values(),
 +    ];
 +    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- isScratch and machineLabel follow projects and environments.
@@ -5177,7 +5810,14 @@ index 0000000000..aa375c45c0
 +          role="presentation"
 +        >
 +          {areas === null && threads.length === 0 ? null : groups.length === 0 ? (
-+            <p className="px-2 py-1 text-[12px] text-sidebar-muted-foreground">No threads yet.</p>
++            <p
++              className={cn(
++                "px-2 py-1 text-[12px] text-sidebar-muted-foreground",
++                isPacedMindPhone && "px-2 py-3 text-[15px]",
++              )}
++            >
++              No threads yet.
++            </p>
 +          ) : (
 +            groups.map((group) => {
 +              const shut = !query && collapsed[group.key];
@@ -5188,7 +5828,7 @@ index 0000000000..aa375c45c0
 +                  <div
 +                    className={cn(
 +                      "group/area flex h-[30px] items-center",
-+                      isPacedMindPhone && "h-10",
++                      isPacedMindPhone && "h-11",
 +                    )}
 +                  >
 +                    <button
@@ -5196,12 +5836,15 @@ index 0000000000..aa375c45c0
 +                      aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
 +                      aria-expanded={!shut}
 +                      onClick={() => toggleCollapsed(group.key)}
-+                      className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++                      className={cn(
++                        "flex h-6 w-5 shrink-0 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++                        isPacedMindPhone && "h-11 w-7",
++                      )}
 +                    >
 +                      {shut ? (
-+                        <ChevronRightIcon className="size-3" />
++                        <ChevronRightIcon className={isPacedMindPhone ? "size-4" : "size-3"} />
 +                      ) : (
-+                        <ChevronDownIcon className="size-3" />
++                        <ChevronDownIcon className={isPacedMindPhone ? "size-4" : "size-3"} />
 +                      )}
 +                    </button>
 +                    <button
@@ -5209,15 +5852,23 @@ index 0000000000..aa375c45c0
 +                      onClick={() => toggleCollapsed(group.key)}
 +                      className={cn(
 +                        "flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-[12px] font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover",
-+                        isPacedMindPhone && "h-10 gap-2.5 text-[14px]",
++                        isPacedMindPhone && "h-11 gap-3 px-1.5 text-[15px]",
 +                      )}
 +                    >
 +                      {group.area ? (
 +                        <AreaMark area={group.area} />
 +                      ) : group.project ? (
-+                        <ProjectFavicon project={group.project} className="size-4 shrink-0" />
++                        <ProjectFavicon
++                          project={group.project}
++                          className={cn("size-4 shrink-0", isPacedMindPhone && "size-[18px]")}
++                        />
 +                      ) : (
-+                        <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
++                        <FolderIcon
++                          className={cn(
++                            "size-4 shrink-0 text-sidebar-muted-foreground",
++                            isPacedMindPhone && "size-[18px]",
++                          )}
++                        />
 +                      )}
 +                      <span className="truncate">{group.label}</span>
 +                    </button>
@@ -5317,7 +5968,7 @@ index 0000000000..aa375c45c0
 +                          }
 +                          className={cn(
 +                            "flex h-[26px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-+                            isPacedMindPhone && "h-10 text-[14px]",
++                            isPacedMindPhone && "h-11 text-[13px]",
 +                          )}
 +                        >
 +                          {expanded[group.key]
@@ -5346,9 +5997,9 @@ index 0000000000..aa375c45c0
 +      type="button"
 +      aria-label={`New thread in ${label}`}
 +      onClick={() => void handleNewThread(scopeProjectRef(project.environmentId, project.id))}
-+      className="flex size-10 shrink-0 items-center justify-center rounded-md text-sidebar-muted-foreground active:bg-sidebar-row-hover"
++      className="flex size-11 shrink-0 items-center justify-center rounded-lg text-sidebar-muted-foreground active:bg-sidebar-row-hover"
 +    >
-+      <PlusIcon className="size-[18px]" />
++      <PlusIcon className="size-5" />
 +    </button>
 +  );
 +}
@@ -5772,7 +6423,7 @@ index dd41ddd2a0..f9cf14559c 100644
        )}
        <SidebarThreadUndoNotice />
 diff --git a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
-index e400e03d27..7134bcc07c 100644
+index e400e03d27..d91b9c1c6f 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
 @@ -8,6 +8,8 @@ import {
@@ -5784,7 +6435,7 @@ index e400e03d27..7134bcc07c 100644
  import { Button } from "../ui/button";
  import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
  import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-@@ -57,9 +59,18 @@ export function SidebarThreadHeader({
+@@ -57,9 +59,23 @@ export function SidebarThreadHeader({
      : "New thread";
  
    return (
@@ -5797,16 +6448,21 @@ index e400e03d27..7134bcc07c 100644
 +          "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70",
 +          // PacedMind's search row: 30px, 12px text, a 14px icon; on a phone, a finger's size.
 +          isPacedMind && "h-[30px] text-[12px] font-normal",
-+          isPacedMindPhone && "h-10 bg-(--sidebar-row-hover) px-3 text-[15px]",
++          // The phone's scale: 44px targets, 16px in an input (a smaller one zooms the page on iOS), 18px icons.
++          isPacedMindPhone && "h-11 gap-2.5 rounded-xl bg-(--sidebar-row-hover) px-3.5 text-base",
 +        )}
 +      >
 +        <SearchIcon
-+          className={cn("size-4 shrink-0 text-(--sidebar-icon-color)", isPacedMind && "size-3.5")}
++          className={cn(
++            "size-4 shrink-0 text-(--sidebar-icon-color)",
++            isPacedMind && "size-3.5",
++            isPacedMindPhone && "size-[18px]",
++          )}
 +        />
          <SidebarInput
            ref={searchInputRef}
            nativeInput
-@@ -78,7 +89,11 @@ export function SidebarThreadHeader({
+@@ -78,21 +94,25 @@ export function SidebarThreadHeader({
                ? `sidebar-thread-search-result-${activeSearchResultIndex}`
                : undefined
            }
@@ -5814,12 +6470,28 @@ index e400e03d27..7134bcc07c 100644
 +          className={cn(
 +            "min-w-0 flex-1",
 +            isPacedMind && "[&_[data-slot=input]]:font-normal [&_[data-slot=input]]:text-[12px]",
-+            isPacedMindPhone && "[&_[data-slot=input]]:text-[15px]",
++            isPacedMindPhone && "[&_[data-slot=input]]:text-base",
 +          )}
          />
          {isSearching ? (
            <Button
-@@ -105,26 +120,43 @@ export function SidebarThreadHeader({
+             type="button"
+             size="icon-micro"
+             variant="ghost-muted"
+-            className="shrink-0"
++            className={cn("shrink-0", isPacedMindPhone && "-me-2.5 size-11")}
+             aria-label="Clear thread search"
+             onClick={() => {
+               onClearSearch();
+               searchInputRef.current?.focus();
+             }}
+           >
+-            <XIcon className="size-3" />
++            <XIcon className={isPacedMindPhone ? "size-[18px]" : "size-3"} />
+           </Button>
+         ) : null}
+       </div>
+@@ -105,26 +125,43 @@ export function SidebarThreadHeader({
              </SidebarHeaderIconButton>
            </>
          ) : null}
@@ -5842,10 +6514,10 @@ index e400e03d27..7134bcc07c 100644
 +            onClick={onNewThread}
 +            className={cn(
 +              "flex size-[30px] shrink-0 cursor-pointer items-center justify-center rounded-md border border-(--pacedmind-line2) bg-(--pacedmind-raised) text-(--pacedmind-fg2) hover:bg-(--sidebar-row-hover) disabled:cursor-default disabled:opacity-50",
-+              isPacedMindPhone && "size-10 rounded-lg",
++              isPacedMindPhone && "size-11 rounded-xl",
 +            )}
 +          >
-+            <PacedMindIcon name="pen" size={isPacedMindPhone ? 18 : 15} />
++            <PacedMindIcon name="pen" size={isPacedMindPhone ? 20 : 15} />
 +          </button>
 +        ) : (
 +          <SidebarHeaderIconButton
@@ -5956,20 +6628,20 @@ index 0000000000..b27ff5d33d
 +}
 diff --git a/apps/web/src/components/sidebar/pacedmindPlan.tsx b/apps/web/src/components/sidebar/pacedmindPlan.tsx
 new file mode 100644
-index 0000000000..185280ead7
+index 0000000000..30146f8d42
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/pacedmindPlan.tsx
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,240 @@
 +// PacedMind: the plan's areas as Execute shows them, shared by the thread list (PacedMindSidebar.tsx) and the thread's
 +// header (ChatHeader.tsx): which area a T3 project belongs to, and the area's mark (its picture, its icon or its dot,
 +// as AreaMark draws it in PacedMind's own sidebar).
 +
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import { FolderIcon } from "lucide-react";
-+import { createElement, lazy, Suspense, useSyncExternalStore } from "react";
++import { createElement, lazy, Suspense, useState, useSyncExternalStore } from "react";
 +
 +import { cn } from "~/lib/utils";
-+import { isPacedMindPhone, PHONE_PLAN_PATH } from "../../pacedmind";
++import { isPacedMindPhone, PHONE_PICTURE_PATH, PHONE_PLAN_PATH } from "../../pacedmind";
 +import { usePrimaryEnvironmentId } from "../../state/environments";
 +import { folderKey, type PlanArea, type PlanComputer, type PlanLink } from "./PacedMindNewThread";
 +
@@ -6127,7 +6799,7 @@ index 0000000000..185280ead7
 +  import("../../lib/lucideIconByName").then(({ lucideIconByName }) => ({
 +    default: function LucideAreaIcon(props: { name: string; color: string }) {
 +      return createElement(lucideIconByName(props.name) ?? FolderIcon, {
-+        className: "size-4",
++        className: "size-full",
 +        style: { color: props.color },
 +        strokeWidth: 1.75,
 +      });
@@ -6135,31 +6807,49 @@ index 0000000000..185280ead7
 +  })),
 +);
 +
-+/** An area's picture, its icon in its colour, or its dot: PacedMind's AreaMark. */
++/** The pictures that didn't load here, so their marks fall back at once wherever they show again. */
++const missingPictures = new Set<string>();
++
++/**
++ * An area's picture, its icon in its colour, or its dot: PacedMind's AreaMark. On the phone the picture comes from the
++ * share port; a picture that doesn't load there (an older PacedMind) shows the area's icon or dot instead.
++ */
 +export function AreaMark({ area }: { area: PlanArea }) {
-+  if (area.picture) {
++  const pictureKey = area.picture ? `${area.id}:${area.picture}` : null;
++  const [, noticeMissing] = useState(0);
++  const failed = pictureKey !== null && missingPictures.has(pictureKey);
++  // On the phone, marks sit by 15px rows and titles: 18px, as its other icons.
++  const size = isPacedMindPhone ? "size-[18px]" : "size-4";
++  if (area.picture && pictureKey && !failed) {
++    const base = isPacedMindPhone ? PHONE_PICTURE_PATH : "/api/areas";
 +    return (
 +      <img
-+        src={`/api/areas/${encodeURIComponent(area.id)}/picture?v=${encodeURIComponent(area.picture)}`}
++        src={`${base}/${encodeURIComponent(area.id)}/picture?v=${encodeURIComponent(area.picture)}`}
 +        alt=""
 +        width={16}
 +        height={16}
 +        draggable={false}
-+        className="size-4 shrink-0 rounded-[3px] object-cover"
++        onError={() => {
++          missingPictures.add(pictureKey);
++          noticeMissing((n) => n + 1);
++        }}
++        className={cn(size, "shrink-0 rounded-[3px] object-cover")}
 +      />
 +    );
 +  }
 +  if (area.icon) {
 +    return (
-+      <span className="flex size-4 shrink-0 items-center justify-center">
-+        <Suspense fallback={<FolderIcon className="size-4" style={{ color: area.color }} />}>
++      <span className={cn(size, "flex shrink-0 items-center justify-center")}>
++        <Suspense fallback={<FolderIcon className={size} style={{ color: area.color }} />}>
 +          <LucideAreaIcon name={area.icon} color={area.color} />
 +        </Suspense>
 +      </span>
 +    );
 +  }
 +  return (
-+    <span className="flex size-4 shrink-0 items-center justify-center rounded bg-foreground/[0.06]">
++    <span
++      className={cn(size, "flex shrink-0 items-center justify-center rounded bg-foreground/[0.06]")}
++    >
 +      <span className="size-1.5 rounded-full" style={{ background: area.color }} />
 +    </span>
 +  );
@@ -6224,17 +6914,20 @@ index 0881b84c52..7154844a7c 100644
      </>
    );
 diff --git a/apps/web/src/composerPlaceholder.ts b/apps/web/src/composerPlaceholder.ts
-index 9bce08d6a9..90cf4b1b7f 100644
+index 9bce08d6a9..3676484b52 100644
 --- a/apps/web/src/composerPlaceholder.ts
 +++ b/apps/web/src/composerPlaceholder.ts
-@@ -1 +1,6 @@
+@@ -1 +1,9 @@
 -export const DEFAULT_COMPOSER_PLACEHOLDER = "Ask anything. @ files, $ skills, / commands";
-+import { pacedmindFrame } from "./pacedmind";
++import { isPacedMindPhone, pacedmindFrame } from "./pacedmind";
 +
-+// PacedMind: `#` (and `@`) also find the plan's tasks, in its own window (the phone has no plan to search).
-+export const DEFAULT_COMPOSER_PLACEHOLDER = pacedmindFrame
-+  ? "Ask anything. # tasks, @ files, $ skills, / commands"
-+  : "Ask anything. @ files, $ skills, / commands";
++// PacedMind: `#` (and `@`) also find the plan's tasks, in its own window (the phone has no plan to search, and its
++// one-row composer keeps its hint to one line).
++export const DEFAULT_COMPOSER_PLACEHOLDER = isPacedMindPhone
++  ? "Ask anything"
++  : pacedmindFrame
++    ? "Ask anything. # tasks, @ files, $ skills, / commands"
++    : "Ask anything. @ files, $ skills, / commands";
 diff --git a/apps/web/src/connection/platform.ts b/apps/web/src/connection/platform.ts
 index 98335f5090..6c6f95149f 100644
 --- a/apps/web/src/connection/platform.ts
@@ -6432,22 +7125,24 @@ index f96baf908b..d7c9018fc5 100644
        if (clicked._tag === "Failure" || clicked.value === null) return;
        const action: ThreadActionMenuId = clicked.value;
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..847f8bc605 100644
+index 771c714b1f..72ae2b96cd 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
-@@ -169,9 +169,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -169,9 +169,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     default stacks are mirrored in `appearanceFonts.ts`. */
  @theme {
    --font-sans:
 -    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
-+    "Geist", "Geist Fallback", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
++    "Geist", "Geist Fallback", -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI",
++    system-ui, sans-serif;
    --font-mono:
 -    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
-+    "Geist Mono", "Geist Mono Fallback", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
++    "Geist Mono", "Geist Mono Fallback", ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas,
++    "Liberation Mono", monospace;
  }
  
  @theme inline {
-@@ -1277,6 +1277,183 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1279,349 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -6605,6 +7300,172 @@ index 771c714b1f..847f8bc605 100644
 +  --sidebar-row-content-inset: 0.5rem;
 +}
 +
++/* The phone app's WebView already sits inside the screen's safe area (under the status bar, above the app's tab bar):
++   no inset of the page's own on top of it, which showed as a black strip over the header (index.html also drops
++   viewport-fit=cover there, so env(safe-area-inset-*) reads 0). Flat surfaces, as PacedMind's: no glass. */
++html[data-pacedmind-phone] {
++  --workspace-gutter: 1rem;
++  --workspace-gutter-start: var(--workspace-gutter);
++  --workspace-gutter-end: var(--workspace-gutter);
++  --workspace-controls-left: 0.75rem;
++  --workspace-controls-right: 0.75rem;
++  --glass-blur: 0px;
++  --glass-opacity: 100%;
++  --glass-saturation: 1;
++}
++
++html[data-pacedmind-phone],
++html[data-pacedmind-phone] body {
++  min-height: 100%;
++}
++
++html[data-pacedmind-phone] #root {
++  padding-top: 0;
++}
++
++/* The phone's composer: one unit with its menu (ChatComposer.tsx). The input in one row between the menu's button and
++   send, and the menu, open, on top of the input inside the same card; what else the card shows (a message about the
++   prompt, dictation) spans the row. */
++html[data-pacedmind-phone] [data-chat-composer-surface="true"] {
++  display: grid;
++  grid-template-columns: auto minmax(0, 1fr) auto;
++  align-items: end;
++}
++
++html[data-pacedmind-phone] [data-chat-composer-surface="true"] > * {
++  grid-column: 1 / -1;
++}
++
++html[data-pacedmind-phone] [data-chat-composer-surface="true"] > [data-phone-composer-menu] {
++  grid-row: 1;
++}
++
++html[data-pacedmind-phone] [data-chat-composer-surface="true"] > [data-phone-composer-toggle] {
++  grid-column: 1;
++  grid-row: 2;
++}
++
++html[data-pacedmind-phone] [data-chat-composer-surface="true"] > [data-chat-composer-body="true"] {
++  grid-column: 2;
++  grid-row: 2;
++}
++
++html[data-pacedmind-phone]
++  [data-chat-composer-surface="true"]
++  > [data-chat-composer-footer="true"] {
++  grid-column: 3;
++  grid-row: 2;
++}
++
++/* The menu's rows: T3's own controls (the model picker, permissions, the branch and where the thread runs), each one
++   row 44px high in the phone's type, its icon at the start. */
++html[data-pacedmind-phone] [data-phone-composer-menu] :is(button, [role="combobox"]) {
++  min-height: 2.75rem;
++  font-size: 15px;
++}
++
++html[data-pacedmind-phone] [data-phone-composer-rows] > :is(button, [role="combobox"]),
++html[data-pacedmind-phone] [data-phone-composer-rows] > div > :is(button, [role="combobox"]) {
++  width: 100%;
++  justify-content: flex-start;
++  gap: 0.75rem;
++  padding-inline: 0.75rem;
++  border-radius: 0.75rem;
++}
++
++html[data-pacedmind-phone] [data-phone-composer-rows] > div:not([aria-hidden="true"]) {
++  display: flex;
++  width: 100%;
++}
++
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  :is(button, [role="combobox"])
++  svg:not([class*="size-1.5"]),
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  [data-chat-provider-model-picker-icon]
++  > span {
++  width: 18px;
++  height: 18px;
++}
++
++/* Every row's label starts at the same place: an 18px icon, then 12px. */
++html[data-pacedmind-phone] [data-phone-composer-menu] svg {
++  margin-inline: 0;
++}
++
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  [data-chat-provider-model-picker-icon]
++  > span {
++  margin-inline-end: 6px;
++}
++
++/* The model's row reads from its start: the model, then its effort in grey. */
++html[data-pacedmind-phone] [data-phone-composer-menu] [data-chat-provider-model-picker-label] {
++  flex: 0 1 auto;
++  max-width: none;
++  text-align: start;
++}
++
++/* One line of prompt beside the menu's button and send (T3's composer keeps two empty lines); it grows as it wraps. */
++html[data-pacedmind-phone] [data-chat-composer-body="true"] .composer-tiptap {
++  min-height: calc(1lh + 0.5rem);
++}
++
++html[data-pacedmind-phone] [data-chat-composer-body="true"] .text-placeholder {
++  overflow: hidden;
++  white-space: nowrap;
++  text-overflow: ellipsis;
++}
++
++html[data-pacedmind-phone] [data-phone-composer-menu] [data-slot="composer-context-strip"] {
++  flex-direction: column;
++  align-items: stretch;
++  gap: 0;
++  padding: 0;
++  background: transparent;
++  backdrop-filter: none;
++  -webkit-backdrop-filter: none;
++}
++
++html[data-pacedmind-phone] [data-phone-composer-menu] [data-slot="composer-context-strip"] {
++  color: color-mix(in srgb, var(--foreground) 80%, transparent);
++}
++
++html[data-pacedmind-phone] [data-phone-composer-menu] [data-slot="composer-context-strip"] > *,
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  [data-slot="composer-context-strip"]
++  > div
++  > span,
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  [data-slot="composer-context-strip"]
++  :is(button, [role="combobox"]) {
++  width: 100%;
++  max-width: none;
++  justify-content: flex-start;
++  gap: 0.75rem;
++}
++
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  [data-slot="composer-context-strip"]
++  :is(button, [role="combobox"]) {
++  padding-inline: 0.75rem;
++  font-weight: 500;
++}
++
++/* Each row by name, whatever width T3 measured for its strip (which hides the names when they don't fit in a row). */
++html[data-pacedmind-phone]
++  [data-phone-composer-menu]
++  :is([data-composer-label], [data-composer-label-motion]) {
++  max-width: none;
++  opacity: 1;
++}
++
 +/* PacedMind: menus (T3's DOM menu, contextMenuFallback.ts, which writes its sizes inline) in the type of PacedMind's
 +   own (src/components/popover.tsx there): 12.5px rows 32px high, 14px icons, 11.5px details and headers. */
 +html[data-pacedmind] [data-context-menu] [role^="menuitem"] {
@@ -6633,10 +7494,10 @@ index 771c714b1f..847f8bc605 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..a367fbe76c
+index 0000000000..872e9956fa
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,370 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows. Your other devices (the phone app's Execute tab) open
 +// it from a computer's share port (PacedMind's src/server/execute/share.ts): there it has no frame and no PacedMind
@@ -6665,6 +7526,12 @@ index 0000000000..a367fbe76c
 +
 +/** Where the share port gives the phone the plan's areas (PLAN_PATH in PacedMind's share.ts). */
 +export const PHONE_PLAN_PATH = "/pacedmind/plan";
++
++/**
++ * An area's own picture on the share port, `${PHONE_PICTURE_PATH}/<area id>/picture?v=<hash>` (PacedMind's own window
++ * reads it from its /api/areas/<id>/picture, which the share port doesn't serve).
++ */
++export const PHONE_PICTURE_PATH = "/pacedmind/areas";
 +
 +/** PacedMind's page element, when this runs in its frame. */
 +function hostRoot(): HTMLElement | null {
