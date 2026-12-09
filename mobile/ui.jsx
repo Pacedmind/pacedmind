@@ -10,9 +10,9 @@ import { COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TI
  * - One edge (EDGE) for every screen's content, one inner padding (INSET) for every surface.
  * - One surface (SURFACE): rows, cards, boxes, sheets' groups.
  * - Titles light and large (TITLE), sections named small and grey (LABEL).
- * - The main actions (Tomorrow, Execute, Done) are the same round buttons everywhere (DotButton): on Home a ring of
- *   dots that turns solid as a card is dragged its way, elsewhere `solid`, a line ring that fills as it's pressed.
- *   Wide buttons: `primary` is navy (the one main action on a sheet), `plain` is a surface, `quiet` is text.
+ * - Round buttons: RoundButton (back, open), ActionButton (a page's main actions, with their word under them; the
+ *   one main action navy). Home's cards have their own (DotButton). Wide buttons: `primary` is navy (the one main
+ *   action on a sheet), `plain` is a surface, `quiet` is text.
  * - Details are Facts (icon, what it is, its value); progress is a Track; a life on a line is a LifeLine.
  * - Choices (`Choice`) are pills: chosen ones outlined in navy, the planner's selection colour.
  * - Motion only where something answers you: a press dims, nothing loops.
@@ -40,6 +40,23 @@ export function RoundButton({ icon, label, onPress, size = 40 }) {
       style={({ pressed }) => [styles.round, { width: size, height: size, borderRadius: size / 2 }, pressed && styles.pressed]}>
       <Icon d={icon} size={size * 0.48} width={1.9} color={COLOR.fg} />
     </Pressable>
+  );
+}
+
+/**
+ * One of a page's main actions (Tomorrow, Execute, Done): a round button on a surface, as the back button is, with its
+ * word under it. `primary` is the one main action: navy.
+ */
+export function ActionButton({ icon, caption, label, primary, disabled, onPress }) {
+  return (
+    <View style={styles.action}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label ?? caption} accessibilityState={{ disabled: !!disabled }}
+        disabled={disabled} onPress={onPress} hitSlop={8}
+        style={({ pressed }) => [styles.actionRound, primary && styles.primary, disabled && styles.disabled, pressed && styles.pressed]}>
+        <Icon d={icon} size={22} width={1.9} color={primary ? COLOR.ink : COLOR.fg} />
+      </Pressable>
+      <Text numberOfLines={1} style={[styles.actionCaption, disabled && styles.disabled]}>{caption}</Text>
+    </View>
   );
 }
 
@@ -208,6 +225,12 @@ const styles = StyleSheet.create({
   sheetTitle: { color: COLOR.strong, fontSize: 26, lineHeight: 32, fontWeight: "300", letterSpacing: -0.5, marginTop: 2 },
   sheetMessage: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 8 },
   dotButton: { alignItems: "center", gap: 9 },
+  action: { alignItems: "center", gap: 8, minWidth: 72 },
+  actionRound: {
+    width: 56, height: 56, borderRadius: 28, alignItems: "center", justifyContent: "center",
+    backgroundColor: "#141417", borderWidth: 1, borderColor: "#1f1f23",
+  },
+  actionCaption: { color: COLOR.mut2, fontSize: 12.5, fontWeight: "500" },
   dotCaption: { color: COLOR.dim, fontSize: 12.5, fontWeight: "500" },
   dotCaptionPrimary: { color: COLOR.accentFg },
   track: { height: 3, borderRadius: 1.5, backgroundColor: COLOR.ctl, overflow: "hidden" },
@@ -247,10 +270,7 @@ export function DangerButton({ label, onPress, disabled, style, small }) {
 /** What's chosen or waits for you, as a chosen Choice is drawn: a navy wash inside a navy outline. */
 export const SELECTED = { backgroundColor: "rgba(46,75,145,0.28)", borderColor: COLOR.accent };
 
-/*
- * Home's buttons are rings of dots that turn solid and fill as a card is dragged their way; the same buttons on the
- * other pages are `solid`: a line ring that fills as you press it. Navy marks now and the one main action.
- */
+/* Home's buttons: rings of dots that turn solid and fill as a card is dragged their way. */
 
 /** Where the dots of a button's ring sit: `n` round a circle of radius `r` in a button `size` across. */
 function ringDots(size, r, n) {
@@ -283,10 +303,10 @@ export function toward(direction, x, y) {
  * The app's one round button. At rest a ring of dots with its icon in dots (`rows`, else its line icon, dimmed).
  * Pressed, or with a card dragged its way (`drag` and `direction`), it turns solid: the dots join into a line, the icon
  * into its line drawing (`icon`), and a fill rises from the bottom like a glass filling, full where letting go acts;
- * the icon stays in sight, dark under the fill (white on navy). `solid` starts as that line ring and line icon (the
- * pages other than Home). `primary` is the one main action: navy and larger. `caption` is the word under it.
+ * the icon stays in sight, dark under the fill (white on navy). `primary` is the one main action: navy and larger.
+ * `caption` is the word under it.
  */
-export const DotButton = memo(function DotButton({ rows, icon, label, caption, primary, solid, size: given, fill, drag, direction, onPress, onLongPress, disabled, style }) {
+export const DotButton = memo(function DotButton({ rows, icon, label, caption, primary, size: given, fill, drag, direction, onPress, onLongPress, disabled, style }) {
   const size = given ?? (primary ? 72 : 58);
   const r = size / 2 - 2;
   const small = size < 50;
@@ -306,8 +326,8 @@ export const DotButton = memo(function DotButton({ rows, icon, label, caption, p
   const pressed = useSharedValue(0);
   const picture = useDerivedValue(() => createPicture((canvas) => {
     const p = Math.max(pressed.get(), drag ? toward(direction, drag.x.get(), drag.y.get()) : 0);
-    // How far the dots have turned into lines: done within the first third of the way (a solid button is lines already).
-    const m = solid ? 1 : Math.min(1, p * 3);
+    // How far the dots have turned into lines: done within the first third of the way.
+    const m = Math.min(1, p * 3);
     const c = size / 2;
     const level = size - 2 - p * (size - 4);
     const paint = Skia.Paint();
@@ -363,7 +383,7 @@ export const DotButton = memo(function DotButton({ rows, icon, label, caption, p
     // The ring as a line, in the fill's colour.
     paint.setStyle(PaintStyle.Stroke);
     paint.setStrokeWidth(small ? 1.3 : 1.6);
-    paint.setColor(Skia.Color(solid && p < 0.02 ? (primary ? COLOR.accent : COLOR.lineStrong) : fill || primary ? tint : COLOR.fg));
+    paint.setColor(Skia.Color(fill || primary ? tint : COLOR.fg));
     paint.setAlphaf(m);
     canvas.drawCircle(c, c, r, paint);
     paint.setStyle(PaintStyle.Fill);

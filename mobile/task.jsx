@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { AGENT, AGENT_COLOR, COLOR, EDGE, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
-import { DotButton, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui";
+import { AGENT, COLOR, EDGE, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
+import { ActionButton, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { useExecute } from "./handoff";
@@ -75,7 +75,7 @@ function lifeOf(task, now) {
     const running = s.end == null;
     const who = AGENT[s.agent] ?? "Its agent";
     add(s.start, {
-      key: `s-${s.id}`, span: true, color: AGENT_COLOR[s.agent] ?? COLOR.fg,
+      key: `s-${s.id}`, span: true,
       title: running ? `${who} is at it` : `${who} worked on it`,
       meta: running ? `Since ${clock(s.start)}, ${span(now - s.start)}` : `${when(s.start)} to ${clock(s.end)}, ${span(s.end - s.start)}`,
     });
@@ -110,7 +110,7 @@ function lifeOf(task, now) {
  * its agent's sessions and hand-backs, now, due); its details as facts, its steps with how far they got, and your
  * notes. What's there for its agent (done when, what it needs) closes the page. Everything else opens in the planner.
  */
-export function TaskScreen({ task: row, origin, api, onClose, onOpen, onOpenWeb, onSignedOut, onChanged, active = true }) {
+export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSignedOut, onChanged, active = true }) {
   const name = `task-${row.id}`;
   const [task, setTask] = useState(() => cached(origin, name)?.data ?? null);
   const [error, setError] = useState(null);
@@ -238,12 +238,12 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpen, onOpenWeb,
   const estimate = shown.estimateMin > 0 ? (shown.estimateMin >= 60 ? `${Math.round(shown.estimateMin / 6) / 10} h` : `${shown.estimateMin} min`) : null;
   const facts = [
     shown.project && { key: "project", icon: ICON.box, label: "Project", value: shown.project, dot: shown.color },
-    { key: "planned", icon: ICON.calendar, label: "Planned", value: plannedAt ?? "Not planned", tone: shown.planned === todayStr ? "accent" : null },
+    { key: "planned", icon: ICON.calendar, label: "Planned", value: plannedAt ?? "Not planned" },
     { key: "due", icon: ICON.clock, label: "Due", value: dueAt ?? "No deadline", tone: overdue ? "danger" : null },
     PRIORITY[shown.priority] && { key: "priority", icon: ICON.up, label: "Priority", value: PRIORITY[shown.priority] },
     estimate && { key: "estimate", icon: ICON.timeline, label: "Estimate", value: estimate },
     shown.repeat && { key: "repeat", icon: ICON.repeat, label: "Repeats", value: REPEAT[shown.repeat] ?? "Repeats" },
-    { key: "who", icon: ICON.user, label: "Who does it", value: AGENT[doer] ?? "You", dot: AGENT_COLOR[doer] },
+    { key: "who", icon: ICON.user, label: "Who does it", value: AGENT[doer] ?? "You" },
     task?.labels?.length > 0 && { key: "labels", icon: ICON.pin, label: "Labels", value: task.labels.join(", ") },
   ].filter(Boolean);
   const stepsDone = subtasks.filter((s) => s.done).length;
@@ -263,13 +263,13 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpen, onOpenWeb,
           <Text numberOfLines={1} style={styles.whereText}>{shown.project}</Text>
         </View> : null}
         <Text accessibilityRole="header" style={[styles.title, shown.done && styles.doneText]}>{shown.title}</Text>
-        <Text style={[styles.status, overdue && styles.danger, (agentAtIt || shown.planned === todayStr) && styles.accent]}>{status}</Text>
+        <Text style={[styles.status, overdue && styles.danger]}>{status}</Text>
 
-        {/* The same three buttons as Home's cards, as lines: they fill as you press them. */}
+        {/* What Home's cards do, as three round buttons: Execute, the one main action, in navy. */}
         <View style={styles.actions}>
-          <DotButton solid icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done} onPress={tomorrow} />
-          <DotButton solid icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
-          <DotButton solid icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} fill={COLOR.strong} onPress={toggle} />
+          <ActionButton icon={ICON.later} caption="Tomorrow" disabled={shown.done} onPress={tomorrow} />
+          <ActionButton icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
+          <ActionButton icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} onPress={toggle} />
         </View>
 
         {limited && <Group>
@@ -320,11 +320,6 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpen, onOpenWeb,
           ))}
           {forAgent.needs.length > 0 && <Fact icon={ICON.computer} label="Needs" value={forAgent.needs.join(", ")} last />}
         </Group>}
-        {session && !agentAtIt && <Group>
-          <Row last title="Its last session" meta={`${AGENT[session.agent] ?? "Agent"}, ${session.status}`} chevron
-            start={<View style={[styles.dot, { backgroundColor: AGENT_COLOR[session.agent] ?? COLOR.fg }]} />}
-            onPress={() => (onOpen ? onOpen("/sessions", "Sessions") : onOpenWeb(session.href, "Sessions"))} />
-        </Group>}
       </ScrollView>
     </View>
   );
@@ -340,9 +335,8 @@ const styles = StyleSheet.create({
   title: { ...TITLE, fontSize: 28, lineHeight: 34, letterSpacing: -0.6 },
   status: { color: COLOR.dim, fontSize: 14.5, marginTop: 8 },
   danger: { color: COLOR.danger },
-  accent: { color: COLOR.accent },
   doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
-  actions: { flexDirection: "row", justifyContent: "center", alignItems: "flex-start", gap: 40, marginTop: 30, marginBottom: 34 },
+  actions: { flexDirection: "row", justifyContent: "center", alignItems: "flex-start", gap: 28, marginTop: 28, marginBottom: 32 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   trackLine: { paddingHorizontal: INSET, paddingTop: 16, paddingBottom: 4 },
   circle: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: COLOR.faint, alignItems: "center", justifyContent: "center" },

@@ -27,7 +27,7 @@ const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit"
  * Home: your day. The day's name with what the agents are doing in a pill (the one at work, or the one that asks you);
  * the dot display across the whole width (what's left, the day, the agent at work: dots.jsx); then today's open tasks
  * as a stack of cards (deck.jsx: done, tomorrow, or straight to its agent on your computer), or, switched once, as the
- * list; and what an agent waits for you to answer (the sessions to review are under More). The
+ * list; and what an agent waits for you to answer (the agents' threads are Execute's). The
  * tab bar's + adds a task (`controls.add`). Opens on the last copy the phone saw; `start` is when it first shows.
  */
 export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSignedOut, onExecute, scroll, controls, start, awake }) {

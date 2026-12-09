@@ -4,26 +4,27 @@ import { COLOR, EDGE, ICON, INSET, Icon, SURFACE, TAB_H, TYPE } from "./theme";
 import { Group, PageHead, Row } from "./ui";
 import { useLock } from "./lock";
 
-/** The planner's pages, as tiles. Up to two can be pinned to the tab bar. */
+/**
+ * The planner's pages, as tiles. Up to two can be pinned to the tab bar. No Sessions (Execute is the agents' place,
+ * as in the desktop app) and no Today (Home is today).
+ */
 export const PAGES = [
   { id: "inbox", label: "Inbox", path: "/inbox", icon: ICON.inbox },
-  { id: "sessions", label: "Sessions", path: "/sessions", icon: ICON.terminal },
   { id: "upcoming", label: "Upcoming", path: "/upcoming", icon: ICON.clock },
   { id: "calendar", label: "Calendar", path: "/calendar", icon: ICON.calendar },
   { id: "projects", label: "Projects", path: "/projects", icon: ICON.box },
   { id: "timeline", label: "Timeline", path: "/timeline", icon: ICON.timeline },
-  { id: "today", label: "Today in full", path: "/today", icon: ICON.sun },
   { id: "settings", label: "Settings", path: "/settings", icon: ICON.settings },
 ];
 export const MAX_PINS = 2;
 
 const GAP = 12;
 
-/** Every page as a tile, two to a row; Inbox counts what's in it and Sessions the ones waiting for your review. */
-export function More({ inbox, review, pins, onOpen, onHold }) {
+/** Every page as a tile, two to a row; Inbox counts what's in it. */
+export function More({ inbox, pins, onOpen, onHold }) {
   const { width } = useWindowDimensions();
   const tile = (width - EDGE * 2 - GAP) / 2;
-  const counts = { inbox, sessions: review };
+  const counts = { inbox };
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
       <PageHead title="More" />

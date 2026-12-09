@@ -340,7 +340,7 @@ function Companion() {
               );
             })}
             {opened.has("more") && <Animated.View style={shown("more")}>
-              <More inbox={home?.inbox ?? 0} review={home?.waiting?.length ?? 0} pins={pins} onOpen={open} onHold={hold} />
+              <More inbox={home?.inbox ?? 0} pins={pins} onOpen={open} onHold={hold} />
             </Animated.View>}
           </BlurTargetView>
           {/* Floating frosted glass: the tabs in a pill (the one you're on opens to its name), and + for a new task. */}
