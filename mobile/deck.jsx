@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { COLOR, ICON, INSET, Icon, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
-import { ActionBar, ActionPill } from "./ui";
+import { DotButton } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 
 /** How far a card goes before letting go of it acts (theme's SWIPE_FAR), and how fast a flick may be instead. */
@@ -202,11 +202,11 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
           );
         })}
       </View>
-      <ActionBar style={styles.buttons}>
-        <ActionPill icon={ICON.later} caption="Tomorrow" direction="left" drag={drag} onPress={() => fling("left")} />
-        <ActionPill icon={ICON.play} caption="Execute" primary direction="up" drag={drag} onPress={() => fling("up")} />
-        <ActionPill icon={ICON.check} caption="Done" direction="right" drag={drag} onPress={() => fling("right")} />
-      </ActionBar>
+      <View style={styles.buttons}>
+        <DotButton icon={ICON.later} caption="Tomorrow" direction="left" fill={COLOR.mut} drag={drag} onPress={() => fling("left")} />
+        <DotButton icon={ICON.play} caption="Execute" primary direction="up" drag={drag} onPress={() => fling("up")} />
+        <DotButton icon={ICON.check} caption="Done" direction="right" fill={COLOR.strong} drag={drag} onPress={() => fling("right")} />
+      </View>
     </View>
   );
 }
@@ -225,7 +225,7 @@ const styles = StyleSheet.create({
   markRight: { right: INSET },
   markLeft: { left: INSET },
   markUp: { left: 0, right: 0, top: undefined, bottom: 14, alignItems: "center" },
-  buttons: { marginTop: 22 },
+  buttons: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26 },
   dark: { backgroundColor: "#000", borderRadius: SURFACE.borderRadius },
   pressed: { opacity: 0.55 },
 });

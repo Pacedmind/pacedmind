@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
 import { AGENT, COLOR, EDGE, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
-import { ActionBar, ActionPill, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui";
+import { DotButton, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { useExecute } from "./handoff";
@@ -265,12 +265,12 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
         <Text accessibilityRole="header" style={[styles.title, shown.done && styles.doneText]}>{shown.title}</Text>
         <Text style={[styles.status, overdue && styles.danger]}>{status}</Text>
 
-        {/* What Home's cards do, in the same row: Execute, the one main action, in navy. */}
-        <ActionBar style={styles.actions}>
-          <ActionPill icon={ICON.later} caption="Tomorrow" disabled={shown.done} onPress={tomorrow} />
-          <ActionPill icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
-          <ActionPill icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} onPress={toggle} />
-        </ActionBar>
+        {/* What Home's cards do, with Home's buttons: Execute, the one main action, in navy. */}
+        <View style={styles.actions}>
+          <DotButton icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done} onPress={tomorrow} />
+          <DotButton icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
+          <DotButton icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} fill={COLOR.strong} onPress={toggle} />
+        </View>
 
         {limited && <Group>
           <Row last title="Its timeline, notes and steps" meta="In the planner until the next update" chevron onPress={() => onOpenWeb(shown.href, shown.key)} />
@@ -336,7 +336,7 @@ const styles = StyleSheet.create({
   status: { color: COLOR.dim, fontSize: 14.5, marginTop: 8 },
   danger: { color: COLOR.danger },
   doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
-  actions: { marginTop: 24, marginBottom: 30 },
+  actions: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26, marginBottom: 30 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   trackLine: { paddingHorizontal: INSET, paddingTop: 16, paddingBottom: 4 },
   circle: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: COLOR.faint, alignItems: "center", justifyContent: "center" },

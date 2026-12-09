@@ -1,5 +1,7 @@
+import { memo, useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import Reanimated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { Canvas, ClipOp, PaintStyle, Picture, Skia, StrokeCap, StrokeJoin, createPicture } from "@shopify/react-native-skia";
+import { useDerivedValue, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
 import { COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TITLE } from "./theme";
 
 /**
@@ -8,9 +10,9 @@ import { COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TI
  * - One edge (EDGE) for every screen's content, one inner padding (INSET) for every surface.
  * - One surface (SURFACE): rows, cards, boxes, sheets' groups.
  * - Titles light and large (TITLE), sections named small and grey (LABEL).
- * - Round buttons: RoundButton (back, open, more). A page's main actions: ActionBar of ActionPills (icon and word
- *   inside, the one main action navy). Wide buttons: `primary` is navy (the one main action on a sheet), `plain` is a
- *   surface, `quiet` is text.
+ * - Round buttons: RoundButton (back, open, more). A page's main actions (Tomorrow, Execute, Done on Home's cards and
+ *   a task's page): DotButton, a ring of dots that turns solid. Wide buttons: `primary` is navy (the one main action on
+ *   a sheet), `plain` is a surface, `quiet` is text.
  * - Details are Facts (icon, what it is, its value); progress is a Track; a life on a line is a LifeLine.
  * - Choices (`Choice`) are pills: chosen ones outlined in navy, the planner's selection colour.
  * - Motion only where something answers you: a press dims, nothing loops.
@@ -37,42 +39,6 @@ export function RoundButton({ icon, label, onPress, size = 40 }) {
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
       style={({ pressed }) => [styles.round, { width: size, height: size, borderRadius: size / 2 }, pressed && styles.pressed]}>
       <Icon d={icon} size={size * 0.48} width={1.9} color={COLOR.fg} />
-    </Pressable>
-  );
-}
-
-/**
- * A page's main actions in one row (Tomorrow, Execute, Done on Home's cards and on a task's page): wide buttons that
- * share the width, each its icon and its word inside. `primary` is the one main action: navy. With a card dragged its
- * way (`drag`, `direction`), a button lights as far as the drag has gone, fully where letting go acts; a press lights
- * it too.
- */
-export function ActionBar({ children, style }) {
-  return <View style={[styles.actionBar, style]}>{children}</View>;
-}
-
-export function ActionPill({ icon, caption, label, primary, disabled, drag, direction, onPress, onLongPress }) {
-  const pressed = useSharedValue(0);
-  const lit = useAnimatedStyle(() => ({
-    opacity: Math.max(pressed.get(), drag && direction ? toward(direction, drag.x.get(), drag.y.get()) : 0),
-  }));
-  const ink = primary ? COLOR.ink : COLOR.fg;
-  const inside = (color) => (
-    <>
-      <Icon d={icon} size={19} width={2} color={color} />
-      <Text numberOfLines={1} style={[styles.pillText, { color }]}>{caption}</Text>
-    </>
-  );
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label ?? caption} accessibilityState={{ disabled: !!disabled }}
-      disabled={disabled} onPress={onPress} onLongPress={onLongPress}
-      onPressIn={() => pressed.set(withTiming(1, { duration: 90 }))} onPressOut={() => pressed.set(withTiming(0, { duration: 220 }))}
-      style={[styles.pill, primary && styles.pillPrimary, disabled && styles.disabled]}>
-      {inside(ink)}
-      {/* Lit: the same icon and word, dark on a light fill, laid exactly over the ones at rest. */}
-      <Reanimated.View pointerEvents="none" style={[styles.pillLit, primary && styles.pillLitPrimary, lit]}>
-        {inside(COLOR.bg)}
-      </Reanimated.View>
     </Pressable>
   );
 }
@@ -245,18 +211,9 @@ const styles = StyleSheet.create({
   kicker: { color: COLOR.dim, fontSize: 13, fontWeight: "500" },
   sheetTitle: { color: COLOR.strong, fontSize: 26, lineHeight: 32, fontWeight: "300", letterSpacing: -0.5, marginTop: 2 },
   sheetMessage: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 8 },
-  actionBar: { flexDirection: "row", gap: 10 },
-  pill: {
-    flex: 1, height: 52, borderRadius: 26, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    backgroundColor: "#141417", borderWidth: 1, borderColor: "#1f1f23", overflow: "hidden",
-  },
-  pillPrimary: { backgroundColor: COLOR.accentStrong, borderColor: "rgba(149,171,217,0.35)" },
-  pillLit: {
-    ...StyleSheet.absoluteFillObject, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    backgroundColor: COLOR.strong,
-  },
-  pillLitPrimary: { backgroundColor: COLOR.accent },
-  pillText: { fontSize: 15, fontWeight: "500", letterSpacing: -0.1 },
+  dotButton: { alignItems: "center", gap: 9 },
+  dotCaption: { color: COLOR.dim, fontSize: 12.5, fontWeight: "500" },
+  dotCaptionPrimary: { color: COLOR.accentFg },
   track: { height: 3, borderRadius: 1.5, backgroundColor: COLOR.ctl, overflow: "hidden" },
   trackDone: { height: 3, borderRadius: 1.5 },
   fact: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: INSET, paddingVertical: 13 },
@@ -294,6 +251,75 @@ export function DangerButton({ label, onPress, disabled, style, small }) {
 /** What's chosen or waits for you, as a chosen Choice is drawn: a navy wash inside a navy outline. */
 export const SELECTED = { backgroundColor: "rgba(46,75,145,0.28)", borderColor: COLOR.accent };
 
+/* Home's buttons: rings of dots that turn solid and fill as a card is dragged their way. */
+
+/** Where the dots of a button's ring sit: `n` round a circle of radius `r` in a button `size` across. */
+function ringDots(size, r, n) {
+  return Array.from({ length: n }, (_, i) => {
+    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+    return { x: size / 2 + r * Math.cos(a), y: size / 2 + r * Math.sin(a) };
+  });
+}
+
+/**
+ * An icon's dots, on its own line drawing: dots `pitch` apart along each of the icon's lines (and, for a filled icon,
+ * over its inside too), placed as the drawing is, `s` across in the middle of a button `size` across. So the dots at
+ * rest and the lines they turn into lie exactly on each other.
+ */
+function iconDots(d, size, s, pitch, filled) {
+  const path = Skia.Path.MakeFromSVGString(d);
+  if (!path) return [];
+  const unit = s / 24;
+  const step = pitch / unit;
+  const at = (x, y) => ({ x: size / 2 - s / 2 + x * unit, y: size / 2 - s / 2 + y * unit });
+  const points = [];
+  const near = (x, y, gap) => points.some((p) => Math.hypot(p.x - x, p.y - y) < gap);
+  // The first line's own spacing, from its start: a filled icon's inside takes the same grid.
+  let grid = null;
+  const iter = Skia.ContourMeasureIter(path, false, 1);
+  for (let contour = iter.next(); contour; contour = iter.next()) {
+    const length = contour.length();
+    // Its corners (where the line turns), each with a dot, and the dots spaced evenly between them.
+    const fine = 0.25;
+    const corners = [0];
+    let before = contour.getPosTan(0)[1];
+    for (let along = fine; along < length; along += fine) {
+      const tangent = contour.getPosTan(along)[1];
+      const turn = Math.abs(Math.atan2(before.x * tangent.y - before.y * tangent.x, before.x * tangent.x + before.y * tangent.y));
+      if (turn > 0.35 && along - fine / 2 - corners[corners.length - 1] > step / 2) corners.push(along - fine / 2);
+      before = tangent;
+    }
+    corners.push(length);
+    for (let c = 1; c < corners.length; c++) {
+      const from = corners[c - 1];
+      const span = corners[c] - from;
+      const n = Math.max(1, Math.round(span / step));
+      if (!grid) {
+        const [start] = contour.getPosTan(0);
+        grid = { x: start.x, y: start.y, step: span / n };
+      }
+      for (let i = 0; i <= n; i++) {
+        const [pos] = contour.getPosTan(from + (i * span) / n);
+        // Where two lines meet (an arrow's head on its shaft, a corner), one dot.
+        if (!near(pos.x, pos.y, step * 0.6)) points.push({ x: pos.x, y: pos.y });
+      }
+    }
+  }
+  if (filled && grid) {
+    // The inside, on the outline's own grid, kept clear of the outline's dots.
+    const bounds = path.getBounds();
+    const g = grid.step;
+    const x0 = grid.x - Math.ceil((grid.x - bounds.x) / g) * g;
+    const y0 = grid.y - Math.ceil((grid.y - bounds.y) / g) * g;
+    for (let y = y0; y <= bounds.y + bounds.height; y += g) {
+      for (let x = x0; x <= bounds.x + bounds.width; x += g) {
+        if (path.contains(x, y) && !near(x, y, g * 0.85)) points.push({ x, y });
+      }
+    }
+  }
+  return points.map((p) => at(p.x, p.y));
+}
+
 /** How far a drag has gone toward `direction` (right, left, up), 0 to 1: full where letting go acts. */
 export function toward(direction, x, y) {
   "worklet";
@@ -301,6 +327,120 @@ export function toward(direction, x, y) {
   const d = direction === "up" ? (up ? -y : 0) : up ? 0 : direction === "right" ? x : -x;
   return Math.min(1, Math.max(0, (d - 16) / (SWIPE_FAR - 16)));
 }
+
+/**
+ * The app's one round button. At rest a ring of dots with its icon in dots, on its line drawing's own lines.
+ * Pressed, or with a card dragged its way (`drag` and `direction`), it turns solid: the dots join into a line, the icon
+ * into its line drawing (`icon`), and a fill rises from the bottom like a glass filling, full where letting go acts;
+ * the icon stays in sight, dark under the fill (white on navy). `primary` is the one main action: navy and larger.
+ * `caption` is the word under it.
+ */
+export const DotButton = memo(function DotButton({ icon, label, caption, primary, size: given, fill, drag, direction, onPress, onLongPress, disabled, style }) {
+  const size = given ?? (primary ? 72 : 58);
+  const r = size / 2 - 2;
+  const small = size < 50;
+  const s = small ? 18 : primary ? 28 : 24;
+  const filled = icon === ICON.play;
+  const shape = useMemo(() => ({
+    ring: ringDots(size, r, Math.round(size * (primary ? 0.42 : 0.41))),
+    icon: icon ? iconDots(icon, size, s, small ? 2.6 : primary ? 3.4 : 3.1, filled) : [],
+  }), [size, r, primary, icon, small, s, filled]);
+  const idle = primary ? COLOR.accent : small ? "#4a4a4f" : "#3a3a3f";
+  const ink = primary ? COLOR.accentFg : COLOR.fg;
+  const dark = primary ? COLOR.ink : COLOR.bg;
+  const tint = fill ?? (primary ? COLOR.accentStrong : small ? "#2c2c31" : COLOR.strong);
+  const under = fill || primary || !small ? dark : COLOR.strong;
+  const dotR = small ? 1.05 : primary ? 1.6 : 1.4;
+  const iconR = small ? 0.85 : primary ? 1.2 : 1.05;
+  const pressed = useSharedValue(0);
+  const picture = useDerivedValue(() => createPicture((canvas) => {
+    const p = Math.max(pressed.get(), drag ? toward(direction, drag.x.get(), drag.y.get()) : 0);
+    // How far the dots have turned into lines: done within the first third of the way.
+    const m = Math.min(1, p * 3);
+    const c = size / 2;
+    const level = size - 2 - p * (size - 4);
+    const paint = Skia.Paint();
+    paint.setAntiAlias(true);
+    const path = icon ? Skia.Path.MakeFromSVGString(icon) : null;
+    const drawIcon = (top, height, color, alpha) => {
+      if (!path || height <= 0 || alpha <= 0) return;
+      canvas.save();
+      canvas.clipRect(Skia.XYWHRect(0, top, size, height), ClipOp.Intersect, true);
+      canvas.translate(c - s / 2, c - s / 2);
+      canvas.scale(s / 24, s / 24);
+      paint.setStyle(filled ? PaintStyle.Fill : PaintStyle.Stroke);
+      paint.setStrokeWidth(small ? 2.1 : 2);
+      paint.setStrokeCap(StrokeCap.Round);
+      paint.setStrokeJoin(StrokeJoin.Round);
+      paint.setColor(Skia.Color(color));
+      paint.setAlphaf(alpha);
+      canvas.drawPath(path, paint);
+      canvas.restore();
+      paint.setStyle(PaintStyle.Fill);
+    };
+
+    // At rest: the ring and the icon in dots, fading as they turn into lines.
+    if (m < 1) {
+      paint.setColor(Skia.Color(idle));
+      paint.setAlphaf(1 - m);
+      for (const d of shape.ring) canvas.drawCircle(d.x, d.y, dotR, paint);
+      if (shape.icon.length) {
+        paint.setColor(Skia.Color(ink));
+        paint.setAlphaf(1 - m);
+        for (const d of shape.icon) canvas.drawCircle(d.x, d.y, iconR, paint);
+      } else drawIcon(0, size, small ? COLOR.mut : ink, (1 - m) * (small ? 1 : 0.8));
+    }
+    if (m <= 0) return;
+
+    // The fill: a glass filling from the bottom, its surface rippling, calm when empty and when full.
+    const amp = (small ? 1 : 1.8) * Math.sin(p * Math.PI);
+    const water = Skia.Path.Make();
+    water.moveTo(0, level);
+    for (let x = 0; x <= size; x += 2) water.lineTo(x, level + amp * Math.sin(x / 6 + p * 11));
+    water.lineTo(size, size);
+    water.lineTo(0, size);
+    water.close();
+    const glass = Skia.Path.Make();
+    glass.addCircle(c, c, r);
+    canvas.save();
+    canvas.clipPath(glass, ClipOp.Intersect, true);
+    paint.setColor(Skia.Color(tint));
+    paint.setAlphaf(1);
+    canvas.drawPath(water, paint);
+    canvas.restore();
+
+    // The ring as a line, in the fill's colour.
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeWidth(small ? 1.3 : 1.6);
+    paint.setColor(Skia.Color(fill || primary ? tint : COLOR.fg));
+    paint.setAlphaf(m);
+    canvas.drawCircle(c, c, r, paint);
+    paint.setStyle(PaintStyle.Fill);
+
+    // The icon as a line drawing: its own colour above the fill's surface, dark under it.
+    drawIcon(0, level, ink, m);
+    drawIcon(level, size - level, under, m);
+  }, { width: size, height: size }));
+
+  const press = () => {
+    pressed.set(withTiming(1, { duration: 200 }));
+  };
+  const release = () => {
+    pressed.set(withDelay(140, withTiming(0, { duration: 280 })));
+  };
+  return (
+    <View style={[styles.dotButton, style]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={label ?? caption} accessibilityState={{ disabled: !!disabled }}
+        disabled={disabled} onPress={onPress} onLongPress={onLongPress} onPressIn={press} onPressOut={release} hitSlop={10}
+        style={[{ width: size, height: size }, disabled && styles.disabled]}>
+        <Canvas style={{ width: size, height: size }} pointerEvents="none">
+          <Picture picture={picture} />
+        </Canvas>
+      </Pressable>
+      {caption ? <Text numberOfLines={1} style={[styles.dotCaption, primary && styles.dotCaptionPrimary]}>{caption}</Text> : null}
+    </View>
+  );
+});
 
 /** How far something got: a line in `color` (a project's; grey by default) on a dim track, `done` of `total`. */
 export function Track({ done, total, color = COLOR.fg, style }) {
