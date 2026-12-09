@@ -2576,7 +2576,7 @@ index 0000000000..7f482ed824
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..f16d8c1d68
+index 0000000000..b9a7ab1ec9
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 @@ -0,0 +1,1131 @@
@@ -2865,10 +2865,10 @@ index 0000000000..f16d8c1d68
 +  areaOf: (project: EnvironmentProject) => PlanArea | null;
 +  scratch: boolean;
 +  computers: ReadonlyArray<PlanComputer>;
-+  here: PlanComputer | null;
++  thisComputer: PlanComputer | null;
 +}): PhonePlace[] {
-+  const { primary, here } = input;
-+  const hereName = here?.name ?? "this computer";
++  const { primary, thisComputer } = input;
++  const hereName = thisComputer?.name ?? "this computer";
 +  const here = input.projects.filter((p) => p.environmentId === primary);
 +  const byFolder = new Map(here.map((p) => [folderKey(p.workspaceRoot ?? ""), p]));
 +  const shown = new Set<string>();
@@ -2899,7 +2899,7 @@ index 0000000000..f16d8c1d68
 +  for (const area of input.areas) {
 +    // Its own computer, when it's another one: where its threads start by default (Area.deviceId).
 +    const home = computerOf(input.computers, area.deviceId);
-+    const elsewhere = home && home !== here && !home.here ? home : null;
++    const elsewhere = home && home !== thisComputer && !home.here ? home : null;
 +    const areaFolder = own(area.workspace);
 +    place({
 +      value: `area:${area.id}`,
@@ -3087,7 +3087,7 @@ index 0000000000..f16d8c1d68
 +          areaOf,
 +          scratch: scratchWorkspaceRootFor(primary) !== null,
 +          computers: plan?.computers ?? [],
-+          here: hereComputer,
++          thisComputer: hereComputer,
 +        });
 +  const search = query.trim();
 +  const shown = search
