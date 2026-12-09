@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import Svg, { Circle, G, Line, Rect, Text as SvgText } from "react-native-svg";
 import { useSharedValue } from "react-native-reanimated";
 import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode } from "./api";
 import { CODE_INPUT, useExecute } from "./handoff";
-import { AGENT, COLOR, DOT_ICON, DotIcon, EDGE, ICON, Icon, SUBTITLE, SkeletonRows, TAB_H, TYPE, animateLayout, haptic } from "./theme";
+import { AGENT, AGENT_COLOR, COLOR, DOT_ICON, DotIcon, EDGE, ICON, Icon, SUBTITLE, SkeletonRows, TAB_H, TYPE, animateLayout, haptic } from "./theme";
 import { EventRow, Section, TaskRow, markDone } from "./tasks";
 import { useSheet } from "./sheet";
 import { Deck } from "./deck";
@@ -268,6 +269,8 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
             </Pressable>
           </View>)}
 
+        {view === "cards" && home && <DayLine width={width - 2 * EDGE} events={home.events} tasks={all} live={live} onPress={() => onOpen("/calendar", "Calendar")} />}
+
         {home?.asks?.length > 0 && <Section title="Needs your answer" count={home.asks.length}>
           {home.asks.map((a, i) => (
             <View key={a.id} style={[styles.ask, i < home.asks.length - 1 && styles.divider]}>
@@ -338,6 +341,10 @@ const styles = StyleSheet.create({
   askPrimary: { backgroundColor: COLOR.strong },
   askPrimaryText: { color: COLOR.bg },
   deck: { marginTop: 4 },
+  dayLine: { marginTop: 34, marginBottom: 8 },
+  dayHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginBottom: 6 },
+  dayLabel: { color: COLOR.dim, fontSize: 13, fontWeight: "500" },
+  dayNext: { color: COLOR.mut2, fontSize: 13, flexShrink: 1, textAlign: "right" },
   empty: { alignItems: "center", paddingVertical: 48, gap: 8 },
   emptyTitle: { color: COLOR.fg2, fontSize: 16.5, fontWeight: "500", textAlign: "center" },
   emptyText: { color: COLOR.mut2, fontSize: 14.5, textAlign: "center", lineHeight: 20 },
@@ -345,3 +352,89 @@ const styles = StyleSheet.create({
   retryText: { color: COLOR.fg, fontSize: 15 },
   input: { flex: 1, color: COLOR.fg, fontSize: TYPE.body, paddingVertical: 11 },
 });
+
+/** A local "YYYY-MM-DDTHH:mm" as milliseconds. */
+function stampMs(stamp) {
+  const [y, m, d] = stamp.slice(0, 10).split("-").map(Number);
+  const [h, min] = stamp.slice(11, 16).split(":").map(Number);
+  return new Date(y, m - 1, d, h, min).getTime();
+}
+
+/** A row of dots from `from` to `to` at `y`, `gap` apart. */
+function dotRow(from, to, y, gap, r, fill, key) {
+  return Array.from({ length: Math.max(0, Math.floor((to - from) / gap) + 1) },
+    (_, i) => <Circle key={`${key}${i}`} cx={from + i * gap} cy={y} r={r} fill={fill} />);
+}
+
+/**
+ * Today on one line, under the cards: what's behind you solid, what's ahead dotted, now in navy. The calendar's
+ * events sit on it as bars (dots while they're ahead), the planned tasks as marks at their times (filled once done),
+ * and each agent at work as a line in its colour from when it started. Tap it for the calendar.
+ */
+function DayLine({ width, events, tasks, live, onPress }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const today = new Date(now);
+  const at = (hour) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hour).getTime();
+  const timed = (events ?? []).filter((e) => e.start?.length > 10)
+    .map((e) => ({ ...e, from: stampMs(e.start), to: e.end?.length > 10 ? stampMs(e.end) : stampMs(e.start) + 30 * 60_000 }));
+  const marks = tasks.filter((t) => t.plannedTime && t.planned)
+    .map((t) => ({ id: t.id, done: t.done, at: stampMs(`${t.planned}T${t.plannedTime}`) }))
+    .filter((m) => new Date(m.at).toDateString() === today.toDateString());
+  const hours = [today.getHours(), ...timed.flatMap((e) => [new Date(e.from).getHours(), new Date(e.to).getHours() + 1]),
+    ...marks.map((m) => new Date(m.at).getHours())];
+  const first = Math.min(8, ...hours);
+  const last = Math.min(24, Math.max(20, ...hours.map((h) => h + 1)));
+  const start = at(first);
+  const end = at(last);
+  const pad = 4;
+  const x = (ms) => pad + ((Math.min(end, Math.max(start, ms)) - start) / (end - start)) * (width - 2 * pad);
+  const nowX = x(now);
+  const axis = 34;
+  const step = last - first > 12 ? 4 : 3;
+  const labels = [];
+  for (let h = Math.ceil(first / step) * step; h <= last; h += step) labels.push(h);
+  const agents = (live ?? []).filter((l) => l.since);
+  const next = timed.find((e) => e.from > now);
+  const label = next ? `Next at ${new Date(next.from).toTimeString().slice(0, 5)}: ${next.title}`
+    : timed.length ? "Nothing more on the calendar" : "Nothing on the calendar";
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Your day. ${label}. Open the calendar`} onPress={onPress}
+      style={({ pressed }) => [styles.dayLine, pressed && styles.headPressed]}>
+      <View style={styles.dayHead}>
+        <Text style={styles.dayLabel}>Your day</Text>
+        <Text numberOfLines={1} style={styles.dayNext}>{label}</Text>
+      </View>
+      <Svg width={width} height={64}>
+        {/* The day itself: solid behind you, dotted ahead. */}
+        <Line x1={pad} y1={axis} x2={nowX} y2={axis} stroke={COLOR.lineStrong} strokeWidth={1.5} strokeLinecap="round" />
+        {dotRow(nowX + 6, width - pad, axis, 6, 1, COLOR.faint, "a")}
+        {/* The calendar's events: bars once begun, dots while ahead. */}
+        {timed.map((e) => {
+          const a = x(e.from);
+          const b = Math.max(a + 3, x(e.to));
+          const split = Math.min(b, Math.max(a, nowX));
+          return <G key={e.id}>
+            {split > a && <Rect x={a} y={axis - 14} width={split - a} height={6} rx={3} fill={e.done ? COLOR.dim : COLOR.mut2} />}
+            {b > split && dotRow(Math.max(split + 2, a + 1.5), b - 1.5, axis - 11, 4, 1.4, COLOR.mut, e.id)}
+          </G>;
+        })}
+        {/* Each agent at work, from when it started up to now, in its colour. */}
+        {agents.map((l, i) => <Line key={l.id} x1={x(l.since)} y1={axis + 8 + i * 4} x2={nowX} y2={axis + 8 + i * 4}
+          stroke={AGENT_COLOR[l.agent] ?? COLOR.fg} strokeWidth={2} strokeLinecap="round" />)}
+        {/* The planned tasks at their times: filled once done, a ring while still to do. */}
+        {marks.map((m) => (m.done
+          ? <Circle key={`t${m.id}`} cx={x(m.at)} cy={axis} r={3} fill={COLOR.fg} />
+          : <Circle key={`t${m.id}`} cx={x(m.at)} cy={axis} r={3} fill={COLOR.bg} stroke={COLOR.mut} strokeWidth={1.2} />))}
+        {/* Now. */}
+        <Line x1={nowX} y1={axis - 20} x2={nowX} y2={axis + 16} stroke={COLOR.accent} strokeWidth={1} opacity={0.6} />
+        <Circle cx={nowX} cy={axis} r={4.5} fill={COLOR.accentStrong} stroke={COLOR.accent} strokeWidth={1.5} />
+        {labels.map((h) => <SvgText key={h} x={x(at(h))} y={60} fill={COLOR.dim} fontSize={11}
+          textAnchor={h === first ? "start" : h === last ? "end" : "middle"}>{String(h).padStart(2, "0")}</SvgText>)}
+      </Svg>
+    </Pressable>
+  );
+}

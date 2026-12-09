@@ -169,6 +169,9 @@ export async function mobileList(which: string) {
  * there for its agent (done-when items, what it needs, its latest session) kept apart for the phone to fold away.
  * Null for a task that doesn't exist or is hidden (its area or project put aside), as the planner's pages do.
  */
+/** A local stamp as milliseconds since the epoch (the server's time zone), for the phone's clocks. */
+const msOf = (stamp: string | null | undefined) => (stamp ? parseLocal(stamp).getTime() : null);
+
 export async function mobileTaskDetail(id: number) {
   const [task, projects, areas] = await Promise.all([repo.getTask(id), repo.listProjects(), repo.listAreas()]);
   if (!task) return null;
@@ -176,10 +179,25 @@ export async function mobileTaskDetail(id: number) {
   const project = task.projectId ? byProject.get(task.projectId) : undefined;
   if (task.projectId && !project) return null;
   if (task.areaId && !areas.some((a) => a.id === task.areaId)) return null;
-  const sessions = await repo.listSessions({ taskId: id });
+  const [sessions, reports] = await Promise.all([repo.listSessions({ taskId: id }), repo.reportsForTasks([id], 12)]);
   const latest = sessions.sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
   return {
     ...mobileTask(task, byProject, areas),
+    // Its project's landing, for the task's timeline.
+    target: project?.targetDate ?? null,
+    /**
+     * The task's life for its timeline: when it was made and done (ms), the days it's planned and due (local dates,
+     * as the rows have them), each session's span (ms; `end` null while it runs) and each hand-back (ms).
+     */
+    timeline: {
+      created: msOf(task.createdAt),
+      done: msOf(task.completedAt),
+      sessions: [...sessions].reverse().map((s) => ({
+        id: s.id, agent: s.agent, status: s.status, start: msOf(s.startedAt),
+        end: isLiveSession(s) ? null : msOf(s.endedAt ?? s.finishedAt ?? s.startedAt),
+      })),
+      reports: (reports.get(id) ?? []).map((r) => ({ at: msOf(r.createdAt), outcome: r.outcome, summary: firstLine(r.summary) })),
+    },
     description: task.description,
     estimateMin: task.estimateMin,
     repeat: task.repeat,
@@ -269,8 +287,6 @@ export async function mobileTimeline() {
 const EARLIER_SESSIONS = 20;
 const LINE_MAX = 160;
 
-/** A local stamp as milliseconds since the epoch (the server's time zone), for the phone's clocks. */
-const msOf = (stamp: string | null | undefined) => (stamp ? parseLocal(stamp).getTime() : null);
 
 /** The first line of a text, its Markdown marks taken off, cut to a line's length. */
 function firstLine(text: string) {
@@ -389,6 +405,11 @@ export async function mobileProject(id: string) {
     // Who does its tasks unless a task says otherwise.
     agent: project.agent,
     ...progressOf(project.id, tasks),
+    // For its progress chart: when each of its tasks (not canceled) was made and done, ms, oldest first.
+    burn: {
+      created: tasks.filter((t) => t.projectId === id && t.status !== "canceled").map((t) => msOf(t.createdAt)).filter((n) => n != null).sort(),
+      done: tasks.filter((t) => t.projectId === id && t.status === "done").map((t) => msOf(t.completedAt)).filter((n) => n != null).sort(),
+    },
     tasks: tasks.filter((t) => t.projectId === id && isOpen(t)).sort(order).map((t) => mobileTask(t, byProject, areas)),
     related: tasks.filter((t) => t.relatedProjectId === id && !t.projectId && isOpen(t)).sort(order).map((t) => mobileTask(t, byProject, areas)),
     href: `/project/${encodeURIComponent(project.id)}`,

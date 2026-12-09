@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import Svg, { Circle, Rect, Text as SvgText } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
 import { COLOR, EDGE, TAB_H, TYPE, haptic } from "./theme";
 import { EventRow, LoadingGroup, TaskRow, dayTitle, markDone } from "./tasks";
@@ -78,6 +79,7 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
           {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
         </PageHead>
         {!list && !error && <LoadingGroup rows={6} />}
+        {which === "upcoming" && list && <Load sections={list.sections} today={today} />}
         {list?.sections.map((s) => {
           if (!(s.events.length + s.tasks.length)) return null;
           const open = s.title ? s.tasks.filter((t) => !t.done).length : 0;
@@ -95,8 +97,60 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
   );
 }
 
+/** "YYYY-MM-DD" of a date, local. */
+const dayOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/**
+ * The next two weeks at a glance, over Upcoming's days: a column a day, a dot for each task (a ring of dots while
+ * it's still to do, filled once done) and a short bar for each event, today in navy. How full each day is, before
+ * you read the rows.
+ */
+function Load({ sections, today }) {
+  const { width } = useWindowDimensions();
+  const w = width - 2 * EDGE;
+  const byDay = new Map(sections.filter((s) => s.title).map((s) => [s.title.slice(0, 10), s]));
+  const days = Array.from({ length: 14 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
+  const col = w / days.length;
+  const most = Math.max(4, ...days.map((d) => {
+    const s = byDay.get(dayOf(d));
+    return s ? s.tasks.length + s.events.length : 0;
+  }));
+  const pitch = Math.min(9, 84 / most);
+  const base = 100;
+  return (
+    <View style={styles.load}>
+      <Svg width={w} height={base + 34}>
+        {days.map((d, i) => {
+          const s = byDay.get(dayOf(d));
+          const cx = col * i + col / 2;
+          const isToday = i === 0;
+          const weekend = d.getDay() === 0 || d.getDay() === 6;
+          const items = s ? [...s.events.map((e) => ({ kind: "event", id: e.id, done: e.done })), ...s.tasks.map((t) => ({ kind: "task", id: t.id, done: t.done }))] : [];
+          return [
+            ...items.map((it, k) => {
+              const cy = base - 6 - k * pitch;
+              if (it.kind === "event") return <Rect key={`${i}e${it.id}`} x={cx - 5} y={cy - 1.5} width={10} height={3} rx={1.5} fill={COLOR.mut2} />;
+              return it.done
+                ? <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.6} fill={COLOR.fg} />
+                : <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.4} fill="none" stroke={isToday ? COLOR.accent : COLOR.mut} strokeWidth={1.2} strokeDasharray="1.2 1.6" />;
+            }),
+            !items.length && <Circle key={`${i}z`} cx={cx} cy={base - 6} r={1} fill={COLOR.faint} />,
+            <SvgText key={`${i}d`} x={cx} y={base + 14} fill={isToday ? COLOR.accent : weekend ? COLOR.faint : COLOR.dim} fontSize={10.5} fontWeight="500" textAnchor="middle">
+              {d.toLocaleDateString("en-GB", { weekday: "narrow" })}
+            </SvgText>,
+            <SvgText key={`${i}n`} x={cx} y={base + 29} fill={isToday ? COLOR.accent : weekend ? COLOR.faint : COLOR.mut2} fontSize={12} textAnchor="middle">
+              {String(d.getDate())}
+            </SvgText>,
+          ];
+        })}
+      </Svg>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
   scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
   stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
+  load: { marginTop: -4, marginBottom: 26 },
 });

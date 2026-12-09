@@ -124,7 +124,7 @@ function figure(cols, big, first, second, color) {
  * that row the next card fills: it lights as you drag a card toward done (DotDisplay's `drag`).
  */
 function leftScreen(cols, left, total) {
-  const { tx, cells } = figure(cols, String(left), "LEFT", `OF ${total}`, COLOR.strong);
+  const { tx, cells } = figure(cols, String(left), "LEFT", left === total ? "TODAY" : `OF ${total}`, COLOR.strong);
   if (tx === null) return { cells, pulse: null, bar: null };
   const n = right(cols) - tx + 1;
   const done = total - left;

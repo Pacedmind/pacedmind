@@ -107,21 +107,21 @@ export function usePull(refresh) {
   return <RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />;
 }
 
-/** The time now, again each minute while `on`, for "how long" and "when". */
-function useNow(on) {
+/** The time now, again every `every` ms (a minute unless said) while `on`, for "how long" and "when". */
+export function useNow(on, every = 60_000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!on) return;
-    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    const timer = setInterval(() => setNow(Date.now()), every);
     return () => clearInterval(timer);
-  }, [on]);
+  }, [on, every]);
   return now;
 }
 
-/** How long since `ms`: "just now", "12 min", "2 h 5 min", "3 days". */
-function since(ms, now) {
-  const min = Math.max(0, Math.round((now - ms) / 60_000));
-  if (min < 1) return "just now";
+/** A length of time: "under a minute", "12 min", "2 h 5 min", "3 days". */
+function span(ms) {
+  const min = Math.max(0, Math.round(ms / 60_000));
+  if (min < 1) return "under a minute";
   if (min < 60) return `${min} min`;
   const h = Math.floor(min / 60);
   if (h < 24) return `${h} h${h < 10 && min % 60 ? ` ${min % 60} min` : ""}`;
@@ -143,26 +143,111 @@ function when(ms, now) {
 
 const OUTCOME = { done: "Done", partial: "Partly done", blocked: "Blocked" };
 const ENDED = { done: "Done", closed: "Closed", failed: "Failed", finished: "Finished" };
+/** The run lines' scale: the longest session at work, or half an hour while every one is shorter. */
+const RUN_SCALE = 30 * 60_000;
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const agentName = (s) => AGENT[s.agent] ?? s.agent;
 
 /** A colour dot at a row's start: the project's, an agent's. */
 export const Dot = ({ color }) => <View style={[styles.dot, { backgroundColor: color ?? COLOR.faint }]} />;
 
-/** A session's line under its title: its project and agent, and how its report says it went. */
-function line(s, { outcome = true } = {}) {
+/**
+ * A page's numbers under its title, big and thin, each with what it counts under it: "12 projects", "2 waiting for
+ * you". `tone` "accent" (navy: what waits for you) or "danger" (late) colours a number.
+ */
+export function Stats({ items }) {
+  return (
+    <View style={styles.stats}>
+      {items.filter(Boolean).map((s) => (
+        <View key={s.label} style={styles.stat} accessible accessibilityLabel={`${s.value} ${s.label}`}>
+          <Text style={[styles.statValue, s.tone === "accent" && styles.accent, s.tone === "danger" && styles.danger]}>{s.value}</Text>
+          <Text style={styles.statLabel}>{s.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** A session's line for the hold sheet: its project and agent, and how its report says it went. */
+function line(s) {
   const r = s.report;
   return [
     s.task?.project,
-    AGENT[s.agent] ?? s.agent,
-    outcome && r && r.outcome !== "done" ? OUTCOME[r.outcome] : null,
-    r?.questions ? `${r.questions} ${r.questions === 1 ? "question" : "questions"}` : null,
+    agentName(s),
+    r && r.outcome !== "done" ? OUTCOME[r.outcome] : null,
+    r?.questions ? plural(r.questions, "question", "questions") : null,
   ].filter(Boolean).join(" · ");
 }
 
+/** How long a session at work has been at it, a stopwatch that counts while the page shows: "12:05", "1:12:05". */
+function Elapsed({ from, on }) {
+  const now = useNow(on, 1000);
+  const s = Math.max(0, Math.floor((now - from) / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor(s / 60) % 60;
+  const text = h ? `${h}:${pad2(m)}:${pad2(s % 60)}` : `${m}:${pad2(s % 60)}`;
+  return <Text style={styles.elapsed} accessibilityLabel={`At it for ${span(now - from)}`}>{text}</Text>;
+}
+
 /**
- * Sessions as the phone's own screen (src/server/mobile.ts mobileSessions): the ones finished and waiting for your
- * review, with their report's first line; the agents at work, each in its own colour, how long it has been at it and,
- * in navy, what it waits for you about; and the last that ended. A row opens its task; holding it also offers the
- * session's page in the planner, with the report in full.
+ * The time a session at work has run, as a solid line in its agent's colour (solid: it's happening), as long against
+ * the row as its time against the longest at work (or half an hour). It grows while the page shows.
+ */
+function RunLine({ from, oldest, color, on }) {
+  const now = useNow(on, 10_000);
+  const share = Math.min(1, Math.max(0.02, (now - from) / Math.max(RUN_SCALE, now - oldest)));
+  return (
+    <View style={styles.runLine}>
+      <View style={[styles.run, { width: `${Math.round(share * 1000) / 10}%`, backgroundColor: color ?? COLOR.fg }]} />
+    </View>
+  );
+}
+
+/**
+ * A session as a row, the same in every group: its colour dot, its task's title, its project and agent. At work
+ * (`kind` "running"): the agent's colour, what it waits for you about (navy) or said last, a solid line for the time
+ * it has run and a stopwatch. Ended ("waiting" for your review, or "earlier"): its report's first line, how it went,
+ * how long it ran and, at its end, when it ended.
+ */
+function SessionRow({ s, kind, now, oldest, on, last, onPress, onLongPress }) {
+  const title = s.title ?? "A session";
+  const common = { last, label: title, title, onPress, onLongPress };
+  if (kind === "running") {
+    const where = `${agentName(s)}${s.computer ? ` on ${s.computer}` : ""}`;
+    return (
+      <Row {...common} start={<Dot color={AGENT_COLOR[s.agent]} />}
+        meta={[s.task?.project, where, s.status === "starting" && "starting"].filter(Boolean).join(" · ")}
+        end={s.startedAt ? <Elapsed from={s.startedAt} on={on} /> : null}>
+        {s.waits ? <Text numberOfLines={1} style={styles.waits}>{s.waits}</Text>
+          : s.latest ? <Text numberOfLines={1} style={styles.latest}>{s.latest}</Text> : null}
+        {s.startedAt ? <RunLine from={s.startedAt} oldest={oldest} color={AGENT_COLOR[s.agent]} on={on} /> : null}
+      </Row>
+    );
+  }
+  const r = s.report;
+  const outcome = r ? OUTCOME[r.outcome] ?? "Reported" : kind === "waiting" ? "No report" : ENDED[s.status] ?? "Ended";
+  const ran = s.startedAt && s.endedAt && s.endedAt > s.startedAt ? span(s.endedAt - s.startedAt) : null;
+  return (
+    <Row {...common} start={<Dot color={s.task?.color} />} meta={[s.task?.project, agentName(s)].filter(Boolean).join(" · ")}
+      end={when(s.endedAt, now)}>
+      {r?.summary ? <Text numberOfLines={kind === "waiting" ? 2 : 1} style={styles.summary}>{r.summary}</Text> : null}
+      <Text numberOfLines={1} style={styles.outcome}>
+        <Text style={styles.outcomeWord}>{outcome}</Text>
+        {ran ? ` · ran ${ran}` : ""}
+        {r?.questions ? <Text style={kind === "waiting" ? styles.waits : null}>{` · ${plural(r.questions, "question", "questions")}`}</Text> : null}
+      </Text>
+    </Row>
+  );
+}
+
+/**
+ * Sessions as the phone's own screen (src/server/mobile.ts mobileSessions): how many wait for you and how many are at
+ * work, in big numbers; then the ones finished and waiting for your review, with their report's first line and how
+ * they went; the agents at work, each in its own colour, with what it waits for you about (navy) or said last, the
+ * time it has run as a solid line and a stopwatch; and the last that ended, with how they went. A row opens its task;
+ * holding it also offers the session's page in the planner, with the report in full.
  */
 export function SessionsScreen({ origin, api, url, title = "Sessions", onOpen, onOpenWeb, onClose, onSignedOut, active = true, reload = 0 }) {
   const load = useCallback(() => api.sessions(), [api]);
@@ -196,53 +281,28 @@ export function SessionsScreen({ origin, api, url, title = "Sessions", onOpen, o
         const waiting = data?.waiting ?? [];
         const running = data?.running ?? [];
         const earlier = data?.earlier ?? [];
-        const subtitle = data && ([
-          waiting.length && `${waiting.length} waiting for you`,
-          running.length && `${running.length} at work`,
-        ].filter(Boolean).join(" · ") || "Nothing waits for you");
+        const oldest = Math.min(now, ...running.map((s) => s.startedAt ?? now));
+        const busy = waiting.length > 0 || running.length > 0;
+        const rows = (list, kind) => list.map((s, i) => (
+          <SessionRow key={s.id} s={s} kind={kind} now={now} oldest={oldest} on={active} last={i === list.length - 1}
+            onPress={() => open(s)} onLongPress={() => hold(s)} />
+        ));
         return (
           <ScrollView contentContainerStyle={styles.scroll} refreshControl={refreshControl}>
             {/* Opened from More: the way back over the title; as a tab, the title alone. */}
-            <PageHead title={title} subtitle={subtitle} onBack={onClose}>
+            <PageHead title={title} subtitle={data && !busy ? "Nothing waits for you" : null} onBack={onClose}>
+              {data && busy ? <Stats items={[
+                { value: waiting.length, label: "waiting for you", tone: waiting.length ? "accent" : null },
+                { value: running.length, label: "at work" },
+              ]} /> : null}
               {error && data ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
             </PageHead>
             {!data && error ? <Empty title="Couldn't load your sessions" text={error} action="Try again" onAction={page.refresh} /> : null}
             {!data && !error ? <View style={styles.loading}><SkeletonRows rows={6} /></View> : null}
 
-            {waiting.length > 0 && <Group label="Waiting for you" count={waiting.length}>
-              {waiting.map((s, i) => (
-                <Row key={s.id} last={i === waiting.length - 1} label={s.title ?? "A session"} title={s.title ?? "A session"}
-                  start={<Dot color={s.task?.color} />} meta={line(s)} end={when(s.endedAt, now)}
-                  onPress={() => open(s)} onLongPress={() => hold(s)}>
-                  {s.report?.summary ? <Text numberOfLines={2} style={styles.summary}>{s.report.summary}</Text>
-                    : !s.report ? <Text numberOfLines={1} style={styles.meta}>No report</Text> : null}
-                </Row>
-              ))}
-            </Group>}
-
-            {running.length > 0 && <Group label="At work" count={running.length}>
-              {running.map((s, i) => (
-                <Row key={s.id} last={i === running.length - 1} label={s.title ?? "A session"} title={s.title ?? "A session"}
-                  start={<Dot color={AGENT_COLOR[s.agent]} />}
-                  meta={[AGENT[s.agent] ?? s.agent, s.computer && `on ${s.computer}`, s.status === "starting" && "starting"].filter(Boolean).join(" ")}
-                  end={s.startedAt ? since(s.startedAt, now) : null}
-                  onPress={() => open(s)} onLongPress={() => hold(s)}>
-                  {s.waits ? <Text numberOfLines={1} style={styles.waits}>{s.waits}</Text>
-                    : s.latest ? <Text numberOfLines={1} style={styles.meta}>{s.latest}</Text> : null}
-                </Row>
-              ))}
-            </Group>}
-
-            {earlier.length > 0 && <Group label="Earlier">
-              {earlier.map((s, i) => (
-                <Row key={s.id} last={i === earlier.length - 1} label={s.title ?? "A session"} title={s.title ?? "A session"}
-                  start={<Dot color={s.task?.color} />}
-                  meta={[line(s, { outcome: false }), s.report ? OUTCOME[s.report.outcome] : ENDED[s.status]].filter(Boolean).join(" · ")}
-                  end={when(s.endedAt, now)} onPress={() => open(s)} onLongPress={() => hold(s)}>
-                  {s.report?.summary ? <Text numberOfLines={1} style={styles.meta}>{s.report.summary}</Text> : null}
-                </Row>
-              ))}
-            </Group>}
+            {waiting.length > 0 && <Group label="Waiting for you" count={waiting.length}>{rows(waiting, "waiting")}</Group>}
+            {running.length > 0 && <Group label="At work" count={running.length}>{rows(running, "running")}</Group>}
+            {earlier.length > 0 && <Group label="Earlier">{rows(earlier, "earlier")}</Group>}
 
             {data && !waiting.length && !running.length && !earlier.length
               ? <Empty title="No sessions yet" text="Execute a task on one of your computers, and its session shows here." /> : null}
@@ -262,8 +322,20 @@ const styles = StyleSheet.create({
   stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
   loading: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  meta: { color: COLOR.dim, fontSize: 13 },
+  accent: { color: COLOR.accent },
+  danger: { color: COLOR.danger },
+  stats: { flexDirection: "row", flexWrap: "wrap", columnGap: 30, rowGap: 12, marginTop: 16 },
+  stat: { gap: 2 },
+  // Big thin numbers, as the page's title is light.
+  statValue: { color: COLOR.strong, fontSize: 34, lineHeight: 38, fontWeight: "200", letterSpacing: -0.8, fontVariant: ["tabular-nums"] },
+  statLabel: { color: COLOR.dim, fontSize: TYPE.meta, fontWeight: "500" },
   summary: { color: COLOR.mut, fontSize: 14, lineHeight: 19 },
+  latest: { color: COLOR.dim, fontSize: TYPE.meta },
+  outcome: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 1 },
+  outcomeWord: { color: COLOR.fg2, fontWeight: "500" },
   // What an agent at work waits for you about: navy, the planner's colour for what needs you now.
-  waits: { color: COLOR.accent, fontSize: 13, fontWeight: "500" },
+  waits: { color: COLOR.accent, fontSize: TYPE.meta, fontWeight: "500" },
+  elapsed: { color: COLOR.mut2, fontSize: 14, fontVariant: ["tabular-nums"] },
+  runLine: { height: 2, marginTop: 7, flexDirection: "row" },
+  run: { height: 2, borderRadius: 1 },
 });

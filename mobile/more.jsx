@@ -36,14 +36,17 @@ export function More({ inbox, review, pins, onOpen, onHold }) {
               accessibilityHint={pinned ? "Pinned to the tab bar. Hold to unpin." : "Hold to pin it to the tab bar."}
               onPress={() => onOpen(p.path, p.label)} onLongPress={() => onHold(p)}
               android_ripple={{ color: COLOR.sel }} style={({ pressed }) => [styles.tile, { width: tile }, pressed && styles.pressed]}>
-              <View style={styles.tileTop}>
-                <Icon d={p.icon} color={COLOR.fg2} />
-                {pinned && <Icon d={ICON.pin} size={15} color={COLOR.dim} />}
-              </View>
-              <View style={styles.tileBottom}>
-                <Text numberOfLines={1} style={styles.label}>{p.label}</Text>
-                {count > 0 && <Text style={styles.count}>{count}</Text>}
-              </View>
+              {({ pressed }) => <>
+                {/* Its icon in dots at rest, solid under your finger: the app's buttons all do that. */}
+                <View style={styles.tileTop}>
+                  <Icon d={p.icon} color={pressed ? COLOR.strong : COLOR.fg2} dotted={!pressed} />
+                  {pinned && <Icon d={ICON.pin} size={15} color={COLOR.dim} />}
+                </View>
+                <View style={styles.tileBottom}>
+                  <Text numberOfLines={1} style={styles.label}>{p.label}</Text>
+                  {count > 0 && <Text style={styles.count}>{count}</Text>}
+                </View>
+              </>}
             </Pressable>
           );
         })}

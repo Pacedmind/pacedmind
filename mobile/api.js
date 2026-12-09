@@ -57,6 +57,8 @@ export function createApi(origin) {
     }),
     subtask: (id, subtask, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { subtask, done } }),
     days: (from, count = 7) => call(`/api/mobile/list?which=days&from=${encodeURIComponent(from)}&count=${count}`),
+    // Plans a task on a day ("YYYY-MM-DD", or null: off the calendar) at a time ("HH:mm", or null: any time that day).
+    plan: (id, date, time) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { plan: { date, time } } }),
     timeline: () => call("/api/mobile/list?which=timeline"),
     // Sessions (waiting for you, at work, earlier), Projects by area, and one project with its open tasks.
     sessions: () => call("/api/mobile/list?which=sessions"),
@@ -77,7 +79,7 @@ export function createApi(origin) {
 const savedFile = (name) => new File(Paths.document, `${name}.json`);
 const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects"];
 /** Saved one per item: `project-<id>`. */
-const SAVED_EACH = ["project-"];
+const SAVED_EACH = ["project-", "days-", "task-"];
 
 export function cached(origin, name) {
   try {
