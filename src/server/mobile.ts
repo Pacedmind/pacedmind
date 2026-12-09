@@ -538,6 +538,8 @@ function computerChoice(d: Device) {
       const models = modelsOn(d, a);
       return [a, {
         has: !!(tools?.cli || tools?.app || tools?.execute?.available),
+        // Its sessions start in Execute there, which has no signed-in account of the agent: one would fail at once.
+        signedOut: !!(tools?.execute?.available && tools.execute.signedOut),
         models: models?.map((m) => ({ id: m.id, name: m.name, efforts: m.efforts })) ?? [],
       }];
     })),
@@ -706,6 +708,10 @@ export async function mobileStart(id: number, run: MobileRun, code: string): Pro
   const device = devices.find((d) => d.id === (run.deviceId ?? offered.deviceId));
   if (!device) return { ok: false, error: "No computer to send it to. Sign in to PacedMind on one, and make it the default in Settings → Computers." };
   if (device.remoteStart === "off") return { ok: false, error: `${device.name} doesn't take sessions from elsewhere. Change that in its Settings.` };
+  const execute = device.agents[agent]?.execute;
+  if (execute?.available && execute.signedOut) {
+    return { ok: false, error: `${AGENT_LABEL[agent]} isn't signed in on ${device.name}. Sign in there, then send it again.` };
+  }
   // The model and thinking level, checked against what that computer said its agent has (left out: the agent's default).
   let settings: ModelSelection | null = null;
   if (run.model) {

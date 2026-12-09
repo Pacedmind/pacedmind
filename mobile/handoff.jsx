@@ -13,6 +13,8 @@ export const CODE_INPUT = { placeholder: "6-digit code", keyboardType: "number-p
 /** The last choice, so the next task starts where the last one went: the computer, the agent, each agent's model. */
 const LAST_KEY = "pacedmind.execute";
 const AGENTS = ["claude", "codex"];
+/** How each agent's CLI signs in on a computer, for when Execute there has no signed-in account of it. */
+const SIGN_IN = { claude: "claude auth login", codex: "codex login" };
 const THINKING = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 export const thinking = (effort) => THINKING[effort] ?? effort;
 /** Models shown before "more": an agent lists its current ones first (Claude Code then its older versions). */
@@ -167,6 +169,8 @@ export function ExecuteProvider({ api, children }) {
   const computer = options?.computers.find((c) => c.id === pick?.deviceId);
   const models = computer?.agents[pick?.agent]?.models ?? [];
   const model = models.find((m) => m.id === pick?.model);
+  // The computer runs its sessions in Execute, which has no signed-in account of this agent: a thread would fail there.
+  const signedOut = !!computer?.agents[pick?.agent]?.signedOut;
   // The agent's own "default" entry is the sheet's Default; the rest after the first few wait behind "more".
   const listed = (models.length ? models : pick?.model ? [{ id: pick.model, name: pick.model, efforts: [] }] : []).filter((m) => m.id !== "default");
   const shownModels = allModels || listed.length <= FIRST_MODELS + 1 ? listed
@@ -256,10 +260,11 @@ export function ExecuteProvider({ api, children }) {
             </ScrollView>
             {computer && <Text style={styles.how}>
               {!computer.takes ? `${computer.name} doesn't take sessions from elsewhere. Change that in its Settings.`
+                : signedOut ? `${AGENT[pick.agent]} isn't signed in on ${computer.name}. Sign in there (${SIGN_IN[pick.agent]} in a terminal), then start it.`
                 : [computer.starts ? "Starts right away" : "Asks you there first", computer.code && "needs a code",
                   !computer.online && "offline, waits 10 min"].filter(Boolean).join(" · ")}
             </Text>}
-            <Button kind="primary" label={computer ? `Start on ${computer.name}` : "Start"} disabled={!computer?.takes} onPress={go} style={styles.go} />
+            <Button kind="primary" label={computer ? `Start on ${computer.name}` : "Start"} disabled={!computer?.takes || signedOut} onPress={go} style={styles.go} />
             <Button kind="quiet" label="Cancel" onPress={() => close(null)} />
           </Animated.View>
         </View>
