@@ -249,6 +249,8 @@ export async function startTaskThread(session: Session, task: Task, project: Pro
     const threadId = await launchThread({
       key: `session-${session.id}`, projectId, title: `${task.key} · ${task.title}`.slice(0, 120), text: kickoffPrompt(task, session.id),
       modelSelection: chosen.selection, runtimeMode: chosen.runtimeMode,
+      // An agent asked for it: Execute's thread list marks it as an agent's.
+      creationSource: session.requestedBy ? "mcp" : "server",
     });
     writeLinks([
       ...readLinks().filter((l) => l.sessionId !== session.id),

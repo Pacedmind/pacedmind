@@ -600,11 +600,13 @@ export async function launchThread(input: {
   key: string; projectId: string; title: string; text: string;
   modelSelection: { instanceId: string; model: string; options?: { id: string; value: string | boolean }[] };
   runtimeMode: string;
+  /** "mcp" for a thread one of your agents asked for over MCP (start_session), as T3 marks its own agents' threads. */
+  creationSource?: "server" | "mcp";
 }): Promise<string> {
   const client = engine.client;
   if (!client) throw new Error("T3's server isn't ready yet.");
   const result = await run(client[V2.launchThread]({
-    commandId: `pacedmind:${input.key}` as never, creationSource: "server", projectId: input.projectId as ProjectId,
+    commandId: `pacedmind:${input.key}` as never, creationSource: input.creationSource ?? "server", projectId: input.projectId as ProjectId,
     title: input.title, modelSelection: input.modelSelection as never, runtimeMode: input.runtimeMode as never,
     interactionMode: "default", workspaceStrategy: { type: "root" }, initialMessage: { text: input.text, attachments: [] },
   }));

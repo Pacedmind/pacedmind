@@ -1079,6 +1079,33 @@ index 549b9c7a42..543ba0df83 100644
  }
  
  export function TimelineRowTimestamp({
+diff --git a/apps/web/src/components/chat/composerFocusRedirect.ts b/apps/web/src/components/chat/composerFocusRedirect.ts
+index cb187e73ea..f285ca0a29 100644
+--- a/apps/web/src/components/chat/composerFocusRedirect.ts
++++ b/apps/web/src/components/chat/composerFocusRedirect.ts
+@@ -82,6 +82,14 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
+   return true;
+ }
+ 
++// PacedMind: letters another part of the page acts on while it says so, such as Execute's thread list on its chosen
++// or hovered threads (sidebar/PacedMindSelection.tsx), which the composer leaves alone.
++const keyTakers = new Set<(event: KeyboardEvent) => boolean>();
++export function takeTypedKeys(takes: (event: KeyboardEvent) => boolean): () => void {
++  keyTakers.add(takes);
++  return () => keyTakers.delete(takes);
++}
++
+ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
+   if (event.isComposing) return false;
+   if (event.metaKey || event.ctrlKey || event.altKey) return false;
+@@ -89,6 +97,7 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
+   if (!shouldRedirectInputToComposer(event)) return false;
+   if (isSurfaceLauncherKey(event)) return false;
+   if (isKeyClaimedInPath(event)) return false;
++  for (const takes of keyTakers) if (takes(event)) return false;
+ 
+   return true;
+ }
 diff --git a/apps/web/src/components/chat/pacedmindTasks.ts b/apps/web/src/components/chat/pacedmindTasks.ts
 new file mode 100644
 index 0000000000..2a0b7fb1dc
@@ -4131,12 +4158,286 @@ index 0000000000..01749c83e0
 +    </button>
 +  );
 +}
+diff --git a/apps/web/src/components/sidebar/PacedMindSelection.tsx b/apps/web/src/components/sidebar/PacedMindSelection.tsx
+new file mode 100644
+index 0000000000..89dfeaefd6
+--- /dev/null
++++ b/apps/web/src/components/sidebar/PacedMindSelection.tsx
+@@ -0,0 +1,268 @@
++// PacedMind: several threads chosen at once in Execute's thread list, and single keys that act on them, as in a mail
++// or issue list. ⌘-click (Ctrl-click) adds or removes a thread, Shift-click takes the rows between, X adds or removes
++// the thread under the pointer or the focus, ⌘A (Ctrl+A) takes every thread shown and Esc lets them go. A archives,
++// D deletes, P pins (or unpins, when all are pinned) and R renames: the chosen threads when there are any, else the
++// one under the pointer, else the one with the focus, never the open thread by itself, so a key pressed while reading
++// does nothing. Keys never act while you type in a field or a dialog is open. The selection is T3's own store
++// (threadSelectionStore.ts), which T3's Escape command clears too.
++
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  threadRuntimeCanArchive,
++  type EnvironmentThreadShell,
++} from "@t3tools/client-runtime/state/models";
++import {
++  isAtomCommandInterrupted,
++  settlePromise,
++  squashAtomCommandFailure,
++} from "@t3tools/client-runtime/state/runtime";
++import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
++import { ArchiveIcon, PinIcon, PinOffIcon, Trash2Icon, XIcon } from "lucide-react";
++import type { ReactNode } from "react";
++
++import { useClientSettings } from "../../hooks/useSettings";
++import { useThreadActions } from "../../hooks/useThreadActions";
++import { readLocalApi } from "../../localApi";
++import { readThreadShell } from "../../state/entities";
++import { readEnvironmentScope } from "../../state/session";
++import { useThreadSelectionStore } from "../../threadSelectionStore";
++import { deleteSelectedThreadEntries } from "../Sidebar.logic";
++import { Kbd } from "../ui/kbd";
++import { stackedThreadToast, toastManager } from "../ui/toast";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { cn } from "~/lib/utils";
++
++/** The keys, as the menus and the bar show them. */
++export const THREAD_KEYS = {
++  archive: "A",
++  delete: "D",
++  pin: "P",
++  rename: "R",
++  select: "X",
++} as const;
++
++export const threadKeyOf = (thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) =>
++  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++
++const plural = (count: number) => `${count} thread${count === 1 ? "" : "s"}`;
++
++function failureToast(title: string, error: unknown) {
++  toastManager.add(
++    stackedThreadToast({
++      type: "error",
++      title,
++      description: error instanceof Error ? error.message : "An error occurred.",
++    }),
++  );
++}
++
++/** Whether this connection may change every one of them; says so when it can't. */
++function mayChange(threads: ReadonlyArray<EnvironmentThreadShell>): boolean {
++  if (
++    threads.every((thread) =>
++      readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
++    )
++  ) {
++    return true;
++  }
++  toastManager.add({
++    type: "error",
++    title: "Thread action unavailable",
++    description:
++      threads.length === 1
++        ? "This connection cannot change this thread."
++        : "This connection cannot change one or more of these threads.",
++  });
++  return false;
++}
++
++/** Archive, delete and pin for one thread or many, with T3's own confirmations, undo and failures. */
++export function useThreadBulkActions() {
++  const { archiveThread, deleteThread, pinThread, unpinThread } = useThreadActions();
++  const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
++  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
++  const confirmThreadUnpin = useClientSettings((s) => s.confirmThreadUnpin);
++  const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
++
++  const confirm = async (message: string, destructive = false) => {
++    const api = readLocalApi();
++    if (!api) return false;
++    const answer = await settlePromise(() =>
++      api.dialogs.confirm(message, destructive ? { variant: "destructive" } : undefined),
++    );
++    return answer._tag === "Success" && answer.value;
++  };
++
++  /** Archives them, leaving out those still at work, which T3 doesn't archive. */
++  const archive = async (threads: ReadonlyArray<EnvironmentThreadShell>) => {
++    if (threads.length === 0 || !mayChange(threads)) return;
++    const idle = threads.filter((thread) => threadRuntimeCanArchive(thread.runtime));
++    const busy = threads.length - idle.length;
++    if (idle.length === 0) {
++      toastManager.add({
++        type: "error",
++        title: threads.length === 1 ? "This thread is still working" : "These threads are still working",
++        description: "Stop them first, then archive them.",
++      });
++      return;
++    }
++    if (confirmThreadArchive) {
++      const sure = await confirm(
++        idle.length === 1 ? `Archive thread "${idle[0]!.title}"?` : `Archive ${plural(idle.length)}?`,
++      );
++      if (!sure) return;
++    }
++    removeFromSelection(idle.map(threadKeyOf));
++    const failures: unknown[] = [];
++    for (const thread of idle) {
++      const result = await archiveThread(scopeThreadRef(thread.environmentId, thread.id));
++      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
++        failures.push(squashAtomCommandFailure(result));
++      }
++    }
++    if (failures.length) failureToast(`Failed to archive ${plural(failures.length)}`, failures[0]);
++    if (busy > 0) {
++      toastManager.add({
++        type: "info",
++        title: `${plural(busy)} still working`,
++        description: busy === 1 ? "It wasn't archived." : "They weren't archived.",
++      });
++    }
++  };
++
++  /** Deletes them, after one confirmation when Settings asks for it. */
++  const remove = async (threads: ReadonlyArray<EnvironmentThreadShell>) => {
++    if (threads.length === 0 || !mayChange(threads)) return;
++    if (confirmThreadDelete) {
++      const sure = await confirm(
++        threads.length === 1
++          ? [
++              `Delete thread "${threads[0]!.title}"?`,
++              "This permanently clears conversation history for this thread.",
++            ].join("\n")
++          : [
++              `Delete ${plural(threads.length)}?`,
++              "This permanently clears conversation history for these threads.",
++            ].join("\n"),
++        true,
++      );
++      if (!sure) return;
++    }
++    const keys = threads.map(threadKeyOf);
++    const byKey = new Map(threads.map((thread) => [threadKeyOf(thread), thread]));
++    const { firstFailure } = await deleteSelectedThreadEntries({
++      entries: keys.map((threadKey) => ({ threadKey })),
++      delete: async ({ threadKey }, deletedThreadKeys) => {
++        const thread = byKey.get(threadKey);
++        if (!thread) return null;
++        return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
++          deletedThreadKeys,
++        });
++      },
++    });
++    if (firstFailure !== null) {
++      failureToast("Failed to delete threads", squashAtomCommandFailure(firstFailure));
++    }
++    // What's gone leaves the selection; what failed stays chosen, to try again.
++    removeFromSelection(
++      threads
++        .filter((thread) => readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) === null)
++        .map(threadKeyOf),
++    );
++  };
++
++  /** Pins those that aren't, or unpins them all when every one is pinned. */
++  const togglePin = async (threads: ReadonlyArray<EnvironmentThreadShell>) => {
++    if (threads.length === 0 || !mayChange(threads)) return;
++    const unpinning = threads.every((thread) => thread.pinnedAt != null);
++    const targets = unpinning ? threads : threads.filter((thread) => thread.pinnedAt == null);
++    if (unpinning && confirmThreadUnpin) {
++      const sure = await confirm(
++        targets.length === 1 ? `Unpin thread "${targets[0]!.title}"?` : `Unpin ${plural(targets.length)}?`,
++      );
++      if (!sure) return;
++    }
++    const failures: unknown[] = [];
++    for (const thread of targets) {
++      const ref = scopeThreadRef(thread.environmentId, thread.id);
++      const result = await (unpinning ? unpinThread(ref) : pinThread(ref));
++      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
++        failures.push(squashAtomCommandFailure(result));
++      }
++    }
++    if (failures.length) {
++      failureToast(`Failed to ${unpinning ? "unpin" : "pin"} ${plural(failures.length)}`, failures[0]);
++    }
++  };
++
++  return { archive, remove, togglePin };
++}
++
++function BarButton(props: {
++  label: string;
++  hint: string;
++  onClick: () => void;
++  destructive?: boolean;
++  children: ReactNode;
++}) {
++  return (
++    <Tooltip>
++      <TooltipTrigger
++        render={
++          <button
++            type="button"
++            aria-label={props.label}
++            aria-keyshortcuts={props.hint}
++            onClick={props.onClick}
++            className={cn(
++              "flex size-7 shrink-0 items-center justify-center rounded-md text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
++              props.destructive && "hover:text-destructive",
++            )}
++          />
++        }
++      >
++        {props.children}
++      </TooltipTrigger>
++      <TooltipPopup side="top" className="flex items-center gap-1.5">
++        {props.label}
++        <Kbd>{props.hint}</Kbd>
++      </TooltipPopup>
++    </Tooltip>
++  );
++}
++
++/** What you can do with the chosen threads, at the foot of the list while there are any. */
++export function SelectionBar(props: {
++  threads: ReadonlyArray<EnvironmentThreadShell>;
++  onArchive: () => void;
++  onDelete: () => void;
++  onPin: () => void;
++  onClear: () => void;
++}) {
++  const { threads } = props;
++  if (threads.length === 0) return null;
++  const allPinned = threads.every((thread) => thread.pinnedAt != null);
++  return (
++    <div
++      role="toolbar"
++      aria-label={`${plural(threads.length)} selected`}
++      className="mx-2 mb-1 flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-primary/25 bg-primary/8 pr-1 pl-2.5 starting:opacity-0 transition-opacity duration-150 motion-reduce:transition-none"
++    >
++      <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-sidebar-foreground tabular-nums">
++        {threads.length} selected
++      </span>
++      <BarButton label={allPinned ? "Unpin" : "Pin"} hint={THREAD_KEYS.pin} onClick={props.onPin}>
++        {allPinned ? <PinOffIcon className="size-3.5" /> : <PinIcon className="size-3.5" />}
++      </BarButton>
++      <BarButton label="Archive" hint={THREAD_KEYS.archive} onClick={props.onArchive}>
++        <ArchiveIcon className="size-3.5" />
++      </BarButton>
++      <BarButton label="Delete" hint={THREAD_KEYS.delete} onClick={props.onDelete} destructive>
++        <Trash2Icon className="size-3.5" />
++      </BarButton>
++      <BarButton label="Clear selection" hint="Esc" onClick={props.onClear}>
++        <XIcon className="size-3.5" />
++      </BarButton>
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..976783915b
+index 0000000000..dfd59fdd5f
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,965 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
@@ -4144,7 +4445,9 @@ index 0000000000..976783915b
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
 +// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project. A thread's sub-threads
 +// (delegate_task's, its agent's own subagents, tasks a thread on another computer delegated here) fold under it, and a
-+// thread on another computer shows that computer's icon.
++// thread on another computer shows that computer's icon, and one an agent started over MCP (T3's own tools, such as
++// delegate_task, or PacedMind's start_session) a robot. Several threads can be chosen at once (⌘- or Ctrl-click,
++// Shift-click, X, ⌘A) and acted on with single keys: A archive, D delete, P pin, R rename (PacedMindSelection.tsx).
 +
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -4162,8 +4465,23 @@ index 0000000000..976783915b
 +  type ThreadId,
 +} from "@t3tools/contracts";
 +import { useRouter } from "@tanstack/react-router";
-+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderIcon, PinIcon } from "lucide-react";
-+import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
++import {
++  BotIcon,
++  ChevronDownIcon,
++  ChevronRightIcon,
++  EllipsisIcon,
++  FolderIcon,
++  PinIcon,
++} from "lucide-react";
++import {
++  type KeyboardEvent,
++  type MouseEvent,
++  useEffect,
++  useEffectEvent,
++  useMemo,
++  useRef,
++  useState,
++} from "react";
 +
 +import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 +import { useScratchProject } from "../../hooks/useScratchProject";
@@ -4197,6 +4515,16 @@ index 0000000000..976783915b
 +import { PacedMindModeSwitch } from "./PacedMindModeSwitch";
 +import { PacedMindTaskStart } from "./PacedMindTaskStart";
 +import { isElectron } from "../../env";
++import { settlePromise } from "@t3tools/client-runtime/state/runtime";
++import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR, takeTypedKeys } from "../chat/composerFocusRedirect";
++import { isEditableFocused } from "../../lib/editableFocus";
++import { isPreviewFocused } from "../../lib/previewFocus";
++import { isTerminalFocused } from "../../lib/terminalFocus";
++import { isMacPlatform } from "../../lib/utils";
++import { readLocalApi } from "../../localApi";
++import { registerCommands } from "../../shortcuts/dispatcher";
++import { useThreadSelectionStore } from "../../threadSelectionStore";
++import { SelectionBar, THREAD_KEYS, threadKeyOf, useThreadBulkActions } from "./PacedMindSelection";
 +
 +const COLLAPSED_KEY = "pacedmind:execute:collapsed";
 +/**
@@ -4213,6 +4541,18 @@ index 0000000000..976783915b
 +];
 +/** Threads an area shows before "Show more". */
 +const FIRST_ROWS = 8;
++/** The keys beside the actions in a thread's menu. */
++const MENU_HINTS: Partial<Record<ThreadActionMenuId, string>> = {
++  pin: THREAD_KEYS.pin,
++  unpin: THREAD_KEYS.pin,
++  rename: THREAD_KEYS.rename,
++  archive: THREAD_KEYS.archive,
++  delete: THREAD_KEYS.delete,
++};
++/** A row's own element, which keeps the focus and says which thread it is. */
++const ROW_ATTR = "data-thread-key";
++/** A row with its chevron and "…", which says which thread the pointer is over. */
++const HOVER_ATTR = "data-thread-row";
 +
 +function useCollapsed(): [Record<string, boolean>, (id: string) => void] {
 +  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -4288,22 +4628,25 @@ index 0000000000..976783915b
 +}
 +
 +/**
-+ * A thread in the list: opens on click, its menu on right-click or "…", and a title field while it's renamed. A thread
-+ * on another computer shows that computer's icon.
++ * A thread in the list: opens on click (⌘-, Ctrl- or Shift-click chooses it instead), its menu on right-click or "…",
++ * and a title field while it's renamed. A thread on another computer shows that computer's icon.
 + */
 +function ThreadRow(props: {
 +  thread: EnvironmentThreadShell;
++  threadKey: string;
 +  remote: Remote | null;
 +  active: boolean;
++  selected: boolean;
 +  /** Its sub-threads, and whether they show under it, when it has any. */
 +  kids?: Kids | undefined;
 +  /** The title being edited, while it's renamed. */
 +  renaming: string | null;
-+  onOpen: () => void;
++  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 +  onMenu: (at: { x: number; y: number }) => void;
 +  onRenamed: (title: string | null) => void;
 +}) {
-+  const { thread, remote, active, kids, renaming, onOpen, onMenu, onRenamed } = props;
++  const { thread, threadKey, remote, active, selected, kids, renaming, onClick, onMenu, onRenamed } =
++    props;
 +  const done = useRef(false);
 +  if (renaming !== null) {
 +    const finish = (title: string | null) => {
@@ -4360,22 +4703,42 @@ index 0000000000..976783915b
 +        event.preventDefault();
 +        onMenu({ x: event.clientX, y: event.clientY });
 +      }}
++      {...{ [HOVER_ATTR]: threadKey }}
 +    >
 +      <button
 +        type="button"
-+        onClick={onOpen}
-+        title={remote ? `${thread.title}\nRuns on ${remote.label}` : thread.title}
++        {...{ [ROW_ATTR]: threadKey }}
++        aria-keyshortcuts={`${THREAD_KEYS.archive} ${THREAD_KEYS.delete} ${THREAD_KEYS.pin} ${THREAD_KEYS.rename} ${THREAD_KEYS.select}`}
++        onClick={onClick}
++        title={[
++          thread.title,
++          thread.source.creationSource === "mcp" ? "Started by an agent" : null,
++          remote ? `Runs on ${remote.label}` : null,
++        ]
++          .filter(Boolean)
++          .join("\n")}
 +        className={cn(
-+          // The whole row lights up, also over its chevron and "…".
-+          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 group-hover/thread:bg-sidebar-row-hover",
++          // The whole row lights up, also over its chevron and "…". Shift-click chooses rows, so it selects no text.
++          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 select-none outline-none group-hover/thread:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
 +          kids ? "pr-1" : "pr-7",
 +          active && "bg-sidebar-row-active text-sidebar-foreground",
++          // Chosen: the accent, which in PacedMind marks selection.
++          selected &&
++            "bg-primary/12 text-sidebar-foreground ring-1 ring-inset ring-primary/30 group-hover/thread:bg-primary/16",
 +        )}
 +      >
 +        {thread.pinnedAt != null ? (
 +          <PinIcon aria-label="Pinned" className="size-3 shrink-0 text-sidebar-muted-foreground" />
 +        ) : null}
 +        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
++        {selected ? <span className="sr-only">, selected</span> : null}
++        {thread.source.creationSource === "mcp" ? (
++          <BotIcon
++            role="img"
++            aria-label="Started by an agent"
++            className="size-3.5 shrink-0 text-sidebar-muted-foreground"
++          />
++        ) : null}
 +        {remote ? (
 +          <EnvironmentMachineIcon
 +            role="img"
@@ -4432,7 +4795,7 @@ index 0000000000..976783915b
 +
 +export function PacedMindSidebar() {
 +  const router = useRouter();
-+  const { isMobile, setOpenMobile } = useSidebar();
++  const { isMobile, setOpenMobile, open: sidebarOpen, openMobile } = useSidebar();
 +  const { plan, reload } = usePlan();
 +  usePendingPairing();
 +  useNetworkPairing();
@@ -4605,6 +4968,7 @@ index 0000000000..976783915b
 +    },
 +    canShareWithGuest: false,
 +    omit: NOT_SHOWN_HERE,
++    hints: MENU_HINTS,
 +  });
 +  useEffect(() => {
 +    if (menuFor) openMenu(menuFor.at);
@@ -4650,6 +5014,233 @@ index 0000000000..976783915b
 +    });
 +  };
 +
++  // The rows as shown, top to bottom: each group's threads (unless it's shut), and the sub-threads open under them.
++  const layout = groups.map((group) => {
++    const shut = !query && !!collapsed[group.key];
++    const all = group.threads;
++    const shownThreads = shut ? [] : expanded[group.key] || query ? all : all.slice(0, FIRST_ROWS);
++    const rows = shownThreads.map((thread) => {
++      const key = threadKeyOf(thread);
++      const kids = childrenOf.get(key) ?? [];
++      const kidKeys = kids.map(threadKeyOf);
++      const open =
++        kidsOpen[key] ??
++        kids.some(
++          (k, i) =>
++            working(k) || k.hasPendingApprovals || k.hasPendingUserInput || kidKeys[i] === activeKey,
++        );
++      const kidsProp: Kids | undefined = kids.length
++        ? {
++            count: kids.length,
++            open,
++            toggle: () => setKidsOpen((current) => ({ ...current, [key]: !open })),
++          }
++        : undefined;
++      return { thread, key, kids, kidKeys, open, kidsProp };
++    });
++    return { group, shut, all, rows };
++  });
++  const orderedKeys = layout.flatMap(({ rows }) =>
++    rows.flatMap((row) => [row.key, ...(row.kidsProp && row.open ? row.kidKeys : [])]),
++  );
++
++  // Choosing threads. Only threads still in the list count: one archived or deleted (here or anywhere else) leaves the
++  // selection; one hidden by a search or a closed group stays chosen.
++  const selectedKeys = useThreadSelectionStore((state) => state.selectedThreadKeys);
++  const toggleSelected = useThreadSelectionStore((state) => state.toggleThread);
++  const rangeSelectTo = useThreadSelectionStore((state) => state.rangeSelectTo);
++  const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
++  const setAnchor = useThreadSelectionStore((state) => state.setAnchor);
++  const removeFromSelection = useThreadSelectionStore((state) => state.removeFromSelection);
++  const liveByKey = useMemo(
++    () =>
++      new Map(
++        threads
++          .filter((thread) => thread.archivedAt === null && thread.deletedAt === null)
++          .map((thread) => [threadKeyOf(thread), thread]),
++      ),
++    [threads],
++  );
++  const selectedThreads = [...selectedKeys].flatMap((key) => liveByKey.get(key) ?? []);
++  useEffect(() => {
++    const gone = [...selectedKeys].filter((key) => !liveByKey.has(key));
++    if (gone.length) removeFromSelection(gone);
++  }, [selectedKeys, liveByKey, removeFromSelection]);
++  const bulk = useThreadBulkActions();
++  const listRef = useRef<HTMLDivElement>(null);
++
++  const onRowClick = (event: MouseEvent<HTMLButtonElement>, thread: EnvironmentThreadShell, key: string) => {
++    const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
++    if (mod) {
++      event.preventDefault();
++      toggleSelected(key);
++      return;
++    }
++    if (event.shiftKey) {
++      event.preventDefault();
++      rangeSelectTo(key, orderedKeys);
++      return;
++    }
++    clearSelection();
++    setAnchor(key);
++    openThread(thread);
++  };
++
++  const startRename = (thread: EnvironmentThreadShell) =>
++    setRenaming({
++      key: threadKeyOf(thread),
++      ref: scopeThreadRef(thread.environmentId, thread.id),
++      title: thread.title,
++    });
++
++  // Right-click on one of several chosen threads acts on all of them; on any other thread, on that one alone.
++  const showBulkMenu = async (at: { x: number; y: number }) => {
++    const api = readLocalApi();
++    const chosen = selectedThreads;
++    if (!api || chosen.length === 0) return;
++    const count = chosen.length;
++    const allPinned = chosen.every((thread) => thread.pinnedAt != null);
++    const clicked = await settlePromise(() =>
++      api.contextMenu.show(
++        [
++          {
++            id: "pin",
++            label: `${allPinned ? "Unpin" : "Pin"} (${count})`,
++            icon: allPinned ? "pin-off" : "pin",
++            detail: THREAD_KEYS.pin,
++          },
++          {
++            id: "archive",
++            label: `Archive (${count})`,
++            icon: "archive",
++            detail: THREAD_KEYS.archive,
++            separatorBefore: true,
++          },
++          {
++            id: "delete",
++            label: `Delete (${count})`,
++            icon: "trash",
++            destructive: true,
++            detail: THREAD_KEYS.delete,
++          },
++          { id: "clear", label: "Clear selection", detail: "Esc", separatorBefore: true },
++        ],
++        at,
++      ),
++    );
++    if (clicked._tag === "Failure" || clicked.value === null) return;
++    if (clicked.value === "pin") void bulk.togglePin(chosen);
++    if (clicked.value === "archive") void bulk.archive(chosen);
++    if (clicked.value === "delete") void bulk.remove(chosen);
++    if (clicked.value === "clear") clearSelection();
++  };
++  const onRowMenu = (thread: EnvironmentThreadShell, key: string, at: { x: number; y: number }) => {
++    const chosen = useThreadSelectionStore.getState().selectedThreadKeys;
++    if (chosen.size > 1 && chosen.has(key)) {
++      void showBulkMenu(at);
++      return;
++    }
++    if (chosen.size > 0 && !chosen.has(key)) clearSelection();
++    showMenu(thread, at);
++  };
++
++  // The keys. Each press is planned first: the composer asks whether the list takes a letter (takeTypedKeys) before
++  // typing it, and the list acts on it when the press reaches the window.
++  const planKey = useEffectEvent((event: globalThis.KeyboardEvent): (() => void) | null => {
++    if (event.defaultPrevented || event.isComposing) return null;
++    // A hidden list takes no keys, not even for threads still chosen in it.
++    if (isMobile ? !openMobile : !sidebarOpen) return null;
++    if (isEditableFocused(event.target) || isTerminalFocused() || isPreviewFocused()) return null;
++    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return null;
++    if (event.target instanceof Element && event.target.closest('[role="menu"],[role="dialog"],[role="alertdialog"]')) {
++      return null;
++    }
++    const focused =
++      document.activeElement instanceof HTMLElement &&
++      listRef.current?.contains(document.activeElement)
++        ? document.activeElement
++        : null;
++    const focusedKey = focused?.getAttribute(ROW_ATTR) ?? null;
++    const chosen = [...useThreadSelectionStore.getState().selectedThreadKeys].flatMap(
++      (key) => liveByKey.get(key) ?? [],
++    );
++    // Without a selection: the row under the pointer now (read from the page, since a row can move under a pointer
++    // that stays still), else the row the keyboard moved to (not one only clicked).
++    const pointedKey =
++      listRef.current?.querySelector(`[${HOVER_ATTR}]:hover`)?.getAttribute(HOVER_ATTR) ??
++      (focusedKey && focused?.matches(":focus-visible") ? focusedKey : null);
++    const pointed = pointedKey ? liveByKey.get(pointedKey) : undefined;
++    const targets = chosen.length ? chosen : pointed ? [pointed] : [];
++    const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
++    const otherMod = isMacPlatform(navigator.platform) ? event.ctrlKey : event.metaKey;
++
++    if (event.key === "Escape" && !mod && !otherMod && !event.altKey && !event.shiftKey) {
++      return chosen.length ? clearSelection : null;
++    }
++    if (mod && !otherMod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "a") {
++      if (!focused && chosen.length === 0) return null;
++      return () =>
++        useThreadSelectionStore.setState({
++          selectedThreadKeys: new Set(orderedKeys),
++          anchorThreadKey: orderedKeys[0] ?? null,
++        });
++    }
++    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && focusedKey && !mod && !otherMod && !event.altKey) {
++      const at = orderedKeys.indexOf(focusedKey);
++      const next = orderedKeys[at + (event.key === "ArrowDown" ? 1 : -1)];
++      if (at < 0 || !next) return () => {};
++      return () => {
++        if (event.shiftKey) {
++          if (useThreadSelectionStore.getState().anchorThreadKey === null) setAnchor(focusedKey);
++          rangeSelectTo(next, orderedKeys);
++        }
++        listRef.current?.querySelector<HTMLElement>(`[${ROW_ATTR}="${CSS.escape(next)}"]`)?.focus();
++      };
++    }
++    if (mod || otherMod || event.altKey || event.shiftKey || event.repeat) return null;
++    switch (event.key.toLowerCase()) {
++      case THREAD_KEYS.select.toLowerCase(): {
++        if (!pointedKey || !pointed) return null;
++        return () => toggleSelected(pointedKey);
++      }
++      case THREAD_KEYS.archive.toLowerCase():
++        return targets.length ? () => void bulk.archive(targets) : null;
++      case THREAD_KEYS.delete.toLowerCase():
++        return targets.length ? () => void bulk.remove(targets) : null;
++      case THREAD_KEYS.pin.toLowerCase():
++        return targets.length ? () => void bulk.togglePin(targets) : null;
++      case THREAD_KEYS.rename.toLowerCase(): {
++        const [only] = targets;
++        if (targets.length !== 1 || !only) return null;
++        return () => {
++          clearSelection();
++          startRename(only);
++        };
++      }
++      default:
++        return null;
++    }
++  });
++  useEffect(() => {
++    const untake = takeTypedKeys((event) => planKey(event) !== null);
++    const unregister = registerCommands(
++      {},
++      {
++        onKeyDown: (event) => {
++          const run = planKey(event);
++          if (!run) return false;
++          event.preventDefault();
++          run();
++          return true;
++        },
++      },
++    );
++    return () => {
++      untake();
++      unregister();
++    };
++  }, []);
++
 +  return (
 +    <>
 +      <PacedMindTaskStart
@@ -4691,149 +5282,123 @@ index 0000000000..976783915b
 +          </SidebarGroup>
 +        }
 +      >
-+        <SidebarGroup className="flex-1 gap-px pt-0" role="presentation">
++        <SidebarGroup ref={listRef} className="flex-1 gap-px pt-0" role="presentation">
 +          {areas === null && threads.length === 0 ? null : groups.length === 0 ? (
 +            <p className="px-2 py-1 text-[12px] text-sidebar-muted-foreground">No threads yet.</p>
 +          ) : (
-+            groups.map((group) => {
-+              const shut = !query && collapsed[group.key];
-+              const all = group.threads;
-+              const rows = expanded[group.key] || query ? all : all.slice(0, FIRST_ROWS);
-+              return (
-+                <div key={group.key} className="flex flex-col">
-+                  <div className="group/area flex h-[30px] items-center">
-+                    <button
-+                      type="button"
-+                      aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
-+                      aria-expanded={!shut}
-+                      onClick={() => toggleCollapsed(group.key)}
-+                      className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-+                    >
-+                      {shut ? (
-+                        <ChevronRightIcon className="size-3" />
-+                      ) : (
-+                        <ChevronDownIcon className="size-3" />
-+                      )}
-+                    </button>
-+                    <button
-+                      type="button"
-+                      onClick={() => toggleCollapsed(group.key)}
-+                      className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-[12px] font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover"
-+                    >
-+                      {group.area ? (
-+                        <AreaMark area={group.area} />
-+                      ) : group.project ? (
-+                        <ProjectFavicon project={group.project} className="size-4 shrink-0" />
-+                      ) : (
-+                        <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
-+                      )}
-+                      <span className="truncate">{group.label}</span>
-+                    </button>
++            layout.map(({ group, shut, all, rows }) => (
++              <div key={group.key} className="flex flex-col">
++                <div className="group/area flex h-[30px] items-center">
++                  <button
++                    type="button"
++                    aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
++                    aria-expanded={!shut}
++                    onClick={() => toggleCollapsed(group.key)}
++                    className="flex h-6 w-5 shrink-0 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++                  >
++                    {shut ? (
++                      <ChevronRightIcon className="size-3" />
++                    ) : (
++                      <ChevronDownIcon className="size-3" />
++                    )}
++                  </button>
++                  <button
++                    type="button"
++                    onClick={() => toggleCollapsed(group.key)}
++                    className="flex h-[30px] min-w-0 flex-1 items-center gap-2 rounded-md px-1 text-left text-[12px] font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover"
++                  >
 +                    {group.area ? (
-+                      <NewThreadInArea
-+                        area={group.area}
-+                        links={links}
-+                        projects={projects}
-+                        computers={computers}
-+                        here={here}
-+                        onLinked={reload}
-+                        className="opacity-0 group-hover/area:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-100"
-+                      />
++                      <AreaMark area={group.area} />
++                    ) : group.project ? (
++                      <ProjectFavicon project={group.project} className="size-4 shrink-0" />
++                    ) : (
++                      <FolderIcon className="size-4 shrink-0 text-sidebar-muted-foreground" />
++                    )}
++                    <span className="truncate">{group.label}</span>
++                  </button>
++                  {group.area ? (
++                    <NewThreadInArea
++                      area={group.area}
++                      links={links}
++                      projects={projects}
++                      computers={computers}
++                      here={here}
++                      onLinked={reload}
++                      className="opacity-0 group-hover/area:opacity-100 focus-visible:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-100"
++                    />
++                  ) : null}
++                </div>
++                {shut ? null : (
++                  <div className="ml-7 flex flex-col gap-px border-l border-sidebar-border pl-2">
++                    {rows.length === 0 ? (
++                      group.area ? (
++                        <EmptyArea
++                          area={group.area}
++                          links={links}
++                          projects={projects}
++                          computers={computers}
++                          here={here}
++                          onLinked={reload}
++                        />
++                      ) : null
++                    ) : (
++                      rows.map(({ thread, key, kids, kidKeys, open, kidsProp }) => {
++                        const row = (child: EnvironmentThreadShell, childKey: string, sub?: Kids) => (
++                          <ThreadRow
++                            key={childKey}
++                            thread={child}
++                            threadKey={childKey}
++                            remote={remoteOf(child.environmentId)}
++                            active={childKey === activeKey}
++                            selected={selectedKeys.has(childKey)}
++                            kids={sub}
++                            renaming={renaming?.key === childKey ? renaming.title : null}
++                            onClick={(event) => onRowClick(event, child, childKey)}
++                            onMenu={(at) => onRowMenu(child, childKey, at)}
++                            onRenamed={commitRename}
++                          />
++                        );
++                        // The same element whether its sub-threads show or not, so the chevron keeps the focus.
++                        return (
++                          <div key={key} className="flex flex-col gap-px">
++                            {row(thread, key, kidsProp)}
++                            {kidsProp && open ? (
++                              <div className="ml-3 flex flex-col gap-px border-l border-sidebar-border pl-2">
++                                {kids.map((k, i) => row(k, kidKeys[i]!))}
++                              </div>
++                            ) : null}
++                          </div>
++                        );
++                      })
++                    )}
++                    {!query && all.length > FIRST_ROWS ? (
++                      <button
++                        type="button"
++                        onClick={() =>
++                          setExpanded((current) => ({
++                            ...current,
++                            [group.key]: !current[group.key],
++                          }))
++                        }
++                        className="flex h-[26px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
++                      >
++                        {expanded[group.key] ? "Show less" : `Show ${all.length - FIRST_ROWS} more`}
++                      </button>
 +                    ) : null}
 +                  </div>
-+                  {shut ? null : (
-+                    <div className="ml-7 flex flex-col gap-px border-l border-sidebar-border pl-2">
-+                      {rows.length === 0 ? (
-+                        group.area ? (
-+                          <EmptyArea
-+                            area={group.area}
-+                            links={links}
-+                            projects={projects}
-+                            computers={computers}
-+                            here={here}
-+                            onLinked={reload}
-+                          />
-+                        ) : null
-+                      ) : (
-+                        rows.map((thread) => {
-+                          const key = scopedThreadKey(
-+                            scopeThreadRef(thread.environmentId, thread.id),
-+                          );
-+                          const kids = childrenOf.get(key) ?? [];
-+                          const kidKeys = kids.map((k) =>
-+                            scopedThreadKey(scopeThreadRef(k.environmentId, k.id)),
-+                          );
-+                          const open =
-+                            kidsOpen[key] ??
-+                            kids.some(
-+                              (k, i) =>
-+                                working(k) ||
-+                                k.hasPendingApprovals ||
-+                                k.hasPendingUserInput ||
-+                                kidKeys[i] === activeKey,
-+                            );
-+                          const kidsProp: Kids | undefined = kids.length
-+                            ? {
-+                                count: kids.length,
-+                                open,
-+                                toggle: () =>
-+                                  setKidsOpen((current) => ({ ...current, [key]: !open })),
-+                              }
-+                            : undefined;
-+                          const row = (
-+                            child: EnvironmentThreadShell,
-+                            childKey: string,
-+                            sub?: Kids,
-+                          ) => (
-+                            <ThreadRow
-+                              key={childKey}
-+                              thread={child}
-+                              remote={remoteOf(child.environmentId)}
-+                              active={childKey === activeKey}
-+                              kids={sub}
-+                              renaming={renaming?.key === childKey ? renaming.title : null}
-+                              onOpen={() => openThread(child)}
-+                              onMenu={(at) => showMenu(child, at)}
-+                              onRenamed={commitRename}
-+                            />
-+                          );
-+                          // The same element whether its sub-threads show or not, so the chevron keeps the focus.
-+                          return (
-+                            <div key={key} className="flex flex-col gap-px">
-+                              {row(thread, key, kidsProp)}
-+                              {kidsProp && open ? (
-+                                <div className="ml-3 flex flex-col gap-px border-l border-sidebar-border pl-2">
-+                                  {kids.map((k, i) => row(k, kidKeys[i]!))}
-+                                </div>
-+                              ) : null}
-+                            </div>
-+                          );
-+                        })
-+                      )}
-+                      {!query && all.length > FIRST_ROWS ? (
-+                        <button
-+                          type="button"
-+                          onClick={() =>
-+                            setExpanded((current) => ({
-+                              ...current,
-+                              [group.key]: !current[group.key],
-+                            }))
-+                          }
-+                          className="flex h-[26px] items-center rounded-md px-2 text-left text-[12px] text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-+                        >
-+                          {expanded[group.key]
-+                            ? "Show less"
-+                            : `Show ${all.length - FIRST_ROWS} more`}
-+                        </button>
-+                      ) : null}
-+                    </div>
-+                  )}
-+                </div>
-+              );
-+            })
++                )}
++              </div>
++            ))
 +          )}
 +        </SidebarGroup>
 +      </SidebarContent>
++      <SelectionBar
++        threads={selectedThreads}
++        onPin={() => void bulk.togglePin(selectedThreads)}
++        onArchive={() => void bulk.archive(selectedThreads)}
++        onDelete={() => void bulk.remove(selectedThreads)}
++        onClear={clearSelection}
++      />
 +      <SidebarChromeFooter />
 +    </>
 +  );
@@ -5820,22 +6385,24 @@ index 2467d89091..1b35a03766 100644
        window.removeEventListener("storage", handleStorageChange);
      };
 diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
-index f96baf908b..d7c9018fc5 100644
+index f96baf908b..a9280a9573 100644
 --- a/apps/web/src/hooks/useThreadActionMenu.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.ts
-@@ -65,8 +65,10 @@ export function useThreadActionMenu(input: {
+@@ -65,8 +65,12 @@ export function useThreadActionMenu(input: {
    readonly onStartRename: () => void;
    readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
    readonly canShareWithGuest: boolean;
 +  /** PacedMind: actions a thread list leaves out of the menu, since it shows nothing of what they change. */
 +  readonly omit?: ReadonlyArray<ThreadActionMenuId> | undefined;
++  /** PacedMind: the key a thread list gives an action, shown beside it. */
++  readonly hints?: Partial<Record<ThreadActionMenuId, string>> | undefined;
  }) {
 -  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
-+  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, omit } = input;
++  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, omit, hints } = input;
    const router = useRouter();
    const projects = useProjects();
    const primaryEnvironmentId = usePrimaryEnvironmentId();
-@@ -128,7 +130,7 @@ export function useThreadActionMenu(input: {
+@@ -128,7 +132,7 @@ export function useThreadActionMenu(input: {
        };
        const isRegeneratingTitle = thread.titleRegeneration != null;
        const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
@@ -5844,7 +6411,7 @@ index f96baf908b..d7c9018fc5 100644
          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
          canFind: onFind !== undefined,
          branch: thread.branch ?? null,
-@@ -145,6 +147,21 @@ export function useThreadActionMenu(input: {
+@@ -145,6 +149,24 @@ export function useThreadActionMenu(input: {
          canShareWithGuest,
          canTurnIntoProject: canTurnThreadIntoProject(threadRef),
        });
@@ -5856,11 +6423,14 @@ index f96baf908b..d7c9018fc5 100644
 +          separator ||= item.separatorBefore === true;
 +          continue;
 +        }
-+        items.push(
-+          separator && items.length > 0 && !item.separatorBefore
-+            ? { ...item, separatorBefore: true }
-+            : item,
-+        );
++        const hint = item.detail === undefined ? hints?.[item.id] : undefined;
++        items.push({
++          ...item,
++          ...(separator && items.length > 0 && !item.separatorBefore
++            ? { separatorBefore: true }
++            : {}),
++          ...(hint ? { detail: hint } : {}),
++        });
 +        separator = false;
 +      }
        const clicked = await settlePromise(() => api.contextMenu.show(items, position));
