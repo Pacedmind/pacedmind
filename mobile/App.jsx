@@ -16,6 +16,7 @@ import { ListScreen } from "./lists";
 import { ExecuteView } from "./execute";
 import { SheetProvider, useSheet } from "./sheet";
 import { ExecuteProvider } from "./handoff";
+import { NewTaskProvider } from "./newtask";
 import { Opening } from "./opening";
 import { TaskScreen } from "./task";
 import { CalendarScreen } from "./calendar";
@@ -248,7 +249,11 @@ function Companion() {
       title: p.label,
       message: pinned ? "Pinned to the tab bar." : dropped ? `${dropped.label} leaves the tab bar to make room.` : "Keep it one tap away in the tab bar.",
       actions: [pinned
-        ? { text: "Unpin from the tab bar", onPress: () => save(pins.filter((id) => id !== p.id)) }
+        ? { text: "Unpin from the tab bar", onPress: () => {
+          save(pins.filter((id) => id !== p.id));
+          // Its tab goes with it: from that page you land on Home.
+          if (tab === p.id) select("home");
+        } }
         : { text: "Pin to the tab bar", primary: true, onPress: () => save([...pins, p.id].slice(-MAX_PINS)) }],
     });
   }
@@ -351,11 +356,14 @@ function Companion() {
               {tabs.map(({ id, label, icon }) => {
                 const selected = tab === id;
                 const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
+                // A pinned page's tab: hold it to unpin it (as its tile in More does).
+                const page = pinned.find((p) => p.id === id);
                 return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
                   onPress={() => {
                     if (!selected) haptic.select();
                     select(id);
-                  }} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
+                  }} onLongPress={id === "agents" && selected ? agentsMenu : page ? () => hold(page) : undefined}
+                  accessibilityHint={page ? "Hold to unpin it from the tab bar." : undefined}
                   style={({ pressed }) => [styles.tab, selected && styles.tabOn, pressed && styles.tabPressed]}>
                   <View>
                     <Icon d={icon} size={21} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2 : 1.7} />
@@ -401,7 +409,7 @@ export default function App() {
     <SafeAreaProvider>
       {/* Outermost after the insets: its lock screen covers the whole app, and the sheets step aside while locked. */}
       <LockProvider>
-        <SheetProvider><ExecuteProvider api={api}><Companion /></ExecuteProvider></SheetProvider>
+        <SheetProvider><ExecuteProvider api={api}><NewTaskProvider api={api}><Companion /></NewTaskProvider></ExecuteProvider></SheetProvider>
       </LockProvider>
     </SafeAreaProvider>
   );

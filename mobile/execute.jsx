@@ -4,7 +4,8 @@ import { WebView } from "react-native-webview";
 import * as SecureStore from "expo-secure-store";
 import { executeNavigation, executeOrigin, executePairing } from "./navigation.cjs";
 import { COLOR, FadeIn, ICON, Icon, TYPE } from "./theme";
-import { HARDENED, Loading, Progress, styles as web } from "./web";
+import Reanimated from "react-native-reanimated";
+import { HARDENED, Loading, Progress, styles as web, useKeyboardLift } from "./web";
 import { useOpenOutside, useSheet } from "./sheet";
 import { Computers } from "./computers";
 
@@ -50,6 +51,8 @@ true;`;
  * `controls` gives the tab bar back, and once paired reload, switch (to another computer) and the computer's name.
  */
 export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
+  // The page rises with the keyboard, so its composer stays in sight while you type.
+  const { ref: liftRef, style: lifted } = useKeyboardLift();
   const view = useRef(null);
   // undefined while the saved address is read; null when this phone isn't paired.
   const [paired, setPaired] = useState(undefined);
@@ -274,7 +277,7 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
       onCode={() => { setAgain(false); setTyping(true); }} onPaired={pairWith} autoPair={computerId} />
   );
   return (
-    <View style={styles.content}>
+    <Reanimated.View ref={liftRef} style={[styles.content, lifted]}>
       <WebView
         {...HARDENED}
         key={navigation}
@@ -318,7 +321,7 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
           <Text style={styles.linkText}>Use another computer</Text>
         </Pressable>
       </View>}
-      {loading && painted && !failed && <Progress value={progress} />}
+      {loading && progress < 1 && painted && !failed && <Progress value={progress} />}
       {failed && <View style={web.failure} accessibilityLiveRegion="polite">
         <Text style={web.failureTitle}>Can&apos;t reach {name ?? "your computer"}</Text>
         <Text style={web.message}>
@@ -343,7 +346,7 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
         </View>
         {again && !choosing ? againList : list}
       </View>}
-    </View>
+    </Reanimated.View>
   );
 }
 

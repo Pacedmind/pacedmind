@@ -60,7 +60,10 @@ export function ActionButton({ icon, caption, label, primary, disabled, onPress 
   );
 }
 
-/** A section: its name (and a count) over one surface holding its rows. */
+/**
+ * A section: its name (and a count) over its rows, on the page itself (no card around them). The rows keep INSET
+ * inside them and run out to the screen's edges, so their text lines up with the page's and a press fills the width.
+ */
 export function Group({ label, count, danger, style, children }) {
   return (
     <View style={[styles.group, style]}>
@@ -68,7 +71,7 @@ export function Group({ label, count, danger, style, children }) {
         <Text style={[LABEL, styles.labelText, danger && styles.danger]}>{label}</Text>
         {count != null && <Text style={[LABEL, styles.labelText]}>{count}</Text>}
       </View> : null}
-      <View style={styles.surface}>{children}</View>
+      <View style={styles.rows}>{children}</View>
     </View>
   );
 }
@@ -90,12 +93,13 @@ export function Row({ start, title, meta, end, chevron, onPress, onLongPress, la
       {chevron && <Icon d={ICON.chevron} size={16} color={COLOR.dim} />}
     </>
   );
-  const style = [styles.row, !last && styles.divider];
-  if (!onPress && !onLongPress) return <View style={style}>{inside}</View>;
+  const style = [styles.row];
+  const rule = last ? null : <View pointerEvents="none" style={styles.rule} />;
+  if (!onPress && !onLongPress) return <View style={style}>{inside}{rule}</View>;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onLongPress={onLongPress} delayLongPress={380}
       android_ripple={{ color: COLOR.sel }} style={({ pressed }) => [...style, pressed && styles.rowPressed]}>
-      {inside}
+      {inside}{rule}
     </Pressable>
   );
 }
@@ -180,10 +184,10 @@ const styles = StyleSheet.create({
   group: { marginBottom: 28 },
   labelLine: { flexDirection: "row", justifyContent: "space-between" },
   labelText: { marginLeft: 0 },
-  surface: { ...SURFACE, overflow: "hidden" },
+  rows: { marginHorizontal: -INSET },
   row: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: INSET, paddingVertical: 12 },
   rowPressed: { backgroundColor: COLOR.sel },
-  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: COLOR.line2 },
+  rule: { position: "absolute", left: INSET, right: INSET, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: COLOR.line2 },
   rowStart: { minWidth: 22, alignItems: "center" },
   rowMiddle: { flex: 1, gap: 3 },
   rowTitle: { color: COLOR.fg, fontSize: 16, lineHeight: 21 },
@@ -439,11 +443,12 @@ export function Fact({ icon, label, value, dot, tone, onPress, last, children })
       {onPress ? <Icon d={ICON.chevron} size={15} color={COLOR.faint} /> : null}
     </>
   );
-  const style = [styles.fact, !last && styles.divider];
-  if (!onPress) return <View style={style}>{inside}</View>;
+  const style = [styles.fact];
+  const rule = last ? null : <View pointerEvents="none" style={styles.rule} />;
+  if (!onPress) return <View style={style}>{inside}{rule}</View>;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value ?? ""}`} onPress={onPress}
-      style={({ pressed }) => [...style, pressed && styles.rowPressed]}>{inside}</Pressable>
+      style={({ pressed }) => [...style, pressed && styles.rowPressed]}>{inside}{rule}</Pressable>
   );
 }
 

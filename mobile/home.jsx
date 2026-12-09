@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, Sty
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode } from "./api";
 import { CODE_INPUT, useExecute } from "./handoff";
+import { useNewTask } from "./newtask";
 import { AGENT, COLOR, DOT_ICON, DotIcon, EDGE, ICON, Icon, SUBTITLE, SkeletonRows, TAB_H, TYPE, animateLayout, haptic } from "./theme";
 import { EventRow, Section, TaskRow, markDone } from "./tasks";
 import { useSheet } from "./sheet";
@@ -42,6 +43,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
   const [drag] = useState(() => ({ x: dragX, y: dragY }));
   const display = useRef(null);
   const { ask, note, askText } = useSheet();
+  const newTask = useNewTask();
   const execute = useExecute(onSignedOut);
   const { width } = useWindowDimensions();
   const now = new Date();
@@ -124,24 +126,17 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
     });
   }
 
-  /** A new task through the planner's quick add ("call Anna fri 10:00 #work !high"), planned for today. */
+  /**
+   * A new task: the planner's quick add ("call Anna fri 10:00 #work !high"), planned for today, with the rest under
+   * Advanced (newtask.jsx). Home shows it once it's added.
+   */
   async function add() {
     if (sending) return;
-    const value = (await askText({
-      title: "New task",
-      message: "Planned for today, unless you add a day. A time, #project or !priority work too.",
-      input: { placeholder: "Call Anna fri 10:00", maxLength: 500 },
-      confirm: "Add",
-    }))?.trim();
-    if (!value) return;
     setSending(true);
     try {
-      await api.add(value);
-      haptic.success();
+      if (!(await newTask.add())) return;
       animateLayout();
       await onRefresh();
-    } catch (e) {
-      note(`Couldn't add it. ${e.message}`);
     } finally {
       setSending(false);
     }
@@ -198,6 +193,24 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
 
   if (controls) controls.current = { add };
 
+  /** A tap on the pill while agents work: which tasks they're at and since when, then Execute. */
+  function atWork() {
+    const running = live.filter((s) => !s.waiting);
+    if (!running.length) return onExecute?.();
+    haptic.hold();
+    const since = (ms) => {
+      const d = new Date(ms);
+      const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+      return d.toDateString() === new Date().toDateString() ? `since ${time}` : `since ${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
+    };
+    ask({
+      title: running.length === 1 ? `${AGENT[running[0].agent] ?? "An agent"} at work` : `${running.length} sessions at work`,
+      message: running.map((s) => [AGENT[s.agent], [s.key, s.title].filter(Boolean).join(" "), s.since && since(s.since)]
+        .filter(Boolean).join(" · ")).join("\n\n"),
+      actions: [{ text: "Open Execute", primary: true, onPress: () => onExecute?.() }],
+    });
+  }
+
   async function reply(question) {
     const value = await askText({
       title: question.title ?? `${AGENT[question.agent] ?? "The agent"} asks`,
@@ -229,7 +242,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
         <View style={styles.head}>
           <View style={styles.titleLine}>
             <DayTitle text={now.toLocaleDateString("en-GB", { weekday: "long" })} start={start} />
-            <LivePill live={live} asks={home?.asks} start={start} onAnswer={answerAsk} onExecute={() => onExecute?.()} />
+            <LivePill live={live} asks={home?.asks} start={start} onAnswer={answerAsk} onExecute={atWork} />
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Open the calendar" onPress={() => onOpen("/calendar", "Calendar")} hitSlop={6}>
             <Text numberOfLines={1} style={SUBTITLE}>{now.toLocaleDateString("en-GB", { day: "numeric", month: "long" })}</Text>

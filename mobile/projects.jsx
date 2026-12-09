@@ -41,13 +41,14 @@ const leftOf = (p) => p.open ?? Math.max(0, p.total - p.done);
 const lateOf = (p, today) => !!p.target && p.target.slice(0, 10) < today && leftOf(p) > 0;
 
 // A section's name in LABEL's look, on a line with a colour dot before it.
-const { marginBottom: LABEL_GAP, marginLeft: LABEL_SIDE, ...LABEL_TEXT } = LABEL;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the label's own indent gives way to the dot column
+const { marginBottom: LABEL_GAP, marginLeft: _side, ...LABEL_TEXT } = LABEL;
 
 /** An area's name over its projects, as a Group's label is drawn, with the area's colour dot before it. */
 function AreaLabel({ area }) {
   return (
     <View style={styles.areaLabel}>
-      <View style={[styles.areaDot, { backgroundColor: area.color ?? COLOR.faint }]} />
+      <View style={styles.areaDotBox}><View style={[styles.areaDot, { backgroundColor: area.color ?? COLOR.faint }]} /></View>
       <Text numberOfLines={1} style={[LABEL_TEXT, styles.flex]}>{area.name}</Text>
       {area.projects.length > 0 && <Text style={LABEL_TEXT}>{area.projects.length}</Text>}
     </View>
@@ -419,12 +420,14 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
 const styles = StyleSheet.create({
   scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
   stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
-  loading: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 4 },
+  loading: { paddingVertical: 4 },
   flex: { flex: 1 },
   danger: { color: COLOR.danger },
   dimText: { color: COLOR.mut },
   meta: { color: COLOR.dim, fontSize: TYPE.meta, lineHeight: 18 },
-  areaLabel: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: LABEL_GAP, marginLeft: LABEL_SIDE },
+  // The area's dot in the column of its projects' dots, its name over theirs.
+  areaLabel: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: LABEL_GAP },
+  areaDotBox: { width: 22, alignItems: "center" },
   areaDot: { width: 7, height: 7, borderRadius: 4 },
   // A project's row: its dot in the column where a row's start sits, its name, Track and counts beside it.
   project: { flexDirection: "row", gap: 14 },

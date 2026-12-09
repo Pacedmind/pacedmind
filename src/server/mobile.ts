@@ -9,7 +9,11 @@ import { offeredDevice } from "./devices";
 import { isOpen } from "./views";
 import { projectColor } from "@/lib/colors";
 import { attentionOf, attentionWords, dateOnly, eventLine, isNeutralEvent, parseLocal, timeOf, todayStr } from "@/lib/dates";
-import { AGENT_LABEL, LIVE_STATUSES, agentOf, deviceOnline, isLiveSession, taskHref, type AgentId, type Area, type Device, type Project, type Session, type Task } from "@/lib/types";
+import {
+  AGENT_LABEL, LIVE_STATUSES, agentOf, deviceOnline, isLiveSession, taskHref,
+  type AgentId, type Area, type Device, type Doer, type Priority, type Project, type Repeat, type Session, type Task,
+} from "@/lib/types";
+import { parseQuickAdd } from "@/lib/parse";
 import { modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
 
 /**
@@ -469,8 +473,7 @@ export async function mobileRunOptions(id: number) {
   const all = await repo.listDevices();
   const agent = task.modelSettings?.agent ?? agentOf(task, project?.agent) ?? "claude";
   const { deviceId, pinned } = offeredDevice(task, project, all, agent);
-  const computers = computersOf(all).filter((d) => !pinned || d.id === deviceId)
-    .sort((a, b) => Number(deviceOnline(b)) - Number(deviceOnline(a)) || Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
+  const computers = computersOf(all).filter((d) => !pinned || d.id === deviceId).sort(byOnline);
   return {
     task: { id: task.id, key: task.key, title: task.title },
     pinned,
@@ -480,20 +483,161 @@ export async function mobileRunOptions(id: number) {
       model: task.modelSettings?.agent === agent ? task.modelSettings.model : null,
       effort: task.modelSettings?.agent === agent ? task.modelSettings.effort : null,
     },
-    computers: computers.map((d) => ({
-      id: d.id, name: d.name, platform: d.platform, online: deviceOnline(d), takes: d.remoteStart !== "off",
-      // Whether it starts at once or asks you there first, and whether it wants a current two-factor code.
-      starts: d.remoteStart === "auto", code: !!d.remoteCode,
-      agents: Object.fromEntries((["claude", "codex"] as const).map((a) => {
-        const tools = d.agents[a];
-        const models = modelsOn(d, a);
-        return [a, {
-          has: !!(tools?.cli || tools?.app || tools?.execute?.available),
-          models: models?.map((m) => ({ id: m.id, name: m.name, efforts: m.efforts })) ?? [],
-        }];
-      })),
+    computers: computers.map(computerChoice),
+  };
+}
+
+/** Online first, then the account's default, then by name. */
+const byOnline = (a: Device, b: Device) =>
+  Number(deviceOnline(b)) - Number(deviceOnline(a)) || Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name);
+
+/** A computer as the phone's sheets offer it: whether it's online and takes sessions from elsewhere, its agents' models. */
+function computerChoice(d: Device) {
+  return {
+    id: d.id, name: d.name, platform: d.platform, online: deviceOnline(d), takes: d.remoteStart !== "off",
+    // Whether it starts at once or asks you there first, and whether it wants a current two-factor code.
+    starts: d.remoteStart === "auto", code: !!d.remoteCode,
+    agents: Object.fromEntries((["claude", "codex"] as const).map((a) => {
+      const tools = d.agents[a];
+      const models = modelsOn(d, a);
+      return [a, {
+        has: !!(tools?.cli || tools?.app || tools?.execute?.available),
+        models: models?.map((m) => ({ id: m.id, name: m.name, efforts: m.efforts })) ?? [],
+      }];
     })),
   };
+}
+
+/**
+ * What the phone's new task offers under Advanced, as the planner's quick add does: where it goes (your areas, each
+ * with its projects and their default agent), the labels your open tasks use most, and your computers with their
+ * agents' models (for who does it, on which computer and model).
+ */
+export async function mobileNewTaskOptions() {
+  const [areas, projects, tasks, devices] = await Promise.all([repo.listAreas(), repo.listProjects(), repo.listTasks(), repo.listDevices()]);
+  const bySort = <T extends { sort: number; name: string }>(a: T, b: T) => a.sort - b.sort || a.name.localeCompare(b.name);
+  const project = (p: Project) => ({ id: p.id, name: p.name, color: projectColor(p, areas), agent: p.agent ?? null });
+  const counts = new Map<string, number>();
+  for (const t of tasks) if (isOpen(t)) for (const l of t.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+  return {
+    areas: [...areas].sort(bySort).map((a) => ({
+      id: a.id, name: a.name, color: a.color,
+      projects: projects.filter((p) => p.areaId === a.id).sort(bySort).map(project),
+    })),
+    // Projects in no area.
+    projects: projects.filter((p) => !p.areaId).sort(bySort).map(project),
+    labels: [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 24).map(([l]) => l),
+    computers: computersOf(devices).sort(byOnline).map(computerChoice),
+  };
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/;
+const DOERS = new Set<Doer>(["claude", "codex", "human"]);
+const REPEATS = new Set<Repeat>(["day", "weekday", "week", "month"]);
+
+/** A short piece of text, or null; `max` cuts it. */
+const plain = (value: unknown, max: number) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null);
+/** Lines of text: a list of strings, each cut to `each`, at most `count` of them. */
+const lines = (value: unknown, count: number, each: number) =>
+  Array.isArray(value) ? value.flatMap((v) => plain(v, each) ?? []).slice(0, count) : [];
+
+/**
+ * A new task from the phone: the quick add's text ("call Anna friday 10:00 !high #work", the planner's own parser),
+ * and what Advanced set, which wins over what the text says: `description`, `projectId` or `areaId` (null for the
+ * Inbox), `due` and `planned` (days, `due` with a time; `planned` null for no day), `priority` 0–4, `labels`,
+ * `estimate` (minutes), `repeat`, `agent` (claude, codex or human; null for the project's), `deviceId` (one of your
+ * computers, which its sessions then run on), `model` and `effort` (checked against that computer's list) and
+ * `doneWhen`. Without a day it's planned for today, as on the Today page.
+ */
+export async function mobileCreate(body: Record<string, unknown>): Promise<{ ok: true; task: MobileTask } | { ok: false; error: string }> {
+  const text = plain(body.text, 500);
+  if (!text) return { ok: false, error: "Write what to add" };
+  const parsed = parseQuickAdd(text);
+  const title = parsed.title.trim();
+  if (!title) return { ok: false, error: "Give the task a title" };
+  const today = todayStr();
+  const [projects, areas] = await Promise.all([repo.listProjects(), repo.listAreas()]);
+  const has = (key: string) => key in body && body[key] !== undefined;
+
+  // Where it goes: Advanced's place, else a project the text names with #.
+  let project: Project | undefined;
+  let areaId: string | null = null;
+  if (has("projectId") || has("areaId")) {
+    const pid = plain(body.projectId, 100);
+    const aid = plain(body.areaId, 100);
+    project = pid ? projects.find((p) => p.id === pid) : undefined;
+    if (pid && !project) return { ok: false, error: "That project isn't there anymore. Pick it again." };
+    if (!project && aid && !areas.some((a) => a.id === aid)) return { ok: false, error: "That area isn't there anymore. Pick it again." };
+    areaId = project?.areaId ?? aid ?? null;
+  } else {
+    const q = parsed.projectQuery;
+    project = q ? projects.find((p) => p.id.startsWith(q) || p.name.toLowerCase().startsWith(q)) : undefined;
+    areaId = project?.areaId ?? null;
+  }
+
+  const typedDue = parsed.date && parsed.timeOnly ? `${today}T${timeOf(parsed.date)}` : parsed.date;
+  let due = typedDue;
+  if (has("due")) {
+    if (body.due !== null && (typeof body.due !== "string" || !DAY_TIME.test(body.due))) return { ok: false, error: "That due date can't be read." };
+    due = (body.due as string | null) ?? null;
+  }
+  let planned: string | null = due ? null : today;
+  if (has("planned")) {
+    if (body.planned !== null && (typeof body.planned !== "string" || !DAY.test(body.planned))) return { ok: false, error: "That day can't be read." };
+    planned = (body.planned as string | null) ?? null;
+  }
+  const priority = has("priority") ? body.priority : parsed.priority;
+  if (priority != null && !(Number.isInteger(priority) && (priority as number) >= 0 && (priority as number) <= 4)) {
+    return { ok: false, error: "Pick a priority from the list." };
+  }
+  const estimate = has("estimate") ? body.estimate : parsed.durationMin;
+  if (estimate != null && !(Number.isInteger(estimate) && (estimate as number) > 0 && (estimate as number) <= 24 * 60)) {
+    return { ok: false, error: "An estimate is up to a day, in minutes." };
+  }
+  const repeat = has("repeat") ? body.repeat : null;
+  if (repeat != null && !REPEATS.has(repeat as Repeat)) return { ok: false, error: "Pick how it repeats from the list." };
+  const labels = [...new Set([...parsed.labels, ...lines(body.labels, 20, 40).map((l) => l.replace(/^#/, ""))])].filter(Boolean);
+
+  // Who does it: you, an agent, or the project's default; for an agent, the computer and model.
+  const doer = has("agent") ? body.agent : null;
+  if (doer != null && !DOERS.has(doer as Doer)) return { ok: false, error: "Pick who does it from the list." };
+  const agent = agentOf({ agent: (doer as Doer | null) ?? null }, project?.agent);
+  let deviceId: string | null = null;
+  let device: Device | undefined;
+  if (agent && has("deviceId") && body.deviceId != null) {
+    device = computersOf(await repo.listDevices()).find((d) => d.id === body.deviceId);
+    if (!device) return { ok: false, error: "That computer isn't signed in anymore. Pick it again." };
+    deviceId = device.id;
+  }
+  let modelSettings: ModelSelection | null = null;
+  const model = plain(body.model, 100);
+  if (agent && model) {
+    const models = device ? modelsOn(device, agent) : null;
+    const m = models?.find((x) => x.id === model);
+    if (models && !m) return { ok: false, error: `${AGENT_LABEL[agent]} on ${device!.name} has no model ${model}.` };
+    const effort = plain(body.effort, 40);
+    modelSettings = modelSelectionOf({ agent, model, effort: effort && (!m || m.efforts.includes(effort)) ? effort : null, speed: null });
+    if (!modelSettings) return { ok: false, error: "That model's name can't be used. Pick it again." };
+  }
+
+  const task = await repo.createTask({
+    title,
+    description: plain(body.description, 20000) ?? undefined,
+    priority: (priority as Priority | null) ?? undefined,
+    labels,
+    dueDate: due,
+    plannedDate: planned,
+    projectId: project?.id ?? null,
+    areaId,
+    estimateMin: (estimate as number | null) ?? undefined,
+    repeat: (repeat as Repeat | null) ?? null,
+    agent: (doer as Doer | null) ?? null,
+    deviceId,
+    modelSettings,
+    doneWhen: lines(body.doneWhen, 30, 500),
+  });
+  return { ok: true, task: mobileTask(task, new Map(projects.map((p) => [p.id, p])), areas) };
 }
 
 export interface MobileRun { agent: AgentId | null; deviceId: string | null; model: string | null; effort: string | null }

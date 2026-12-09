@@ -14,7 +14,7 @@ export const CODE_INPUT = { placeholder: "6-digit code", keyboardType: "number-p
 const LAST_KEY = "pacedmind.execute";
 const AGENTS = ["claude", "codex"];
 const THINKING = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-const thinking = (effort) => THINKING[effort] ?? effort;
+export const thinking = (effort) => THINKING[effort] ?? effort;
 /** Models shown before "more": an agent lists its current ones first (Claude Code then its older versions). */
 const FIRST_MODELS = 4;
 

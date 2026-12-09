@@ -44,7 +44,10 @@ export function createApi(origin) {
   }
   return {
     home: () => call("/api/mobile/home"),
-    add: (text) => call("/api/mobile/tasks", { method: "POST", body: { text } }),
+    // A new task: the quick add's text, and what the new task's Advanced set (mobileCreate on the server).
+    add: (text, more = {}) => call("/api/mobile/tasks", { method: "POST", body: { text, ...more } }),
+    // What Advanced offers: your areas and projects, labels in use, your computers and their models.
+    newTaskOptions: () => call("/api/mobile/tasks"),
     done: (id, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { done } }),
     list: (which) => call(`/api/mobile/list?which=${encodeURIComponent(which)}`),
     task: (id) => call(`/api/mobile/tasks/${id}`),

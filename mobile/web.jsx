@@ -1,10 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, BackHandler, Easing, Platform, Share, StyleSheet, Text, View } from "react-native";
+import { Animated, BackHandler, Dimensions, Easing, Platform, Share, StyleSheet, Text, View } from "react-native";
+import Reanimated, { measure, useAnimatedKeyboard, useAnimatedRef, useAnimatedStyle } from "react-native-reanimated";
 import { WebView } from "react-native-webview";
 import { COLOR, EDGE, ICON, SURFACE, Skeleton, SkeletonRows, useReducedMotion } from "./theme";
 import { Button, RoundButton } from "./ui";
 import { navigationDecision, shareableUrl } from "./navigation.cjs";
 import { useOpenOutside, useSheet } from "./sheet";
+
+/**
+ * Lifts a view's content over the keyboard, frame by frame as the keyboard moves: the view takes as padding under it
+ * as much of itself as the keyboard covers, so a web page in it (Execute's composer, a form's last field) rises with
+ * the keys instead of staying behind them. Drawn edge to edge, Android no longer shrinks the window for the keyboard.
+ * Give `ref` and `style` to a Reanimated.View.
+ */
+export function useKeyboardLift() {
+  const ref = useAnimatedRef();
+  const keyboard = useAnimatedKeyboard({ isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
+  const screen = Dimensions.get("screen").height;
+  const style = useAnimatedStyle(() => {
+    const height = keyboard.height.value;
+    if (height <= 0) return { paddingBottom: 0 };
+    const box = measure(ref);
+    const below = box ? Math.max(0, screen - (box.pageY + box.height)) : 0;
+    return { paddingBottom: Math.max(0, height - below) };
+  });
+  return { ref, style };
+}
 
 // The same hardening for every view: no files, no popups, no media or location, no bridge into the app.
 export const HARDENED = {
@@ -81,6 +102,7 @@ export function Loading({ progress, label = "Loading", shown = true }) {
  * A new `url` needs a new view: give the element a key.
  */
 export function WebPage({ origin, url, title, active = true, bare = false, onClose, onUrl }) {
+  const { ref: liftRef, style: lifted } = useKeyboardLift();
   const view = useRef(null);
   const [source, setSource] = useState(url);
   const [generation, setGeneration] = useState(0);
@@ -142,7 +164,7 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
         <Text accessibilityRole="header" numberOfLines={1} style={styles.headerTitle}>{title}</Text>
         <RoundButton icon={MORE} label="More" onPress={more} />
       </View>}
-      <View style={styles.body}>
+      <Reanimated.View ref={liftRef} style={[styles.body, lifted]}>
         <WebView
           {...HARDENED}
           key={generation}
@@ -181,13 +203,13 @@ export function WebPage({ origin, url, title, active = true, bare = false, onClo
           // All origins go through the policy above. No onMessage, injectedJavaScript or native token bridge.
         />
         {!failed && <Loading shown={!painted} progress={progress} label={`Loading ${title}`} />}
-        {loading && painted && !failed && <Progress value={progress} />}
+        {loading && progress < 1 && painted && !failed && <Progress value={progress} />}
         {failed && <View style={styles.failure} accessibilityLiveRegion="polite">
           <Text style={styles.failureTitle}>This page could not load</Text>
           <Text style={styles.message}>Check your connection and try again.</Text>
           <Button small label="Try again" onPress={reload} style={styles.failureButton} />
         </View>}
-      </View>
+      </Reanimated.View>
     </View>
   );
 }
