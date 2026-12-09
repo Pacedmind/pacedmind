@@ -1,8 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { Canvas, Picture, Skia, createPicture } from "@shopify/react-native-skia";
+import { Canvas, ClipOp, PaintStyle, Picture, Skia, StrokeCap, StrokeJoin, createPicture } from "@shopify/react-native-skia";
 import { useDerivedValue } from "react-native-reanimated";
-import { AGENT, COLOR, DOT_ICON, DotIcon, INSET, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
+import { AGENT, COLOR, ICON, INSET, Icon, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
 import { shortDate, timeOf } from "./tasks";
 
 /** How far a card goes before letting go of it acts (theme's SWIPE_FAR), and how fast a flick may be instead. */
@@ -180,15 +180,15 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
                 onPress={() => onOpen(t)} onLongPress={() => onHold(t)} delayLongPress={380}
                 android_ripple={{ color: COLOR.sel }} style={styles.cardInside}>
                 {first && <>
-                  {/* Dragging shows, in dots, what letting go does. */}
+                  {/* Dragging shows what letting go does. */}
                   <Animated.View pointerEvents="none" style={[styles.mark, styles.markRight, { opacity: showing("right") }]}>
-                    <DotIcon rows={DOT_ICON.check} color={COLOR.strong} />
+                    <Icon d={ICON.check} size={26} width={2.2} color={COLOR.strong} />
                   </Animated.View>
                   <Animated.View pointerEvents="none" style={[styles.mark, styles.markLeft, { opacity: showing("left") }]}>
-                    <DotIcon rows={DOT_ICON.later} color={COLOR.strong} />
+                    <Icon d={ICON.later} size={26} width={2.2} color={COLOR.strong} />
                   </Animated.View>
                   <Animated.View pointerEvents="none" style={[styles.mark, styles.markUp, { opacity: showing("up") }]}>
-                    <DotIcon rows={DOT_ICON.play} color={COLOR.accent} />
+                    <Icon d={ICON.play} size={24} width={2.2} color={COLOR.accent} />
                   </Animated.View>
                 </>}
                 <View style={styles.top}>
@@ -211,62 +211,15 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
         })}
       </View>
       <View style={styles.buttons}>
-        <Round rows={DOT_ICON.later} label="Tomorrow" direction="left" fill={COLOR.mut} drag={drag} onPress={() => fling("left")} />
-        <Round rows={DOT_ICON.play} label="Execute" primary direction="up" fill={COLOR.accent} drag={drag} onPress={() => fling("up")} />
-        <Round rows={DOT_ICON.check} label="Done" direction="right" fill={COLOR.strong} drag={drag} onPress={() => fling("right")} />
+        <Round icon={ICON.later} label="Tomorrow" direction="left" fill={COLOR.mut} drag={drag} onPress={() => fling("left")} />
+        <Round icon={ICON.play} label="Execute" primary direction="up" fill={COLOR.accentStrong} drag={drag} onPress={() => fling("up")} />
+        <Round icon={ICON.check} label="Done" direction="right" fill={COLOR.strong} drag={drag} onPress={() => fling("right")} />
       </View>
     </View>
   );
 }
 
-/** Where the dots of a button's ring sit: `n` round a circle `size` across. */
-function ring(size, n) {
-  const r = size / 2 - 2;
-  return Array.from({ length: n }, (_, i) => {
-    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-    return { x: size / 2 + r * Math.cos(a), y: size / 2 + r * Math.sin(a) };
-  });
-}
-
-/** A stable scatter, 0 to 1, so each dot of a button fills at its own moment. */
-function scatter(i) {
-  const h = Math.imul(i + 1, 2654435761) >>> 0;
-  return ((h ^ (h >>> 15)) >>> 0) % 1000 / 1000;
-}
-
-/**
- * The dots inside a button's ring, on the display's grid, each with the moment it lights as the button fills: from
- * the bottom up, a little ragged, like the display's dots coming on.
- */
-function disc(size, pitch) {
-  const inner = size / 2 - 7;
-  const out = [];
-  let i = 0;
-  for (let y = -inner; y <= inner + 0.01; y += pitch) {
-    for (let x = -inner; x <= inner + 0.01; x += pitch) {
-      if (Math.hypot(x, y) > inner) continue;
-      const from = (inner - y) / (2 * inner);
-      out.push({ x: size / 2 + x, y: size / 2 + y, at: Math.min(0.97, from * 0.82 + scatter(i++) * 0.15) });
-    }
-  }
-  return out;
-}
-
-/** The icon's dots, centred in the button, each with the moment the fill reaches it (it turns dark on the light). */
-function iconDots(rows, size, pitch) {
-  const inner = size / 2 - 7;
-  const w = rows[0].length;
-  const out = [];
-  rows.forEach((row, r) => [...row].forEach((bit, c) => {
-    if (bit !== "1") return;
-    const x = size / 2 + (c - (w - 1) / 2) * pitch;
-    const y = size / 2 + (r - (rows.length - 1) / 2) * pitch;
-    out.push({ x, y, at: Math.min(0.97, ((inner - (y - size / 2)) / (2 * inner)) * 0.82 + 0.07) });
-  }));
-  return out;
-}
-
-/** How far a drag has gone toward `toward` (right, left, up), 0 to 1: full where letting go acts. */
+/** How far a drag has gone toward `direction` (right, left, up), 0 to 1: full where letting go acts. */
 function toward(direction, x, y) {
   "worklet";
   const up = -y > Math.abs(x);
@@ -275,43 +228,75 @@ function toward(direction, x, y) {
 }
 
 /**
- * A button drawn as the dot display draws: a ring of dots with its icon in dots. Dragging the card its way fills it
- * with dots from the bottom up, full where letting go acts, the icon standing out dark on them; Execute, the one
- * primary action, in navy and a little larger. A tap fills it the same way, as the card goes.
+ * A round button: a thin ring and its line icon. Dragging the card its way fills it from the bottom like a glass, its
+ * surface rippling a little, full where letting go acts; the icon stays in sight, dark where the fill has reached it.
+ * Execute, the one primary action, in navy and a little larger. A tap fills it the same way, as the card goes.
  */
-const Round = memo(function Round({ rows, label, primary, direction, fill, drag, onPress }) {
+const Round = memo(function Round({ icon, label, primary, direction, fill, drag, onPress }) {
   const size = primary ? 72 : 58;
-  const pitch = primary ? 4.4 : 4.2;
-  const shape = useMemo(() => ({
-    ring: ring(size, primary ? 30 : 24),
-    disc: disc(size, pitch),
-    icon: iconDots(rows, size, primary ? 3.6 : 3.2),
-  }), [size, pitch, primary, rows]);
   const idle = primary ? COLOR.accent : "#3a3a3f";
-  const iconColor = primary ? COLOR.accentFg : COLOR.fg;
+  const ink = primary ? COLOR.accentFg : COLOR.fg;
+  // Under the fill: dark on the light ones, white on Execute's navy.
+  const dark = primary ? COLOR.ink : COLOR.bg;
+  const solid = icon === ICON.play;
   const picture = useDerivedValue(() => createPicture((canvas) => {
     const p = drag ? toward(direction, drag.x.get(), drag.y.get()) : 0;
+    const c = size / 2;
+    const r = c - 1.5;
+    const level = size - p * size;
     const paint = Skia.Paint();
     paint.setAntiAlias(true);
+
+    // The fill: a glass filling from the bottom, its surface rippling, calm when empty and when full.
+    if (p > 0) {
+      const amp = 1.8 * Math.sin(p * Math.PI);
+      const water = Skia.Path.Make();
+      water.moveTo(0, level);
+      for (let x = 0; x <= size; x += 2) water.lineTo(x, level + amp * Math.sin(x / 6 + p * 11));
+      water.lineTo(size, size);
+      water.lineTo(0, size);
+      water.close();
+      const glass = Skia.Path.Make();
+      glass.addCircle(c, c, r);
+      canvas.save();
+      canvas.clipPath(glass, ClipOp.Intersect, true);
+      paint.setColor(Skia.Color(fill));
+      canvas.drawPath(water, paint);
+      canvas.restore();
+    }
+
+    // The ring, taking the fill's colour as it fills.
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeWidth(1.5);
     paint.setColor(Skia.Color(idle));
-    for (const d of shape.ring) canvas.drawCircle(d.x, d.y, primary ? 1.6 : 1.4, paint);
+    canvas.drawCircle(c, c, r, paint);
     if (p > 0) {
       paint.setColor(Skia.Color(fill));
       paint.setAlphaf(p);
-      for (const d of shape.ring) canvas.drawCircle(d.x, d.y, primary ? 1.6 : 1.4, paint);
-      for (const d of shape.disc) {
-        const a = Math.min(1, (p - d.at) * 9);
-        if (a <= 0) continue;
-        paint.setAlphaf(a);
-        canvas.drawCircle(d.x, d.y, 1.35, paint);
-      }
-    }
-    for (const d of shape.icon) {
-      const lit = p - d.at > 0.05;
-      paint.setColor(Skia.Color(lit ? COLOR.bg : iconColor));
+      canvas.drawCircle(c, c, r, paint);
       paint.setAlphaf(1);
-      canvas.drawCircle(d.x, d.y, primary ? 1.25 : 1.1, paint);
     }
+
+    // The icon: its own colour above the fill's surface, dark under it.
+    const path = Skia.Path.MakeFromSVGString(icon);
+    if (!path) return;
+    const s = primary ? 28 : 24;
+    paint.setStyle(solid ? PaintStyle.Fill : PaintStyle.Stroke);
+    paint.setStrokeWidth(2);
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStrokeJoin(StrokeJoin.Round);
+    const part = (top, height, color) => {
+      if (height <= 0) return;
+      canvas.save();
+      canvas.clipRect(Skia.XYWHRect(0, top, size, height), ClipOp.Intersect, true);
+      canvas.translate(c - s / 2, c - s / 2);
+      canvas.scale(s / 24, s / 24);
+      paint.setColor(Skia.Color(color));
+      canvas.drawPath(path, paint);
+      canvas.restore();
+    };
+    part(0, level, ink);
+    part(level, size - level, dark);
   }, { width: size, height: size }));
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={10}

@@ -42,6 +42,31 @@ const nativeKind = (path) => NATIVE[path] ?? (PROJECT_PATH.test(path) ? "project
 const BEHIND = 0.28;
 
 /**
+ * The native pages whose list a server from before them doesn't have (404/405): when it was found missing, so the
+ * planner's own page opens in their place for a while (then the phone asks again, to pick up the next web deploy).
+ */
+const missingLists = new Map();
+const ASK_AGAIN_MS = 10 * 60_000;
+const recentlyMissing = (kind) => Date.now() - (missingLists.get(kind) ?? -Infinity) < ASK_AGAIN_MS;
+const noteMissing = (kind) => missingLists.set(kind, Date.now());
+
+/** A native page, or the planner's page in its place while the server hasn't its list. */
+function OrWeb({ kind, url, title, origin, onClose, active, reload, children }) {
+  const [missing, setMissing] = useState(() => recentlyMissing(kind));
+  if (missing) {
+    return (
+      <View style={[styles.content, !onClose && styles.aboveTabs]}>
+        <WebPage key={`${url}#${reload}`} origin={origin} url={url} title={title} onClose={onClose} active={active} />
+      </View>
+    );
+  }
+  return children(() => {
+    noteMissing(kind);
+    setMissing(true);
+  });
+}
+
+/**
  * The app: native screens first, like a chat app. Home (today, what the agents wait for you about, a box to add a
  * task), Agents (your computers' agent threads), up to two pinned pages, and More (every page of the planner, as
  * tiles). Home, Inbox and Upcoming come from the hosted app's small mobile API and are kept on the phone, so they open
@@ -273,8 +298,12 @@ function Companion() {
   const screen = (kind, { title, url, path, key, task, active, reload = 0, onClose }) => {
     const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload, onClose };
     if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={openWeb} onChanged={refresh} />;
-    if (kind === "calendar") return <CalendarScreen {...common} />;
-    if (kind === "timeline") return <TimelineScreen {...common} />;
+    if (kind === "calendar" || kind === "timeline") {
+      const Screen = kind === "calendar" ? CalendarScreen : TimelineScreen;
+      return <OrWeb kind={kind} url={url} title={title} origin={origin} onClose={onClose} active={active} reload={reload}>
+        {(onMissing) => <Screen {...common} onMissing={onMissing} />}
+      </OrWeb>;
+    }
     // On a server without their answers yet, these show the planner's page in their place (PageFrame in sessions.jsx).
     if (kind === "sessions") return <SessionsScreen {...common} url={url} title={title} onOpenWeb={openWeb} />;
     if (kind === "projects") return <ProjectsScreen {...common} url={url} title={title} onOpenWeb={openWeb} />;

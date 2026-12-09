@@ -24,7 +24,7 @@ function weekTitle(start, i) {
  * the projects under way with how far along they are, then week by week the projects due to land and the tasks
  * planned or due, each by its day.
  */
-export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, active = true, reload = 0 }) {
+export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMissing, active = true, reload = 0 }) {
   const [data, setData] = useState(() => cached(origin, "timeline")?.data ?? null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -36,8 +36,10 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, acti
     cache(origin, "timeline", next);
   }, (e) => {
     if (e instanceof SignedOut) onSignedOut?.();
+    // A server from before the phone's Timeline: the planner's page takes its place (App's OrWeb).
+    else if ((e.status === 404 || e.status === 405) && !cached(origin, "timeline") && onMissing) onMissing();
     else setError(e.message);
-  }), [api, origin, onSignedOut]);
+  }), [api, origin, onSignedOut, onMissing]);
 
   useEffect(() => { refresh(); }, [refresh, reload]);
   useEffect(() => {

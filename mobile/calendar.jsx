@@ -56,7 +56,7 @@ function useSwipe(onNext, onPrevious) {
  * below (swipe it for the next or previous day): the calendar's events in time order, then the tasks planned or due
  * that day. Weeks come from the mobile API (mobileDays) and are kept on the phone.
  */
-export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, active = true, reload = 0 }) {
+export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMissing, active = true, reload = 0 }) {
   const today = toStr(new Date());
   const [day, setDay] = useState(today);
   const week = mondayOf(day);
@@ -72,8 +72,10 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, acti
     setError(null);
   }, (e) => {
     if (e instanceof SignedOut) onSignedOut?.();
+    // A server from before the phone's Calendar: the planner's page takes its place (App's OrWeb).
+    else if ((e.status === 404 || e.status === 405) && !cached(origin, `days-${monday}`) && onMissing) onMissing();
     else setError(e.message);
-  }), [api, origin, onSignedOut]);
+  }), [api, origin, onSignedOut, onMissing]);
 
   useEffect(() => {
     setWeeks((all) => (all[week] !== undefined ? all : { ...all, [week]: cached(origin, `days-${week}`)?.data ?? null }));
