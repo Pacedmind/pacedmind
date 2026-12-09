@@ -12,7 +12,7 @@ import { platformName } from "@/lib/types";
 import * as repo from "@/server/repo";
 import { pictureHash } from "@/server/store/shared";
 import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients, t3Millis } from "./engine";
-import { accountExecuteLinks, executeAreas, executeLinks } from "./plan";
+import { accountExecuteLinks, executeAreas, executeComputers, executeLinks } from "./plan";
 import { executeUiBuilt, executeUiDir, executeUiFile, executeUiPage } from "./ui";
 
 /**
@@ -221,8 +221,10 @@ function signedIn(req: http.IncomingMessage, port: number): Promise<boolean> {
 /**
  * The plan's areas for the thread list on a device of yours: names, colors, icons, their projects' names, their folders
  * on this computer (which a device signed in to T3 browses there anyway) and which area each of T3's projects is under
- * (ids), and each area's picture's hash (the picture itself from areaPicture). No computers or anything else of the
- * account, and only for a request T3 says is signed in, from this page's own address.
+ * (ids), each area's picture's hash (the picture itself from areaPicture) and its computer, and the account's computers
+ * by name (whether each is online, which one this is), so a new thread there shows where it runs and can go to an
+ * area's own computer. Nothing else of the account, and only for a request T3 says is signed in, from this page's own
+ * address.
  */
 async function phonePlan(req: http.IncomingMessage, res: http.ServerResponse, port: number) {
   const json = (status: number, body: unknown) => {
@@ -233,7 +235,9 @@ async function phonePlan(req: http.IncomingMessage, res: http.ServerResponse, po
   if (origin && origin !== `http://${req.headers.host}`) return json(403, { error: "Not from this page." });
   if (!(await signedIn(req, port))) return json(401, { error: "Pair this device first." });
   try {
-    const [areas, elsewhere] = await Promise.all([executeAreas(), accountExecuteLinks().catch(() => [])]);
+    const [areas, elsewhere, computers] = await Promise.all([
+      executeAreas(), accountExecuteLinks().catch(() => []), executeComputers().catch(() => []),
+    ]);
     const links = new Map<string, (typeof elsewhere)[number]>();
     for (const link of [...elsewhere, ...executeLinks()]) {
       const key = `${link.environmentId}\n${link.projectId}`;
@@ -242,12 +246,12 @@ async function phonePlan(req: http.IncomingMessage, res: http.ServerResponse, po
     }
     json(200, {
       areas: areas.map((a) => ({
-        id: a.id, name: a.name, color: a.color, icon: a.icon, picture: a.picture, workspace: a.workspace, deviceId: null,
+        id: a.id, name: a.name, color: a.color, icon: a.icon, picture: a.picture, workspace: a.workspace, deviceId: a.deviceId,
         folders: a.folders, projects: a.projects,
       })),
       links: [...links.values()],
-      computers: [],
-      here: null,
+      computers,
+      here: computers.length ? deviceConfig().deviceId : null,
     });
   } catch {
     json(503, { error: "The plan isn't readable now." });

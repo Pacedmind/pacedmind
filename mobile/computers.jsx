@@ -43,7 +43,8 @@ function status(c) {
  * computer decides by its setting for requests from elsewhere (it may ask you there) and answers with its one-time
  * pairing code sealed to that key, which only the phone opens. Then the Execute view pairs at the computer's own
  * address: its tailnet's when the phone reaches it, else its Wi-Fi's. `onPaired(origin, url, name, id)` takes it from there.
- * `autoPair` (a computer's id) asks that computer once the list is in, for when it forgot this phone.
+ * `autoPair` (a computer's id, or its ids) asks that computer once the list is in: when it forgot this phone, or when
+ * a new thread's Run on in Execute picked it.
  */
 export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, autoPair }) {
   const [computers, setComputers] = useState(() => cached(origin, "computers")?.data ?? null);
@@ -67,7 +68,8 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => {
     if (!autoPair || autoAsked.current || !computers) return;
-    const computer = computers.find((c) => c.id === autoPair);
+    const ids = Array.isArray(autoPair) ? autoPair : [autoPair];
+    const computer = computers.find((c) => ids.includes(c.id));
     if (!computer) return;
     autoAsked.current = true;
     pair(computer);

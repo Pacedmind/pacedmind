@@ -23,7 +23,9 @@ const SHOW_ANYWAY_MS = 8000;
 /**
  * Says when T3's app is up (its boot splash replaced) and on which path, so the phone keeps its own screen over the
  * splash and notices T3's pairing page (the computer forgot this phone). Only these two facts come back, and they
- * only decide what covers the view: the page gets nothing from the app.
+ * only decide what covers the view: the page gets nothing from the app. The page itself may say one more thing:
+ * which of your computers to open instead (`{ open: [its ids] }`, from a new thread's Run on), which the phone pairs
+ * with only if the account lists it, as the list of computers would.
  */
 const WATCH = `(function () {
   if (window.__pacedmindWatch) return;
@@ -74,6 +76,8 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
   const lost = lostAt === navigation;
   // Asking the computer again through the account, from the list of computers.
   const [again, setAgain] = useState(false);
+  // Another computer the page asked to open (its ids): paired through the account, as from the list.
+  const [goTo, setGoTo] = useState(null);
   const askedAgain = useRef(0);
   const lostView = useRef(-1);
   const timers = useRef({});
@@ -117,9 +121,10 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
           setTyping(false);
           return true;
         }
-        if (choosing || again) {
+        if (choosing || again || goTo) {
           setChoosing(false);
           setAgain(false);
+          setGoTo(null);
           return true;
         }
         if (!paired || failed || !canGoBack) return false;
@@ -142,6 +147,7 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
     else SecureStore.deleteItemAsync(ID_KEY).catch(() => {});
     setComputerId(id ?? null);
     setAgain(false);
+    setGoTo(null);
     setProblem(null);
     setLink("");
     setFailed(false);
@@ -203,6 +209,11 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
     try {
       state = JSON.parse(data);
     } catch {
+      return;
+    }
+    if (state && Array.isArray(state.open)) {
+      const ids = state.open.filter((id) => typeof id === "string" && /^[0-9a-f-]{8,64}$/i.test(id)).slice(0, 20);
+      if (ids.length && !ids.includes(computerId)) setGoTo(ids);
       return;
     }
     if (!state || typeof state.up !== "boolean" || typeof state.path !== "string") return;
@@ -276,6 +287,10 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
     <Computers key="again" api={api} origin={origin} paired={paired} onSignedOut={onSignedOut}
       onCode={() => { setAgain(false); setTyping(true); }} onPaired={pairWith} autoPair={computerId} />
   );
+  const goToList = goTo && (
+    <Computers key={`go-${goTo.join()}`} api={api} origin={origin} paired={paired} onSignedOut={onSignedOut}
+      onCode={() => { setGoTo(null); setTyping(true); }} onPaired={pairWith} autoPair={goTo} />
+  );
   return (
     <Reanimated.View ref={liftRef} style={[styles.content, lifted]}>
       <WebView
@@ -335,16 +350,16 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
           <Text style={styles.linkText}>Use another computer</Text>
         </Pressable>
       </View>}
-      {(choosing || again) && <View style={[StyleSheet.absoluteFill, styles.over]}>
+      {(choosing || again || goTo) && <View style={[StyleSheet.absoluteFill, styles.over]}>
         <View style={web.header}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => { setChoosing(false); setAgain(false); }}
+          <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => { setChoosing(false); setAgain(false); setGoTo(null); }}
             hitSlop={8} android_ripple={{ color: COLOR.ctl, borderless: true, radius: 22 }} style={web.headerButton}>
             <Icon d={ICON.back} color={COLOR.fg} size={24} />
           </Pressable>
           <Text accessibilityRole="header" style={web.headerTitle}>Your computers</Text>
           <View style={web.headerButton} />
         </View>
-        {again && !choosing ? againList : list}
+        {goTo ? goToList : again && !choosing ? againList : list}
       </View>}
     </Reanimated.View>
   );

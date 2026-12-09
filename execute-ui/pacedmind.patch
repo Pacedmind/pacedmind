@@ -366,10 +366,18 @@ index 8e4baf2045..6f9cd4f57b 100644
          {isElectron ? <HistorySwipeNavigation /> : null}
        </SidebarProvider>
 diff --git a/apps/web/src/components/BranchToolbar.tsx b/apps/web/src/components/BranchToolbar.tsx
-index eae9e43459..655bce4698 100644
+index eae9e43459..545c984bcd 100644
 --- a/apps/web/src/components/BranchToolbar.tsx
 +++ b/apps/web/src/components/BranchToolbar.tsx
-@@ -99,6 +99,8 @@ interface BranchToolbarProps {
+@@ -68,6 +68,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
+ import { useComposerMenuProps } from "./chat/composerEventScope";
+ import { cn } from "~/lib/utils";
+ import { observeResize } from "~/lib/observeResize";
++import { isPacedMindPhone } from "~/pacedmind";
+ 
+ export interface BranchToolbarHandle {
+   openBranchPicker: () => void;
+@@ -99,6 +100,8 @@ interface BranchToolbarProps {
    onComposerFocusRequest?: () => void;
    /** Shown at the end of the composer strip, such as the new thread's permissions. */
    trailing?: ReactNode;
@@ -378,7 +386,7 @@ index eae9e43459..655bce4698 100644
    availableEnvironments?: readonly EnvironmentOption[];
    onEnvironmentChange?: (environmentId: EnvironmentId) => void;
  }
-@@ -610,6 +612,7 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -610,6 +613,7 @@ export const BranchToolbar = memo(function BranchToolbar({
    availableEnvironments,
    onEnvironmentChange,
    trailing,
@@ -386,7 +394,34 @@ index eae9e43459..655bce4698 100644
  }: BranchToolbarProps) {
    const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
    const threadRef = scopeThreadRef(environmentId, threadId);
-@@ -734,6 +737,7 @@ export const BranchToolbar = memo(function BranchToolbar({
+@@ -672,10 +676,13 @@ export const BranchToolbar = memo(function BranchToolbar({
+     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
+   // Started threads get no handler but still show which machine they run on,
+   // matching the strip visibility ChatView computes from the same inputs.
+-  const showEnvironmentIndicator = shouldShowEnvironmentIndicator({
+-    activeEnvironment: activeEnvironmentOption,
+-    canPickEnvironment: hasMultipleEnvironments,
+-  });
++  // PacedMind's phone: the computer is named under the composer (PacedMindPlaceBar), never as T3's "This device".
++  const showEnvironmentIndicator =
++    !isPacedMindPhone &&
++    shouldShowEnvironmentIndicator({
++      activeEnvironment: activeEnvironmentOption,
++      canPickEnvironment: hasMultipleEnvironments,
++    });
+   const [attachStrip, labelsOverflow] = useLabelsOverflow();
+ 
+   if (!activeProject) return null;
+@@ -695,7 +702,7 @@ export const BranchToolbar = memo(function BranchToolbar({
+             environmentId={environmentId}
+             availableEnvironments={availableEnvironments}
+             showEnvironmentPicker={showEnvironmentPicker}
+-            showEnvironmentIndicator={activeEnvironmentOption !== null}
++            showEnvironmentIndicator={!isPacedMindPhone && activeEnvironmentOption !== null}
+             onEnvironmentChange={onEnvironmentChange}
+             effectiveEnvMode={effectiveEnvMode}
+             activeWorktreePath={activeWorktreePath}
+@@ -734,6 +741,7 @@ export const BranchToolbar = memo(function BranchToolbar({
        data-compact={labelsOverflow ? "" : undefined}
        className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
      >
@@ -2541,10 +2576,10 @@ index 0000000000..7f482ed824
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindDraftHero.tsx b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
 new file mode 100644
-index 0000000000..d23e5767e2
+index 0000000000..f16d8c1d68
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindDraftHero.tsx
-@@ -0,0 +1,1005 @@
+@@ -0,0 +1,1131 @@
 +// PacedMind: a new thread's composer, as Claude Code and Codex have it. Over it only "What should we work on?"; under
 +// it, where the thread runs: the computer (this one or another paired with Add a computer) and the place on it, picked
 +// from the plan (an area, one of its projects, a folder used for them before, or no folder) instead of T3's list of
@@ -2570,6 +2605,7 @@ index 0000000000..d23e5767e2
 +  FolderPlusIcon,
 +  FolderSearchIcon,
 +  MessageSquareDashedIcon,
++  MonitorIcon,
 +  PlusIcon,
 +} from "lucide-react";
 +import { useState, type ReactNode } from "react";
@@ -2614,6 +2650,7 @@ index 0000000000..d23e5767e2
 +  useMachines,
 +  useStartInArea,
 +  type PlanArea,
++  type PlanComputer,
 +  type PlanLink,
 +  type Places,
 +  type Target,
@@ -2788,13 +2825,37 @@ index 0000000000..d23e5767e2
 +  target: Target | null;
 +  /** A folder Execute already has here. */
 +  project: EnvironmentProject | null;
++  /** Its area's computer, when that's another one and there's no folder for it here: picking it goes there. */
++  elsewhere: PlanComputer | null;
++  /** The line under it when it isn't its folder: "In Work's folder", "On Mac", "No folder on PC". */
++  note: string | null;
 +  disabled: boolean;
 +};
 +
++/** The phone app's view, when the page is in it: the one thing the page tells it is which computer to open. */
++function phoneApp(): { postMessage: (data: string) => void } | null {
++  if (typeof window === "undefined") return null;
++  return (window as { ReactNativeWebView?: { postMessage: (data: string) => void } }).ReactNativeWebView ?? null;
++}
++
++/** Asks the phone app to open another of your computers' Execute (it pairs with it through the account). */
++function openComputer(computer: PlanComputer) {
++  const ids = [computer.deviceId, ...(computer.deviceIds ?? [])];
++  phoneApp()?.postMessage(JSON.stringify({ open: [...new Set(ids)] }));
++}
++
++/** The account's computer a device id is one of the entries of. */
++function computerOf(computers: ReadonlyArray<PlanComputer>, deviceId: string | null): PlanComputer | null {
++  if (!deviceId) return null;
++  return computers.find((c) => c.deviceId === deviceId || c.deviceIds?.includes(deviceId)) ?? null;
++}
++
 +/**
-+ * The places on the phone's computer, from the plan: each area (its folder here) with its projects (theirs), then the
-+ * folders Execute has here outside the areas, then no folder. An area or project without a folder on this computer is
-+ * listed, but its folder is chosen in PacedMind's window, which has the folder dialog.
++ * The places on the phone's computer, from the plan, as the desktop's new thread has them: each area (its folder here)
++ * with its projects (theirs, else the area's folder, where the desktop starts a project's thread too), then the folders
++ * Execute has here outside the areas, then no folder. An area whose computer is another one, with no folder here, goes
++ * to that computer (the phone app opens its Execute). One with no folder anywhere is listed, but its folder is chosen
++ * in PacedMind's window, which has the folder dialog.
 + */
 +function phonePlaces(input: {
 +  areas: ReadonlyArray<PlanArea>;
@@ -2803,27 +2864,43 @@ index 0000000000..d23e5767e2
 +  primary: EnvironmentId;
 +  areaOf: (project: EnvironmentProject) => PlanArea | null;
 +  scratch: boolean;
++  computers: ReadonlyArray<PlanComputer>;
++  here: PlanComputer | null;
 +}): PhonePlace[] {
-+  const { primary } = input;
++  const { primary, here } = input;
++  const hereName = here?.name ?? "this computer";
 +  const here = input.projects.filter((p) => p.environmentId === primary);
 +  const byFolder = new Map(here.map((p) => [folderKey(p.workspaceRoot ?? ""), p]));
 +  const shown = new Set<string>();
 +  const places: PhonePlace[] = [];
 +  const own = (folder: string | null) => (folder && !isOwnFolder(folder) ? folder : null);
 +  const place = (
-+    row: Omit<PhonePlace, "project" | "target" | "disabled"> & { planProjectId: string | null },
++    row: Omit<PhonePlace, "project" | "target" | "disabled" | "elsewhere" | "note"> & {
++      planProjectId: string | null;
++      note?: string | null;
++      elsewhere?: PlanComputer | null;
++    },
 +  ) => {
-+    const { planProjectId, ...rest } = row;
++    const { planProjectId, note, elsewhere, ...rest } = row;
 +    const project = row.folder ? (byFolder.get(folderKey(row.folder)) ?? null) : null;
-+    if (row.folder) shown.add(folderKey(row.folder));
++    if (row.folder && row.kind !== "project") shown.add(folderKey(row.folder));
++    const away = row.folder === null ? (elsewhere ?? null) : null;
 +    places.push({
 +      ...rest,
 +      project,
 +      target: row.folder ? { environmentId: primary, folder: row.folder, planProjectId } : null,
-+      disabled: row.folder === null,
++      elsewhere: away,
++      note:
++        note ??
++        (row.folder ? null : away ? `On ${away.name}` : `No folder on ${hereName}`),
++      disabled: row.folder === null && away === null,
 +    });
 +  };
 +  for (const area of input.areas) {
++    // Its own computer, when it's another one: where its threads start by default (Area.deviceId).
++    const home = computerOf(input.computers, area.deviceId);
++    const elsewhere = home && home !== here && !home.here ? home : null;
++    const areaFolder = own(area.workspace);
 +    place({
 +      value: `area:${area.id}`,
 +      label: area.name,
@@ -2831,10 +2908,13 @@ index 0000000000..d23e5767e2
 +      area,
 +      nested: false,
 +      kind: "area",
-+      folder: own(area.workspace),
++      folder: areaFolder,
 +      planProjectId: null,
++      elsewhere,
 +    });
 +    for (const p of area.projects) {
++      const folder = own(p.folder);
++      if (folder) shown.add(folderKey(folder));
 +      place({
 +        value: `project:${area.id}:${p.id}`,
 +        label: p.name,
@@ -2842,8 +2922,10 @@ index 0000000000..d23e5767e2
 +        area,
 +        nested: true,
 +        kind: "project",
-+        folder: own(p.folder),
++        folder: folder ?? areaFolder,
++        note: !folder && areaFolder ? `In ${area.name}'s folder` : null,
 +        planProjectId: p.id,
++        elsewhere,
 +      });
 +    }
 +    // Other folders Execute has for the area here (used for it before, or inside its folder).
@@ -2891,10 +2973,77 @@ index 0000000000..d23e5767e2
 +      folder: null,
 +      target: null,
 +      project: null,
++      elsewhere: null,
++      note: null,
 +      disabled: false,
 +    });
 +  }
 +  return places;
++}
++
++/**
++ * The computer a new thread on the phone runs on, by its own name (never "this device": the phone runs nothing), next
++ * to the place. Your other computers are listed too, and picking one opens its Execute in the phone app.
++ */
++function PhoneComputer(props: { computers: ReadonlyArray<PlanComputer>; here: PlanComputer | null }) {
++  const { computers, here } = props;
++  const [open, setOpen] = useState(false);
++  if (!here) return null;
++  const app = phoneApp();
++  const others = computers
++    .filter((c) => c !== here && !c.here)
++    .toSorted((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
++  const canSwitch = app !== null && others.length > 0;
++  return (
++    <Popover open={open} onOpenChange={setOpen}>
++      <PopoverTrigger
++        disabled={!canSwitch}
++        render={
++          <ComposerControl
++            className="h-11 min-w-0 max-w-[45%] shrink gap-2.5 px-3 font-normal text-[15px] text-foreground/85"
++            aria-label={`Runs on ${here.name}`}
++            data-composer-context-control
++          />
++        }
++      >
++        <MonitorIcon className="size-[18px]! shrink-0" />
++        <span className="min-w-0 truncate">{here.name}</span>
++        {canSwitch ? <ChevronDownIcon className="size-4! shrink-0 opacity-70" /> : null}
++      </PopoverTrigger>
++      <PopoverPopup
++        side="bottom"
++        align="start"
++        padding="compact"
++        aria-label="Run on"
++        {...composerFloatingLayerProps}
++      >
++        <div className="flex min-w-64 flex-col gap-px">
++          <p className="px-3 pt-1.5 pb-1 text-[13px] font-medium text-muted-foreground">Run on</p>
++          {[here, ...others].map((c) => (
++            <button
++              key={c.deviceId}
++              type="button"
++              disabled={!c.here && c !== here && !c.online}
++              onClick={() => {
++                setOpen(false);
++                if (c !== here && !c.here) openComputer(c);
++              }}
++              className="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left hover:bg-accent disabled:cursor-default disabled:opacity-50"
++            >
++              <MonitorIcon className="size-[18px] shrink-0 text-muted-foreground" />
++              <span className="flex min-w-0 flex-1 flex-col">
++                <span className="truncate text-[15px] leading-5">{c.name}</span>
++                <span className="truncate text-[13px] leading-4.5 text-muted-foreground">
++                  {c === here || c.here ? "Its threads are open here" : c.online ? "Open its threads" : "Offline"}
++                </span>
++              </span>
++              {c === here || c.here ? <CheckIcon className="size-4 shrink-0 text-foreground" /> : null}
++            </button>
++          ))}
++        </div>
++      </PopoverPopup>
++    </Popover>
++  );
 +}
 +
 +/**
@@ -2921,6 +3070,11 @@ index 0000000000..d23e5767e2
 +  const areaOf = plan ? makeAreaOf(plan.areas, plan.links, primary) : () => null;
 +  const isScratch = (p: EnvironmentProject) =>
 +    isScratchProject(p, scratchWorkspaceRootFor(p.environmentId));
++  // This computer among the account's (none without an account).
++  const hereComputer =
++    computerOf(plan?.computers ?? [], plan?.here ?? null) ??
++    plan?.computers.find((c) => c.here) ??
++    null;
 +
 +  const places =
 +    primary === null
@@ -2932,6 +3086,8 @@ index 0000000000..d23e5767e2
 +          primary,
 +          areaOf,
 +          scratch: scratchWorkspaceRootFor(primary) !== null,
++          computers: plan?.computers ?? [],
++          here: hereComputer,
 +        });
 +  const search = query.trim();
 +  const shown = search
@@ -2965,6 +3121,10 @@ index 0000000000..d23e5767e2
 +  const pick = async (place: PhonePlace) => {
 +    setOpen(false);
 +    if (place.disabled) return;
++    if (place.elsewhere) {
++      openComputer(place.elsewhere);
++      return;
++    }
 +    if (place.project) {
 +      setMoving(true);
 +      try {
@@ -2987,7 +3147,8 @@ index 0000000000..d23e5767e2
 +
 +  const working = busy || moving;
 +  return (
-+    <div className="flex min-w-0 items-center" data-pacedmind-place-bar>
++    <div className="flex min-w-0 items-center gap-1" data-pacedmind-place-bar>
++      <PhoneComputer computers={plan?.computers ?? []} here={hereComputer} />
 +      <Combobox
 +        items={places}
 +        filteredItems={shown}
@@ -3063,15 +3224,15 @@ index 0000000000..d23e5767e2
 +                        ? `${item.area.name} / ${item.label}`
 +                        : item.label}
 +                    </span>
-+                    {item.folder ? (
++                    {item.note ? (
++                      <span className="truncate text-[13px] leading-4.5 text-muted-foreground">
++                        {item.note}
++                      </span>
++                    ) : item.folder ? (
 +                      <FolderPath
 +                        folder={item.folder}
 +                        className="text-[13px] leading-4.5 text-muted-foreground"
 +                      />
-+                    ) : item.disabled ? (
-+                      <span className="truncate text-[13px] leading-4.5 text-muted-foreground">
-+                        No folder on this computer
-+                      </span>
 +                    ) : null}
 +                  </span>
 +                  {current?.value === item.value ? (
