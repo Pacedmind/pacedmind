@@ -159,11 +159,9 @@ export const ICON = {
   lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
 };
 
-export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8, dotted }) {
-  // Dotted: the same drawing as a line of dots, as the app draws what's at rest (round caps on near-empty dashes).
+export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8 }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={dotted ? width + 0.5 : width} strokeLinecap="round"
-      strokeLinejoin="round" strokeDasharray={dotted ? "0.01 3.1" : undefined}>
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
       <Path d={d} />
     </Svg>
   );
@@ -203,9 +201,6 @@ export const DOT_ICON = {
   later: ["0000000", "0001000", "0000100", "1111110", "0000100", "0001000", "0000000"],
   list: ["11011111", "00000000", "11011111", "00000000", "11011111"],
   cards: ["01111110", "00000000", "11111111", "10000001", "10000001", "11111111"],
-  back: ["00010", "00100", "01000", "10000", "01000", "00100", "00010"],
-  out: ["0011111", "0000011", "0000101", "0001001", "0010000", "0100000", "1000000"],
-  plus: ["0001000", "0001000", "0001000", "1111111", "0001000", "0001000", "0001000"],
 };
 
 /** A dot icon `pitch` points per dot, its lit dots in `color` (and, given `off`, its dark ones too). */

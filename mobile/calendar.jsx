@@ -6,9 +6,9 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 import { SignedOut, cache, cached, cachedHome } from "./api";
-import { COLOR, DOT_ICON, EDGE, FadeIn, ICON, Icon, SNAP, SUBTITLE, SURFACE, TAB_H, TITLE, TYPE, animateLayout, haptic, useReducedMotion } from "./theme";
+import { COLOR, EDGE, FadeIn, ICON, Icon, SNAP, SUBTITLE, SURFACE, TAB_H, TITLE, TYPE, animateLayout, haptic, useReducedMotion } from "./theme";
 import { EventRow, LoadingGroup, TaskRow, shortDate, timeOf } from "./tasks";
-import { Button, Choice, DotButton, Fact, Group, PageHead, Row, SCRIM, SELECTED, SHEET, SheetHead, Track } from "./ui";
+import { Button, Choice, Fact, Group, PageHead, RoundButton, Row, SCRIM, SELECTED, SHEET, SheetHead, Track } from "./ui";
 import { useSheet } from "./sheet";
 import { useLock } from "./lock";
 
@@ -78,9 +78,7 @@ const PILL = 78;
 const PILL_GAP = 8;
 
 /** The Today button's dot icon (a ring round a dot: now) and its line drawing; the month's way forward in dots. */
-const TODAY_DOTS = ["01110", "10001", "10101", "10001", "01110"];
 const TODAY_ICON = "M5 12a7 7 0 1 0 14 0a7 7 0 1 0 -14 0 M12 12h.01";
-const NEXT_DOTS = ["01000", "00100", "00010", "00001", "00010", "00100", "01000"];
 
 /** Where an event sits on its day, in minutes from midnight: one that runs past midnight ends at 24:00. */
 function eventSpan(e, date) {
@@ -497,7 +495,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   const openAny = sorted.anyTasks.filter((t) => !t.done).length;
   const anyCount = sorted.anyEvents.length + sorted.anyTasks.length;
 
-  // Hours already gone today are solid; those ahead are dotted. A day gone is solid, one to come dotted.
+  // Hours already gone today are brighter than those ahead.
   const solidUntil = day < today ? 24 : day > today ? -1 : Math.floor(minute / 60);
   const nearest = Math.round(minute / 60);
   const hide = day === today && Math.abs(minute - nearest * 60) < 14 ? nearest : -1;
@@ -515,7 +513,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
               <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[TITLE, styles.title]}>{title}</Text>
               <View style={month ? styles.chevronOpen : null}><Icon d={ICON.down} size={20} width={1.6} color={COLOR.dim} /></View>
             </Pressable>
-            {away ? <DotButton primary size={40} rows={TODAY_DOTS} icon={TODAY_ICON} label="Back to today" onPress={() => pick(today)} /> : null}
+            {away ? <RoundButton icon={TODAY_ICON} label="Back to today" onPress={() => pick(today)} /> : null}
           </View>
           <Text numberOfLines={1} style={SUBTITLE}>{dayWords(day, today)}</Text>
           {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
@@ -552,7 +550,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
           {!shown && !error && <LoadingGroup label="Any time" rows={3} />}
           {shown && <FadeIn key={day}>
-            {/* The day at a glance: how much is in it, and how far its tasks got (solid done, dotted to do). */}
+            {/* The day at a glance: how much is in it, and how far its tasks got. */}
             <View style={styles.summary}>
               <Text style={styles.summaryText}>{summary}</Text>
               {tasks.length > 0 && <Track done={doneCount} total={tasks.length} style={styles.summaryTrack} />}
@@ -626,12 +624,12 @@ function MonthGrid({ month, day, today, markFor, onPick, onStep, x, swipe }) {
   return (
     <View style={styles.month}>
       <View style={styles.monthHead}>
-        <DotButton size={36} rows={DOT_ICON.back} icon={ICON.back} label="The month before" onPress={() => onStep(-1)} />
+        <RoundButton size={36} icon={ICON.back} label="The month before" onPress={() => onStep(-1)} />
         <Text numberOfLines={1} style={styles.monthNote}>
           {loading ? "" : busy ? `${busy} ${busy === 1 ? "day" : "days"} with plans` : "Nothing planned"}
           {!loading && late ? <Text style={styles.danger}>{` · ${late} overdue`}</Text> : null}
         </Text>
-        <DotButton size={36} rows={NEXT_DOTS} icon={ICON.chevron} label="The month after" onPress={() => onStep(1)} />
+        <RoundButton size={36} icon={ICON.chevron} label="The month after" onPress={() => onStep(1)} />
       </View>
       <View style={styles.letters}>
         {LETTERS.map((letter, i) => <Text key={i} style={styles.letterCell}>{letter}</Text>)}
@@ -660,7 +658,7 @@ function MonthGrid({ month, day, today, markFor, onPick, onStep, x, swipe }) {
   );
 }
 
-/** The hour lines: solid hairlines for hours gone (up to `solidUntil`), dotted for hours ahead. */
+/** The hour lines: hairlines, brighter for the hours gone (up to `solidUntil`). */
 const HourLines = memo(function HourLines({ width, solidUntil }) {
   return (
     <Svg width={width} height={GRID_H}>
@@ -668,7 +666,7 @@ const HourLines = memo(function HourLines({ width, solidUntil }) {
         const y = TOP + h * HOUR;
         return h <= solidUntil
           ? <Line key={h} x1={GUTTER} x2={width} y1={y} y2={y} stroke={COLOR.lineStrong} strokeWidth={StyleSheet.hairlineWidth} />
-          : <Line key={h} x1={GUTTER + 1} x2={width} y1={y} y2={y} stroke={COLOR.faint} strokeWidth={1.3} strokeLinecap="round" strokeDasharray={[0.01, 6]} />;
+          : <Line key={h} x1={GUTTER} x2={width} y1={y} y2={y} stroke={COLOR.line2} strokeWidth={1} />;
       })}
     </Svg>
   );
@@ -705,16 +703,9 @@ function NowLine({ minute }) {
   );
 }
 
-/** A block's rail on its left: a solid line once done or while it's on (navy now), dotted while it's still ahead. */
-function Rail({ state, height }) {
-  if (state === "ahead") {
-    return (
-      <Svg width={4} height={height} style={styles.rail}>
-        <Line x1={2} x2={2} y1={5} y2={height - 5} stroke={COLOR.mut2} strokeWidth={2.2} strokeLinecap="round" strokeDasharray={[0.01, 5]} />
-      </Svg>
-    );
-  }
-  return <View style={[styles.railSolid, { backgroundColor: state === "now" ? COLOR.accent : COLOR.dim }]} />;
+/** A block's rail on its left: navy while it's on, grey ahead, dim once done. */
+function Rail({ state }) {
+  return <View style={[styles.railSolid, { backgroundColor: state === "now" ? COLOR.accent : state === "ahead" ? COLOR.mut2 : COLOR.faint }]} />;
 }
 
 /**

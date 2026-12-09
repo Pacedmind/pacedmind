@@ -56,7 +56,7 @@ function AreaLabel({ area }) {
 
 /**
  * A project as a row: its colour dot, its name in full (wrapping, never cut), how far along it is as a Track in its
- * colour (solid as far as it got, dotted the rest), its tasks done of all and when it lands (muted red once its target
+ * colour, its tasks done of all and when it lands (muted red once its target
  * passed with work left).
  */
 function ProjectRow({ p, today, last, onPress }) {
@@ -219,8 +219,8 @@ const PLOT_H = 172;
 const TOP = 26;
 const FOOT = 24;
 const SIDE = 4;
-/** The dotted line's dash: near-empty dashes with round caps, 6 apart. */
-const DOTS = "0.1 6";
+/** The forecast's dash. */
+const DASH = "5 4";
 const r1 = (n) => Math.round(n * 10) / 10;
 
 /** A count over time as a step line from `from` to `to`: `base` plus the times up to each moment. */
@@ -236,10 +236,10 @@ function stepPath(times, base, from, to, x, y) {
 }
 
 /**
- * The lines of a project's chart (react-native-svg), by the app's rule: what happened solid, what's ahead dotted. All
- * its tasks as a dim step line (dotted after now), those done in the project's colour up to now, and from now the
- * forecast at the recent pace, dotted, until it reaches them all (flat, at rest, without a pace). The target is a navy
- * dotted upright with its name over it, today a thin navy line; the dates run under them.
+ * The lines of a project's chart (react-native-svg), what happened and what is ahead. All
+ * its tasks as a dim step line, those done in the project's colour up to now, and from now the
+ * forecast at the recent pace, dashed, until it reaches them all (flat, at rest, without a pace). The target is a thin navy
+ * upright with its name over it, today a thin navy line; the dates run under them.
  */
 function Plot({ b, width, color, now }) {
   const bottom = PLOT_H - FOOT;
@@ -267,22 +267,22 @@ function Plot({ b, width, color, now }) {
     <Svg width={width} height={PLOT_H}>
       {/* The ground: no tasks. */}
       <Line x1={SIDE} y1={bottom} x2={width - SIDE} y2={bottom} stroke={COLOR.line2} strokeWidth={1} />
-      {/* All its tasks: solid to now, dotted after, both dim. */}
+      {/* All its tasks, dim. */}
       <Path d={stepPath(b.created, b.createdBase, b.x0, now, x, y)} stroke={COLOR.faint} strokeWidth={1.5} fill="none" strokeLinejoin="round" />
-      <Path d={`M${xNow} ${yTotal}H${xEnd}`} stroke={COLOR.faint} strokeWidth={2} fill="none" strokeDasharray={DOTS} strokeLinecap="round" />
-      {/* The target, a navy dotted upright with its name over it. */}
+      <Path d={`M${xNow} ${yTotal}H${xEnd}`} stroke={COLOR.line2} strokeWidth={1.5} fill="none" />
+      {/* The target, a thin navy upright with its name over it. */}
       {xTarget != null && <>
-        <Line x1={xTarget} y1={TOP - 6} x2={xTarget} y2={bottom} stroke={COLOR.accent} strokeWidth={1.6} strokeDasharray="0.1 5" strokeLinecap="round" />
+        <Line x1={xTarget} y1={TOP - 6} x2={xTarget} y2={bottom} stroke={COLOR.accent} strokeWidth={1} opacity={0.8} />
         <SvgText x={labelX(xTarget)} y={12} fill={COLOR.accent} fontSize={11.5} fontWeight="500" textAnchor={anchor(xTarget)}>
           {`Target ${dateOf(b.target, now)}`}
         </SvgText>
       </>}
       {/* Today: a thin navy line. */}
       <Line x1={xNow} y1={TOP - 6} x2={xNow} y2={bottom} stroke={COLOR.accent} strokeWidth={1} opacity={0.7} />
-      {/* Done: solid in the project's colour up to now; the forecast dotted from there. */}
+      {/* Done: solid in the project's colour up to now; the forecast dashed from there. */}
       <Path d={stepPath(b.done, b.doneBase, b.x0, now, x, y)} stroke={color} strokeWidth={2} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-      {forecast && <Path d={forecast} stroke={color} strokeWidth={2} fill="none" strokeDasharray={DOTS} strokeLinecap="round" />}
-      {reach && <Circle {...reach} r={3.2} fill={SURFACE.backgroundColor} stroke={color} strokeWidth={1.6} strokeDasharray="0.1 2.5" strokeLinecap="round" />}
+      {forecast && <Path d={forecast} stroke={color} strokeWidth={1.6} fill="none" strokeDasharray={DASH} opacity={0.75} />}
+      {reach && <Circle {...reach} r={3.2} fill={SURFACE.backgroundColor} stroke={color} strokeWidth={1.6} />}
       <Circle cx={xNow} cy={yNow} r={3.6} fill={color} stroke={SURFACE.backgroundColor} strokeWidth={2} />
       {/* The dates: where it starts, today, where it ends (those too close to today left out). */}
       {xNow - SIDE > 56 && <SvgText x={SIDE} y={base} fill={COLOR.dim} fontSize={11} textAnchor="start">{dateOf(b.x0, now)}</SvgText>}
@@ -324,7 +324,7 @@ function Left({ p }) {
 
 /**
  * One project as the phone's own page (src/server/mobile.ts mobileProject): its full name and area; what's left in a
- * big number; its chart (with `burn`, from the next web deploy: what's done solid, the forecast dotted, the target and
+ * big number; its chart (with `burn`, from the next web deploy: what's done solid, the forecast dashed, the target and
  * today in navy, and the verdict), else a Track; its facts (area, start, target, who does it, done); then its open
  * tasks in the roadmap's order, and the tasks about it kept in its area's to-dos. A task opens as the task screen; the
  * button at the top opens the project in the planner.

@@ -358,7 +358,7 @@ function Companion() {
                   }} onLongPress={id === "agents" && selected ? agentsMenu : undefined}
                   style={({ pressed }) => [styles.tab, selected && styles.tabOn, pressed && styles.tabPressed]}>
                   <View>
-                    <Icon d={icon} size={21} color={selected ? COLOR.strong : COLOR.mut} width={selected ? 2 : 1.7} dotted={!selected} />
+                    <Icon d={icon} size={21} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2 : 1.7} />
                     {count > 0 && <View style={styles.badge} />}
                   </View>
                   {selected && <Text numberOfLines={1} style={styles.tabLabelOn}>{label}</Text>}

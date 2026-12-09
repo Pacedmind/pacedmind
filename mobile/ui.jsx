@@ -1,9 +1,8 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Canvas, ClipOp, PaintStyle, Picture, Skia, StrokeCap, StrokeJoin, createPicture } from "@shopify/react-native-skia";
 import { useDerivedValue, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
-import Svg, { Circle } from "react-native-svg";
-import { COLOR, DOT_ICON, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TITLE } from "./theme";
+import { COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TITLE } from "./theme";
 
 /**
  * The app's building blocks: every screen, sheet and popup is made of these, so they all look and behave alike.
@@ -11,9 +10,9 @@ import { COLOR, DOT_ICON, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWI
  * - One edge (EDGE) for every screen's content, one inner padding (INSET) for every surface.
  * - One surface (SURFACE): rows, cards, boxes, sheets' groups.
  * - Titles light and large (TITLE), sections named small and grey (LABEL).
- * - Round buttons (DotButton) are rings of dots that turn solid and fill when pressed; the main actions on a page
- *   (Tomorrow, Execute, Done) are the same three everywhere. Wide buttons: `primary` is navy (the one main action on a
- *   sheet), `plain` is a surface, `quiet` is text.
+ * - The main actions (Tomorrow, Execute, Done) are the same round buttons everywhere (DotButton): on Home a ring of
+ *   dots that turns solid as a card is dragged its way, elsewhere `solid`, a line ring that fills as it's pressed.
+ *   Wide buttons: `primary` is navy (the one main action on a sheet), `plain` is a surface, `quiet` is text.
  * - Details are Facts (icon, what it is, its value); progress is a Track; a life on a line is a LifeLine.
  * - Choices (`Choice`) are pills: chosen ones outlined in navy, the planner's selection colour.
  * - Motion only where something answers you: a press dims, nothing loops.
@@ -34,12 +33,14 @@ export function PageHead({ title, subtitle, onBack, backLabel = "Back", right, c
   );
 }
 
-/** The dot icons of the small round buttons, by their line icon. */
-const SMALL_DOTS = new Map([[ICON.back, DOT_ICON.back], [ICON.external, DOT_ICON.out], [ICON.plus, DOT_ICON.plus]]);
-
-/** A small round button (back, close, open outside): a DotButton 40 across. */
+/** A round icon button on a surface: back, close, more. */
 export function RoundButton({ icon, label, onPress, size = 40 }) {
-  return <DotButton size={size} rows={SMALL_DOTS.get(icon)} icon={icon} label={label} onPress={onPress} />;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
+      style={({ pressed }) => [styles.round, { width: size, height: size, borderRadius: size / 2 }, pressed && styles.pressed]}>
+      <Icon d={icon} size={size * 0.48} width={1.9} color={COLOR.fg} />
+    </Pressable>
+  );
 }
 
 /** A section: its name (and a count) over one surface holding its rows. */
@@ -209,9 +210,8 @@ const styles = StyleSheet.create({
   dotButton: { alignItems: "center", gap: 9 },
   dotCaption: { color: COLOR.dim, fontSize: 12.5, fontWeight: "500" },
   dotCaptionPrimary: { color: COLOR.accentFg },
-  track: { height: 4, flexDirection: "row", alignItems: "center" },
-  trackSolid: { height: 2, borderRadius: 1 },
-  trackDots: { marginLeft: 0 },
+  track: { height: 3, borderRadius: 1.5, backgroundColor: COLOR.ctl, overflow: "hidden" },
+  trackDone: { height: 3, borderRadius: 1.5 },
   fact: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: INSET, paddingVertical: 13 },
   factIcon: { width: 20, alignItems: "center" },
   factLabel: { color: COLOR.dim, fontSize: 14.5, minWidth: 84 },
@@ -225,9 +225,9 @@ const styles = StyleSheet.create({
   lifeDot: { width: 9, height: 9, borderRadius: 5, marginTop: 3 },
   lifeSpan: { width: 4, height: 18, borderRadius: 2, marginTop: 0 },
   lifeNow: { width: 11, height: 11, borderRadius: 6, marginTop: 2, backgroundColor: COLOR.accentStrong, borderWidth: 2, borderColor: COLOR.accent },
-  lifeSolid: { flex: 1, width: 1.5, marginVertical: 4, backgroundColor: COLOR.lineStrong, borderRadius: 1 },
-  lifeDotted: { flex: 1, alignItems: "center", gap: 4, paddingVertical: 5, overflow: "hidden" },
-  lifeDottedDot: { width: 2.2, height: 2.2, borderRadius: 1.1, backgroundColor: COLOR.faint },
+  lifeRing: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, marginTop: 3 },
+  lifeLine: { flex: 1, width: 1.5, marginVertical: 4, backgroundColor: COLOR.lineStrong, borderRadius: 1 },
+  lifeLineAhead: { backgroundColor: COLOR.line2 },
   lifeBody: { flex: 1, paddingBottom: 14, gap: 3 },
   lifeTitle: { color: COLOR.fg, fontSize: 15, lineHeight: 20 },
   lifeAhead: { color: COLOR.mut },
@@ -248,10 +248,8 @@ export function DangerButton({ label, onPress, disabled, style, small }) {
 export const SELECTED = { backgroundColor: "rgba(46,75,145,0.28)", borderColor: COLOR.accent };
 
 /*
- * The rule every part below follows: dots are what's still ahead (at rest, planned, to do), solid lines what's done
- * or happening now. A button is a ring of dots until you press it or drag a card its way, then it turns solid and
- * fills; a progress line is solid as far as it got and dotted the rest; a timeline is solid up to now and dotted
- * after it; a chart draws what happened solid and its forecast dotted. Navy marks now and the one main action.
+ * Home's buttons are rings of dots that turn solid and fill as a card is dragged their way; the same buttons on the
+ * other pages are `solid`: a line ring that fills as you press it. Navy marks now and the one main action.
  */
 
 /** Where the dots of a button's ring sit: `n` round a circle of radius `r` in a button `size` across. */
@@ -285,10 +283,10 @@ export function toward(direction, x, y) {
  * The app's one round button. At rest a ring of dots with its icon in dots (`rows`, else its line icon, dimmed).
  * Pressed, or with a card dragged its way (`drag` and `direction`), it turns solid: the dots join into a line, the icon
  * into its line drawing (`icon`), and a fill rises from the bottom like a glass filling, full where letting go acts;
- * the icon stays in sight, dark under the fill (white on navy). `primary` is the one main action: navy and larger.
- * `caption` is the word under it.
+ * the icon stays in sight, dark under the fill (white on navy). `solid` starts as that line ring and line icon (the
+ * pages other than Home). `primary` is the one main action: navy and larger. `caption` is the word under it.
  */
-export const DotButton = memo(function DotButton({ rows, icon, label, caption, primary, size: given, fill, drag, direction, onPress, onLongPress, disabled, style }) {
+export const DotButton = memo(function DotButton({ rows, icon, label, caption, primary, solid, size: given, fill, drag, direction, onPress, onLongPress, disabled, style }) {
   const size = given ?? (primary ? 72 : 58);
   const r = size / 2 - 2;
   const small = size < 50;
@@ -301,15 +299,15 @@ export const DotButton = memo(function DotButton({ rows, icon, label, caption, p
   const dark = primary ? COLOR.ink : COLOR.bg;
   const tint = fill ?? (primary ? COLOR.accentStrong : small ? "#2c2c31" : COLOR.strong);
   const under = fill || primary || !small ? dark : COLOR.strong;
-  const solid = icon === ICON.play;
+  const filled = icon === ICON.play;
   const s = small ? 18 : primary ? 28 : 24;
   const dotR = small ? 1.05 : primary ? 1.6 : 1.4;
   const iconR = small ? 0.95 : primary ? 1.25 : 1.1;
   const pressed = useSharedValue(0);
   const picture = useDerivedValue(() => createPicture((canvas) => {
     const p = Math.max(pressed.get(), drag ? toward(direction, drag.x.get(), drag.y.get()) : 0);
-    // How far the dots have turned into lines: done within the first third of the way.
-    const m = Math.min(1, p * 3);
+    // How far the dots have turned into lines: done within the first third of the way (a solid button is lines already).
+    const m = solid ? 1 : Math.min(1, p * 3);
     const c = size / 2;
     const level = size - 2 - p * (size - 4);
     const paint = Skia.Paint();
@@ -321,7 +319,7 @@ export const DotButton = memo(function DotButton({ rows, icon, label, caption, p
       canvas.clipRect(Skia.XYWHRect(0, top, size, height), ClipOp.Intersect, true);
       canvas.translate(c - s / 2, c - s / 2);
       canvas.scale(s / 24, s / 24);
-      paint.setStyle(solid ? PaintStyle.Fill : PaintStyle.Stroke);
+      paint.setStyle(filled ? PaintStyle.Fill : PaintStyle.Stroke);
       paint.setStrokeWidth(small ? 2.1 : 2);
       paint.setStrokeCap(StrokeCap.Round);
       paint.setStrokeJoin(StrokeJoin.Round);
@@ -365,7 +363,7 @@ export const DotButton = memo(function DotButton({ rows, icon, label, caption, p
     // The ring as a line, in the fill's colour.
     paint.setStyle(PaintStyle.Stroke);
     paint.setStrokeWidth(small ? 1.3 : 1.6);
-    paint.setColor(Skia.Color(fill || primary ? tint : COLOR.fg));
+    paint.setColor(Skia.Color(solid && p < 0.02 ? (primary ? COLOR.accent : COLOR.lineStrong) : fill || primary ? tint : COLOR.fg));
     paint.setAlphaf(m);
     canvas.drawCircle(c, c, r, paint);
     paint.setStyle(PaintStyle.Fill);
@@ -395,21 +393,12 @@ export const DotButton = memo(function DotButton({ rows, icon, label, caption, p
   );
 });
 
-/**
- * How far something got, as a line: solid as far as it got (`done` of `total`), dotted the rest. In `color` (a
- * project's), grey by default.
- */
+/** How far something got: a line in `color` (a project's; grey by default) on a dim track, `done` of `total`. */
 export function Track({ done, total, color = COLOR.fg, style }) {
-  const [width, setWidth] = useState(0);
   const share = total > 0 ? Math.min(1, done / total) : 0;
-  const solid = Math.round(width * share);
-  const dots = Math.max(0, Math.floor((width - solid - 3) / 6));
   return (
-    <View style={[styles.track, style]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      {solid > 0 && <View style={[styles.trackSolid, { width: solid, backgroundColor: color }]} />}
-      {width > 0 && <Svg width={width - solid} height={4} style={styles.trackDots}>
-        {Array.from({ length: dots }, (_, i) => <Circle key={i} cx={6 + i * 6} cy={2} r={1.05} fill={COLOR.faint} />)}
-      </Svg>}
+    <View style={[styles.track, style]}>
+      <View style={[styles.trackDone, { width: `${share * 100}%`, backgroundColor: color }]} />
     </View>
   );
 }
@@ -439,9 +428,9 @@ export function Fact({ icon, label, value, dot, tone, onPress, last, children })
 }
 
 /**
- * A life on a line, read top to bottom: each moment a node (`title`, `meta` under it), joined by a line that is solid
- * up to now and dotted after it. `when` "past" (a filled dot), "now" (navy), or "ahead" (a ring of dots); `tone`
- * "danger" for what's late, `color` for an agent's or a project's mark; `span` draws the node as a bar (a session).
+ * A life on a line, read top to bottom: each moment a node (`title`, `meta` under it) joined by a line, brighter up to
+ * now and dim after it. `when` "past" (a filled dot), "now" (navy) or "ahead" (a ring); `tone` "danger" for what's
+ * late, `color` for an agent's or a project's mark; `span` draws the node as a bar (a session).
  */
 export function LifeLine({ items }) {
   return (
@@ -454,15 +443,10 @@ export function LifeLine({ items }) {
           <View key={item.key ?? i} style={styles.lifeRow}>
             <View style={styles.lifeRail}>
               {item.when === "now" ? <View style={styles.lifeNow} />
-                : ahead ? <Svg width={14} height={14}>{Array.from({ length: 8 }, (_, k) => {
-                  const a = (k / 8) * Math.PI * 2;
-                  return <Circle key={k} cx={7 + 5.2 * Math.cos(a)} cy={7 + 5.2 * Math.sin(a)} r={1} fill={color} />;
-                })}</Svg>
+                : ahead ? <View style={[styles.lifeRing, { borderColor: color }]} />
                   : item.span ? <View style={[styles.lifeSpan, { backgroundColor: color }]} />
                     : <View style={[styles.lifeDot, { backgroundColor: color }]} />}
-              {next ? (next.when === "ahead" || ahead
-                ? <View style={styles.lifeDotted}>{Array.from({ length: 12 }, (_, k) => <View key={k} style={styles.lifeDottedDot} />)}</View>
-                : <View style={styles.lifeSolid} />) : null}
+              {next ? <View style={[styles.lifeLine, (next.when === "ahead" || ahead) && styles.lifeLineAhead]} /> : null}
             </View>
             <View style={styles.lifeBody}>
               <Text style={[styles.lifeTitle, ahead && styles.lifeAhead, item.tone === "danger" && styles.danger, item.when === "now" && styles.accentText]}>{item.title}</Text>

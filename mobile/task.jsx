@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { AGENT, AGENT_COLOR, COLOR, DOT_ICON, EDGE, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
+import { AGENT, AGENT_COLOR, COLOR, EDGE, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
 import { DotButton, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
@@ -99,7 +99,7 @@ function lifeOf(task, now) {
     add(at, { key: "target", title: `${task.project ?? "Its project"} lands ${when(at, false)}` });
   }
   items.sort((a, b) => a.at - b.at);
-  // Before now (or its finish) solid, after it dotted: what's ahead.
+  // Before now (or its finish) past, after it what's ahead.
   const pivot = items.find((i) => i.key === "now" || i.key === "done")?.at ?? now;
   return items.map((i) => ({ ...i, when: i.when ?? (i.at > pivot ? "ahead" : "past") }));
 }
@@ -265,11 +265,11 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpen, onOpenWeb,
         <Text accessibilityRole="header" style={[styles.title, shown.done && styles.doneText]}>{shown.title}</Text>
         <Text style={[styles.status, overdue && styles.danger, (agentAtIt || shown.planned === todayStr) && styles.accent]}>{status}</Text>
 
-        {/* The same three buttons as Home's cards: dotted at rest, solid and filling as you press. */}
+        {/* The same three buttons as Home's cards, as lines: they fill as you press them. */}
         <View style={styles.actions}>
-          <DotButton rows={DOT_ICON.later} icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done} onPress={tomorrow} />
-          <DotButton rows={DOT_ICON.play} icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
-          <DotButton rows={DOT_ICON.check} icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} fill={COLOR.strong} onPress={toggle} />
+          <DotButton solid icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done} onPress={tomorrow} />
+          <DotButton solid icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
+          <DotButton solid icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} fill={COLOR.strong} onPress={toggle} />
         </View>
 
         {limited && <Group>
@@ -279,7 +279,7 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpen, onOpenWeb,
           <Row last title={error} meta="Open it in the planner" chevron onPress={() => onOpenWeb(shown.href, shown.key)} />
         </Group>}
 
-        {/* Its life on a line: solid up to now, dotted for what's ahead. */}
+        {/* Its life on a line, from when it was made to what's ahead. */}
         {life.length > 1 && <Group label="Timeline">
           <LifeLine items={life} />
         </Group>}

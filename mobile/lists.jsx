@@ -132,7 +132,7 @@ function Load({ sections, today }) {
               if (it.kind === "event") return <Rect key={`${i}e${it.id}`} x={cx - 5} y={cy - 1.5} width={10} height={3} rx={1.5} fill={COLOR.mut2} />;
               return it.done
                 ? <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.6} fill={COLOR.fg} />
-                : <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.4} fill="none" stroke={isToday ? COLOR.accent : COLOR.mut} strokeWidth={1.2} strokeDasharray="1.2 1.6" />;
+                : <Circle key={`${i}t${it.id}`} cx={cx} cy={cy} r={2.4} fill="none" stroke={isToday ? COLOR.accent : COLOR.mut} strokeWidth={1.2} />;
             }),
             !items.length && <Circle key={`${i}z`} cx={cx} cy={base - 6} r={1} fill={COLOR.faint} />,
             <SvgText key={`${i}d`} x={cx} y={base + 14} fill={isToday ? COLOR.accent : weekend ? COLOR.faint : COLOR.dim} fontSize={10.5} fontWeight="500" textAnchor="middle">

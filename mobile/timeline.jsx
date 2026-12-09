@@ -71,10 +71,7 @@ function WeekNode({ now }) {
     <Svg width={RAIL} height={RAIL}>
       {/* The page's own colour under it, so the line stops at its edge. */}
       <Circle cx={RAIL / 2} cy={RAIL / 2} r={6} fill={COLOR.bg} />
-      {Array.from({ length: 8 }, (_, k) => {
-        const a = (k / 8) * Math.PI * 2;
-        return <Circle key={k} cx={RAIL / 2 + 5.2 * Math.cos(a)} cy={RAIL / 2 + 5.2 * Math.sin(a)} r={1} fill={COLOR.dim} />;
-      })}
+      <Circle cx={RAIL / 2} cy={RAIL / 2} r={4.5} fill={COLOR.bg} stroke={COLOR.dim} strokeWidth={1.5} />
     </Svg>
   );
 }
@@ -91,7 +88,7 @@ function Diamond({ color, done }) {
 /**
  * Timeline as the phone's own screen (src/server/mobile.ts mobileTimeline), read top to bottom instead of across:
  * the projects under way as cards (each with its Track), then the weeks on one line down the left, by the app's rule:
- * this week's node navy, the line dotted on through the weeks ahead, a project landing as a diamond in its colour on
+ * this week's node navy, the line on through the weeks ahead, a project landing as a diamond in its colour on
  * it, and each week's tasks (planned or due) on a surface beside it, each by its day.
  */
 export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMissing, active = true, reload = 0 }) {
@@ -168,12 +165,12 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
           </ScrollView>
         </View>}
 
-        {/* The weeks on one line: dotted from this week's navy node on (what's still ahead), drawn once behind them all. */}
+        {/* The weeks on one line from this week's navy node on, drawn once behind them all. */}
         {weeks.length > 0 && <View onLayout={(e) => setHeight(Math.round(e.nativeEvent.layout.height))}>
           {height > HEAD_H + GROUP_GAP && <View pointerEvents="none" style={styles.rail}>
             <Svg width={RAIL} height={height}>
-              <Line x1={RAIL / 2} y1={HEAD_H / 2} x2={RAIL / 2} y2={height - GROUP_GAP} stroke={COLOR.faint} strokeWidth={2}
-                strokeDasharray="0.1 6" strokeLinecap="round" />
+              <Line x1={RAIL / 2} y1={HEAD_H / 2} x2={RAIL / 2} y2={height - GROUP_GAP} stroke={COLOR.line2} strokeWidth={1.5}
+                strokeLinecap="round" />
             </Svg>
           </View>}
           {weeks.map((w) => {
