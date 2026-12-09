@@ -7,7 +7,7 @@ import { Picker, type PickerOption } from "../picker";
 import { useRouter, useSelectedLayoutSegment } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
+  connectAgentAction, createProjectAction, deleteCopyAction, disconnectAgentAction, setAgentAccessAction, importLegacyAction, manageBillingAction, moveToThisComputerAction,
   resetDataAction, restoreCopyAction, rotateMcpTokenAction, subscribeAction,
   linkFoundFolderAction, markFoldersAction, updateDeviceSettingsAction, savePreferencesAction, setProjectServersAction, updateProjectAction, updateSettingsAction,
   executeShareAction, pairExecuteAction, setBrowserUseAction, setComputerUseAction, setExecuteNetworkAction, setExecuteShareAction, setTailscaleAtStartAction, unpairExecuteAction,
@@ -32,7 +32,7 @@ import type { AreaIcon } from "@/lib/area-icons";
 import { TERMINALS, terminalFor } from "@/lib/terminals";
 import {
   AGENT_LABEL, APP_LABEL, PREFERENCE_TEXT_MAX, PREFERENCE_TOPIC_MAX, SUGGESTED_TOPICS, deviceOnline, sameTopic, topicHint, topicOrder,
-  type AgentId, type AgentTools, type Area, type ConnectedAgent, type Device, type DeviceSettings, type FolderExtras, type McpLink, type Preference,
+  type AgentId, type AgentScopeChoice, type AgentTools, type Area, type ConnectedAgent, type Device, type DeviceSettings, type FolderExtras, type McpLink, type Preference,
   type CopyReason, type DataCopy, type DataSummary, type Project, type ProjectAgentsView, type Settings,
 } from "@/lib/types";
 import { guessCountry } from "../../../site/lib/markets";
@@ -49,6 +49,8 @@ import { FolderField } from "../folder-field";
 import { PushSettings, type PushDevice } from "../push-settings";
 import { ProfileAvatarSettings, type ProfileAvatarView } from "../profile-avatar-settings";
 import { ThemeSelector } from "../theme";
+import { AgentAccessFields, idleSummary, scopeReady, scopeSummary } from "../agent-access";
+import type { AgentComputer } from "@/lib/agent-access";
 import { TaskNoteColorSettings } from "../task-note-colors";
 import { Button, Dot, Menu, Segmented, Switch, cx, toast, useAction } from "../ui";
 
@@ -1253,6 +1255,10 @@ export interface McpView {
   local: { url: string; token: string } | null;
   /** The agents you allowed on PacedMind Cloud's server; null without an account. */
   agents: ConnectedAgent[] | null;
+  /** The account's computers, one per name and system, for what each agent may ask. */
+  computers: AgentComputer[];
+  /** Whether this sign-in may give an agent computers, or more of them (established two-factor sign-in). */
+  computerAccess: boolean;
   /** How Claude Code and Codex on this computer are set up; null in the web app. */
   links: Record<AgentId, McpLink> | null;
 }
@@ -1273,6 +1279,53 @@ function connectHelp(agent: AgentId, mcp: McpView, tx: Translator = createTransl
     : tx("The Codex CLI and the Codex app share this file. Sessions started from PacedMind don't need it: they get their own token.");
 }
 
+
+/** One agent allowed on PacedMind Cloud: what it may do, when it was last used, changing that, and disconnecting it. */
+function ConnectedAgentRow({ agent: a, mcp, pending, run }: {
+  agent: ConnectedAgent; mcp: McpView; pending: boolean; run: ReturnType<typeof useAction>["run"];
+}) {
+  const tx = useTranslation();
+  const [editing, setEditing] = useState<AgentScopeChoice | null>(null);
+  const name = a.name || tx("Unnamed agent");
+  const used = a.lastUsedAt ? tx("Last used {0}", [tx.date(new Date(a.lastUsedAt), "d MMM yyyy")])
+    : a.claimedAt ? tx("Signed in {0}", [tx.date(new Date(a.claimedAt), "d MMM yyyy")]) : tx("Allowed, waiting for it to sign in");
+  const save = () => editing && run(async () => {
+    const r = await setAgentAccessAction(a.id, editing);
+    if (r.ok) setEditing(null);
+    return r;
+  });
+  return (
+    <div className="flex flex-col gap-3 border-b border-line p-3.5 last:border-b-0">
+      <div className="flex items-start gap-3 max-sm:flex-col max-sm:items-stretch">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[13px] font-medium text-fg">{name}</span>
+          <span className="text-[12px] leading-relaxed text-mut2">
+            {[scopeSummary(a, mcp.computers, tx), used, idleSummary(a.idleDays, tx)].join(" · ")}</span>
+        </div>
+        <div className="flex shrink-0 gap-2">
+          {!editing && <Button size="sm" disabled={pending} onClick={() => setEditing({ access: a.access, computers: a.computers, idleDays: a.idleDays })}>
+            {tx("Change access")}</Button>}
+          <Button size="sm" disabled={pending}
+            onClick={() => confirm(tx("Disconnect {0}? It loses access to PacedMind at once.", [a.name || tx("this agent")])) && run(() => disconnectAgentAction(a.id))}>
+            {tx("Disconnect")}</Button>
+        </div>
+      </div>
+      {editing && (
+        <div className="flex flex-col gap-3 rounded-md border border-line2 p-3">
+          <AgentAccessFields value={editing} onChange={setEditing} computers={mcp.computers} canUseComputers={a.mfa} disabled={pending} />
+          {!mcp.computerAccess && (editing.access === "computers") && (
+            <p className="text-[12px] leading-relaxed text-mut2">
+              {tx("This sign-in can take computers away from an agent, not give it more: sign in again with your two-factor code for that.")}</p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button size="sm" disabled={pending} onClick={() => setEditing(null)}>{tx("Cancel")}</Button>
+            <Button size="sm" variant="primary" disabled={pending || !scopeReady(editing)} onClick={save}>{tx("Save")}</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function McpSettings({ mcp }: { mcp: McpView }) {
   const tx = useTranslation();
@@ -1349,16 +1402,9 @@ export function McpSettings({ mcp }: { mcp: McpView }) {
     </Section>
 
     {mcp.agents && (
-      <Section title={tx("Connected agents")} note={tx("Agents you allowed to use PacedMind Cloud. Disconnecting one ends its sign-in at once; to use PacedMind again it signs in and you allow it again.")}>
+      <Section title={tx("Connected agents")} note={tx("Agents you allowed to use PacedMind Cloud. Each stays connected while it's used, and does only what you let it. Disconnecting one ends its sign-in at once; to use PacedMind again it signs in and you allow it again.")}>
         {mcp.agents.length ? mcp.agents.map((a) => (
-          <Row key={a.id} label={a.name || tx("Unnamed agent")}>
-            <span className="flex-1 truncate text-[12.5px] text-fg3">
-              {a.claimedAt ? tx("Signed in {0}", [tx.date(new Date(a.claimedAt), "d MMM yyyy")]) : tx("Allowed, waiting for it to sign in")}
-            </span>
-            <Button size="sm" disabled={pending}
-              onClick={() => confirm(tx("Disconnect {0}? It loses access to PacedMind at once.", [a.name || tx("this agent")])) && run(() => disconnectAgentAction(a.id))}>
-              {tx("Disconnect")}</Button>
-          </Row>
+          <ConnectedAgentRow key={a.id} agent={a} mcp={mcp} pending={pending} run={run} />
         )) : (
           <p className="px-3.5 py-3 text-[12.5px] text-mut2">{tx("No agents yet. Connect one above; it shows here once you allow it.")}</p>
         )}

@@ -25,6 +25,8 @@ import { folderExtras, serverChoices } from "@/server/extras";
 import { encryptedAtRest } from "@/server/secure-file";
 import { MODE, authState } from "@/server/supabase";
 import { cloudMcpUrl } from "@/server/supabase-config";
+import { computerAccessProblem } from "@/server/computer-access";
+import { agentComputers } from "@/lib/agent-access";
 import { foldersOfRepos } from "@/server/import";
 import { unmarked } from "@/server/marker";
 import { settingsMenu, type SettingsSection } from "@/lib/settings-menu";
@@ -152,13 +154,17 @@ async function body(section: SettingsSection, state: Auth | null, desktop: boole
     case "mcp": {
       // Your own agents use PacedMind Cloud's MCP server once there's an account; this computer's without one. And the
       // agents allowed on PacedMind Cloud's server.
-      const connected = state ? await repo.listConnectedAgents().catch(() => []) : null;
+      const [connected, devices, computerAccess] = state
+        ? await Promise.all([repo.listConnectedAgents().catch(() => []), repo.listDevices().catch(() => []), computerAccessProblem().then((p) => !p)])
+        : [null, [], false];
       const d = desktop ? deviceConfig() : null;
       return <McpSettings mcp={{
         url: state ? cloudMcpUrl() : mcpUrl(),
         cloud: !!state,
         local: d ? { url: mcpUrl(), token: d.ownerToken } : null,
         agents: connected,
+        computers: agentComputers(devices),
+        computerAccess,
         links: d ? mcpLinks(mcpUrl(), !!state) : null,
       }} />;
     }

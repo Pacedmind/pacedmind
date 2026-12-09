@@ -17,9 +17,10 @@ const handler = createMcpHandler(registerTools, {
 async function guarded(req: Request): Promise<Response> {
   const caller = await authorizeMcp(req);
   if (caller instanceof Response) return caller;
-  const { who, agentToken } = caller;
-  // In the hosted app, every query of the request runs with the agent's own token (row level security).
-  if (agentToken) return runAsAgent(agentToken, () => runAs(who, () => handler(req)));
+  const { who, agentToken, scope } = caller;
+  // In the hosted app, every query of the request runs with the agent's own token (row level security), and the tools
+  // it gets are those its connection may use.
+  if (agentToken) return runAsAgent(agentToken, () => runAs(who, () => handler(req), null, scope ?? null));
   // An agent says which client it is: in its initialize request, or with every request since MCP 2026-07-28
   // (params._meta). A session's records it (signals.ts keeps that to once per client and version); for your own agents
   // it names the sessions they ask for, else their User-Agent does. Execute's threads use Execute's own token.

@@ -49,8 +49,9 @@ import {
   AGENT_LABEL, CONNECT_CARD_COOKIE, JOIN_PROMPT_COOKIE, LIVE_STATUSES, WEBHOOK_EVENTS, agentOf, deviceOnline, isLiveSession,
   type ProfileAvatarSource, type WebhookEvent, type WorkspaceRole,
   type AgentId, type Device, type LaunchRequestKind, type Project, type RemoteStart, type Settings, type Surface,
-  type TerminalId,
+  type TerminalId, type AgentScopeChoice,
 } from "@/lib/types";
+import { agentScopeChoice } from "@/lib/agent-access";
 
 import type { ComputerUseView, ExecutePairing, ExecuteShareView } from "@/lib/execute";
 import type { TailscaleView } from "@/lib/tailscale";
@@ -1212,6 +1213,20 @@ export async function disconnectAgentAction(id: string): Promise<Result> {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
   return done({ ok: true, message: "Disconnected. It has to sign in and be allowed again." });
+}
+
+/** Changes what an agent connected to PacedMind Cloud may do and how long it may go unused; the database checks who may give what. */
+export async function setAgentAccessAction(id: string, scope: AgentScopeChoice): Promise<Result> {
+  await guard();
+  if (!/^[0-9a-f-]{36}$/.test(id)) return { ok: false, error: "Unknown agent" };
+  const choice = agentScopeChoice(scope);
+  if (!choice) return { ok: false, error: "Choose what the agent may do." };
+  try {
+    await repo.setAgentAccess(id, choice);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+  return done({ ok: true, message: "Saved. The agent sees the change within a minute." });
 }
 
 /**

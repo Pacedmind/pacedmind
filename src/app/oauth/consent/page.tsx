@@ -10,6 +10,8 @@ import { computerAccessProblem } from "@/server/computer-access";
 import { AuthShell } from "@/app/login/shell";
 import { ConsentForm } from "./consent-form";
 import { isLoopbackCallback } from "@/lib/oauth-callback";
+import { agentComputers } from "@/lib/agent-access";
+import * as repo from "@/server/repo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const tx = await getTranslation();
@@ -82,17 +84,16 @@ export default async function ConsentPage(props: PageProps<"/oauth/consent">) {
   // The MCP server the agent gets: this app's own. Where the sign-in goes back to (`to`) is the agent's, not the server.
   const server = new URL(cloudMcpUrl()).host;
   const computerAccess = !(await computerAccessProblem());
+  // The computers it may be given, one per name and system; none to choose from without computer access.
+  const computers = computerAccess ? agentComputers(await repo.listDevices().catch(() => [])) : [];
 
   return (
     // Re-reading a consumed authorization would replace the completion screen with an expired-request error.
     <AuthShell note={<>{tx("Signed in as")}{" "}{state!.user.email}.</>} liveRefresh={false}>
-      <ConsentForm id={id} held={held} name={name} local={to.local}>
+      <ConsentForm id={id} held={held} name={name} local={to.local} computerAccess={computerAccess} computers={computers}>
         <h1 className="text-[15px] font-semibold text-strong">{name ? tx("Allow {0} to use PacedMind?", [name]) : tx("Allow this agent to use PacedMind again?")}</h1>
         <p className="text-[13px] leading-relaxed text-fg3">
-          {tx("It will act as you in PacedMind Cloud: read and change your areas, projects, tasks and calendar, and report on agent sessions. It can't answer for you, change your computers or delete your account.")}</p>
-        <p className="text-[13px] leading-relaxed text-fg3">{computerAccess
-          ? tx("It may ask computers that accept requests without a fresh code to start sessions or use folders. Each computer's own settings and approvals still apply.")
-          : tx("This connection has planner access only. To let it request sessions or folders on computers later, set up two-factor sign-in, sign in again and reconnect it.")}</p>
+          {tx("It will act as you in PacedMind Cloud, as far as you allow below. It can't answer permissions for you, change your computers' settings or delete your account. You can change what it may do in Settings later.")}</p>
         <div className="flex flex-col gap-1.5 rounded-md border border-line2 px-3 py-2.5 text-[12.5px] text-fg3">
           <span>{tx("Connects to")}{" "}<span className="font-mono text-fg2">{server}</span> {" "}{tx("(PacedMind Cloud)")}</span>
           <span>

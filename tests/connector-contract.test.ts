@@ -80,4 +80,20 @@ test("the hosted wire tool list preserves OAuth and honest effect annotations", 
   for (const name of ["delete_task", "start_session", "set_folder", "update_preferences", "create_project"]) {
     assert.equal(sessionTools.some((tool) => tool.name === name), false, `session must not advertise ${name}`);
   }
+
+  // A connection's access decides the tools it gets (the database enforces it; the list follows it).
+  const listFor = async (scope: { access: "read" | "plan" | "computers"; computers: "none" | "all" | "some" }) => {
+    const res = await runAs({ kind: "owner" }, () => handler(listRequest()), null, scope);
+    return ((await res.json()).result.tools as typeof tools);
+  };
+  const computerTools = ["start_session", "request_changes", "continue_session", "stop_session", "move_session", "set_folder", "show_task_note", "answer_question"];
+  const readOnly = await listFor({ access: "read", computers: "none" });
+  assert.ok(readOnly.length >= 15 && readOnly.length < tools.length);
+  for (const tool of readOnly) assert.equal(tool.annotations.readOnlyHint, true, `read-only connection advertises ${tool.name}`);
+  assert.ok(readOnly.some((tool) => tool.name === "get_overview") && readOnly.some((tool) => tool.name === "list_computers"));
+  const plan = await listFor({ access: "plan", computers: "none" });
+  assert.ok(plan.some((tool) => tool.name === "update_task") && plan.some((tool) => tool.name === "delete_task"));
+  for (const name of computerTools) assert.equal(plan.some((tool) => tool.name === name), false, `plan connection advertises ${name}`);
+  const some = await listFor({ access: "computers", computers: "some" });
+  assert.deepEqual(some.map((tool) => tool.name).sort(), tools.map((tool) => tool.name).sort());
 });

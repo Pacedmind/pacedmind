@@ -1619,7 +1619,7 @@ begin
 
   -- Task-note request behavioral checks live in task_notes.sql; keep its RLS boundary in the main audit too.
   select count(*) into n from pg_policies where schemaname = 'public' and tablename = 'task_note_requests' and permissive = 'RESTRICTIVE';
-  out := out || '26 task-note restrictive policies=' || n || ' (want 3)' || E'\n';
+  out := out || '26 task-note restrictive policies=' || n || ' (want 4)' || E'\n';
   select count(*) into n from pg_class where oid = 'public.task_note_requests'::regclass and relrowsecurity;
   out := out || '26b task-note RLS=' || n || ' (want 1)' || E'\n';
   -- Execute pairing's behavioral checks live in execute_pairing.sql; its RLS boundary here too.

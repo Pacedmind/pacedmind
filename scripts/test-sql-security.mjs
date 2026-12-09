@@ -65,6 +65,8 @@ try {
   console.log("update_requests.sql: fresh codes, the computer asked alone, started and finished once, withdrawing, quotas and accounts passed.");
   await db.exec(await read("supabase/tests/agent_session_control.sql"));
   console.log("agent_session_control.sql: continue and stop requests, the agent's name, recovery and agents' answers passed.");
+  await db.exec(await read("supabase/tests/agent_scopes.sql"));
+  console.log("agent_scopes.sql: read-only, plan and computers access, the computers picked, unused connections, allowing and changing passed.");
   await db.exec(await read("supabase/tests/area_computer.sql"));
   console.log("area_computer.sql: an area's computer, personal and of the same account, and a computer's homes for areas passed.");
   await db.exec(await read("supabase/tests/shared_task_people.sql"));

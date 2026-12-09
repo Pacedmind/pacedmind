@@ -31,7 +31,7 @@ import { CloudReadOnly } from "@/lib/billing";
 import { nowStamp, toDateStr } from "@/lib/dates";
 import {
   NO_AGENT_TOOLS, WEBHOOK_EVENTS, WORKSPACE_ROLES, repeatOf, taskHref,
-  type AgentId, type AgentTools, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
+  AGENT_ACCESS, type AgentAccess, type AgentScopeChoice, type AgentId, type AgentTools, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
   type FolderRequest, type FolderRequestStatus,
   type LaunchRequest, type LaunchRequestKind, type LaunchRequestStatus, type OtherSession, type Preference, type Priority, type Project,
   type RemoteStart, type Report, type ReportOutcome, type Session, type SessionEvent, type SessionStatus, type Settings, type Status,
@@ -99,8 +99,8 @@ type Result<T> = { data: T | null; error: PostgrestError | null };
 const s = (v: unknown) => (v == null ? null : String(v));
 const n = (v: unknown) => (v == null ? null : Number(v));
 
-/** The SQLSTATEs the database's own rules raise with a sentence for people (permission, references, checks, limits, not found). */
-const REFUSALS = new Set(["42501", "23503", "23505", "23514", "22023", "54000", "P0002"]);
+/** The SQLSTATEs the database's own rules raise with a sentence for people (permission, references, checks, limits, not found, a read-only agent). */
+const REFUSALS = new Set(["42501", "23503", "23505", "23514", "22023", "54000", "P0002", "PT403"]);
 
 /**
  * What a failed query throws: CloudReadOnly when the database refused a write because the account's Cloud has ended,
@@ -1453,8 +1453,23 @@ export async function listConnectedAgents(): Promise<ConnectedAgent[]> {
   const db = await accountDb();
   const { data, error } = await db.rpc("connected_agents");
   if (error) throw new Error(error.message);
-  return ((data ?? []) as Record<string, unknown>[])
-    .map((r) => ({ id: String(r.id), name: String(r.client_name ?? "").slice(0, 200), approvedAt: String(r.approved_at), claimedAt: s(r.claimed_at) }));
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id), name: String(r.client_name ?? "").slice(0, 200), approvedAt: String(r.approved_at), claimedAt: s(r.claimed_at),
+    access: AGENT_ACCESS.includes(r.access as AgentAccess) ? r.access as AgentAccess : "plan",
+    computers: Array.isArray(r.computers) ? r.computers.map(String) : null,
+    idleDays: typeof r.idle_days === "number" ? r.idle_days : null,
+    lastUsedAt: s(r.last_used_at),
+    mfa: r.mfa_approved === true,
+  }));
+}
+
+/** Changes what a connected agent may do and how long it may go unused (update_agent_login). */
+export async function setAgentAccess(id: string, scope: AgentScopeChoice): Promise<void> {
+  const db = await accountDb();
+  const { error } = await db.rpc("update_agent_login", {
+    login: id, access: scope.access, computers: scope.access === "computers" ? scope.computers : null, idle_days: scope.idleDays,
+  });
+  if (error) throw failure(error);
 }
 
 /** Disconnects an agent: its sign-in ends at once (revoke_agent_login). */
