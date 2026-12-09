@@ -14,6 +14,7 @@ import {
   type AgentId, type Area, type Device, type Doer, type Priority, type Project, type Repeat, type Session, type Task,
 } from "@/lib/types";
 import { parseQuickAdd } from "@/lib/parse";
+import { saveProject } from "./ops";
 import { modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
 
 /**
@@ -166,6 +167,41 @@ export async function mobileList(which: string) {
     if (list.length || events.length) sections.push({ id: day, title: day, tasks: list.map((t) => mobileTask(t, byProject, areas)), events });
   }
   return { id: "upcoming", title: "Upcoming", sections };
+}
+
+/**
+ * An area's to-dos on the phone: its open tasks in no project (most urgent first, then by due date, then newest), as
+ * the planner's area To-dos page lists them. Null for an area that isn't there or is hidden.
+ */
+export async function mobileAreaTodos(id: string) {
+  if (!id || id.length > 100) return null;
+  const [tasks, projects, areas] = await Promise.all([repo.listTasks(), repo.listProjects(), repo.listAreas()]);
+  const area = areas.find((a) => a.id === id);
+  if (!area) return null;
+  const byProject = new Map(projects.map((p) => [p.id, p]));
+  const open = tasks.filter((t) => isOpen(t) && t.areaId === id && !t.projectId)
+    .sort((a, b) => (a.priority || 5) - (b.priority || 5) || (a.dueDate ?? "9").localeCompare(b.dueDate ?? "9")
+      || (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  return {
+    id: `todos-${id}`, title: `${area.name} to-dos`,
+    sections: [{ id: "todos", title: null, tasks: open.map((t) => mobileTask(t, byProject, areas)), events: [] }],
+  };
+}
+
+/**
+ * Puts a project or an area aside from the phone, or back (`hidden`), as the planner's menus do (Hide project, Hide
+ * area): it leaves every list until Settings → Hidden areas and projects brings it back. Null for one that isn't there.
+ */
+export async function mobileHide(kind: "project" | "area", id: string, hidden: boolean) {
+  if (!id || id.length > 100) return null;
+  if (kind === "project") {
+    if (!(await repo.listAllProjects()).some((p) => p.id === id)) return null;
+    await saveProject(id, { hidden });
+  } else {
+    if (!(await repo.listAllAreas()).some((a) => a.id === id)) return null;
+    await repo.updateArea(id, { hidden });
+  }
+  return { ok: true };
 }
 
 /**

@@ -10,6 +10,7 @@ import { useSheet } from "./sheet";
 const EMPTY = {
   inbox: ["Your inbox is clear", "Tasks without an area or project land here."],
   upcoming: ["Nothing in the next two weeks", "Plan a task for a day and it shows here."],
+  todos: ["No to-dos", "Tasks in this area but in no project land here."],
 };
 
 /**
@@ -17,20 +18,24 @@ const EMPTY = {
  * then fresh, with the same rows as Home. A task opens its page in the planner. As a tab it has no back button;
  * opened from More it has one (`onClose`), and Android's back closes it.
  */
-export function ListScreen({ which, title, origin, api, onOpen, onClose, onSignedOut, active = true, reload = 0 }) {
-  const [list, setList] = useState(() => cached(origin, which)?.data ?? null);
+export function ListScreen({ which, name = which, load, title, origin, api, onOpen, onClose, onSignedOut, onMissing, active = true, reload = 0 }) {
+  // An area's to-dos bring their own load and cache name; Inbox and Upcoming are lists by name.
+  const [list, setList] = useState(() => cached(origin, name)?.data ?? null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const { note } = useSheet();
 
-  const refresh = useCallback(() => api.list(which).then((next) => {
+  const fetchList = load ?? (() => api.list(which));
+  const refresh = useCallback(() => fetchList().then((next) => {
     setList(next);
     setError(null);
-    cache(origin, which, next);
+    cache(origin, name, next);
   }, (e) => {
     if (e instanceof SignedOut) onSignedOut?.();
+    else if ((e.status === 404 || e.status === 405) && onMissing) onMissing();
     else setError(e.message);
-  }), [api, origin, which, onSignedOut]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- load is made anew each render; the list follows its name.
+  }), [api, origin, which, name, onSignedOut, onMissing]);
 
   useEffect(() => { refresh(); }, [refresh, reload]);
 
@@ -52,7 +57,7 @@ export function ListScreen({ which, title, origin, api, onOpen, onClose, onSigne
   async function toggle(task) {
     const change = (done) => setList((current) => {
       const next = markDone(current, task.id, done);
-      cache(origin, which, next);
+      cache(origin, name, next);
       return next;
     });
     change(!task.done);

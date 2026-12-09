@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as SecureStore from "expo-secure-store";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
 import { SignedOut, cache } from "./api";
-import { AGENT, COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, haptic } from "./theme";
+import { AGENT, COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, animateLayout, haptic } from "./theme";
 import { Empty, Fact, Group, PageHead, RoundButton, Row, Track } from "./ui";
 import { TaskRow, shortDate } from "./tasks";
 import { useSheet } from "./sheet";
@@ -45,14 +46,42 @@ const lateOf = (p, today) => !!p.target && p.target.slice(0, 10) < today && left
 const { marginBottom: LABEL_GAP, marginLeft: _side, ...LABEL_TEXT } = LABEL;
 
 /** An area's name over its projects, as a Group's label is drawn, with the area's colour dot before it. */
-function AreaLabel({ area }) {
+function AreaLabel({ area, shut, onToggle }) {
   return (
-    <View style={styles.areaLabel}>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: !shut }}
+      accessibilityLabel={`${area.name}, ${shut ? "show" : "hide"} its projects`} onPress={onToggle} hitSlop={6}
+      style={({ pressed }) => [styles.areaLabel, pressed && styles.pressed]}>
       <View style={styles.areaDotBox}><View style={[styles.areaDot, { backgroundColor: area.color ?? COLOR.faint }]} /></View>
       <Text numberOfLines={1} style={[LABEL_TEXT, styles.flex]}>{area.name}</Text>
       {area.projects.length > 0 && <Text style={LABEL_TEXT}>{area.projects.length}</Text>}
-    </View>
+      <View style={[styles.fold, !shut && styles.foldOpen]}><Icon d={ICON.chevron} size={14} color={COLOR.dim} /></View>
+    </Pressable>
   );
+}
+
+/** The areas folded away on Projects, kept on the phone. */
+const SHUT_KEY = "pacedmind.projects.shut";
+
+function useShut() {
+  const [shut, setShut] = useState(() => new Set());
+  useEffect(() => {
+    SecureStore.getItemAsync(SHUT_KEY).then((saved) => {
+      const ids = saved ? JSON.parse(saved) : [];
+      if (Array.isArray(ids)) setShut(new Set(ids.filter((id) => typeof id === "string")));
+    }).catch(() => {});
+  }, []);
+  const toggle = useCallback((id) => {
+    haptic.select();
+    animateLayout();
+    setShut((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      SecureStore.setItemAsync(SHUT_KEY, JSON.stringify([...next])).catch(() => {});
+      return next;
+    });
+  }, []);
+  return [shut, toggle];
 }
 
 /**
@@ -87,14 +116,13 @@ function ProjectRow({ p, today, last, onPress }) {
  * how far along, when it lands) and its to-dos when it has open ones. A project opens as the phone's own page; an
  * area's to-dos open in the planner.
  */
-export function ProjectsScreen({ origin, api, url, title = "Projects", onOpen, onOpenWeb, onClose, onSignedOut, active = true, reload = 0 }) {
+export function ProjectsScreen({ origin, api, url, title = "Projects", onOpen, onClose, onSignedOut, active = true, reload = 0 }) {
+  const [shut, toggleShut] = useShut();
   const load = useCallback(() => api.projects(), [api]);
   const page = usePageData({ origin, name: "projects", load, onSignedOut, reload });
   const refreshControl = usePull(page.refresh);
   const now = useNow(active);
   const today = dayOf(now);
-  const web = onOpenWeb ?? ((path, name) => onOpen(path, name));
-
   return (
     <PageFrame page={page} origin={origin} url={url} title={title} onClose={onClose} active={active} reload={reload}>
       {() => {
@@ -118,13 +146,13 @@ export function ProjectsScreen({ origin, api, url, title = "Projects", onOpen, o
             {!data && !error ? <View style={styles.loading}><SkeletonRows rows={6} /></View> : null}
             {areas.map((a) => (
               <View key={a.id}>
-                <AreaLabel area={a} />
-                <Group>
+                <AreaLabel area={a} shut={shut.has(a.id)} onToggle={() => toggleShut(a.id)} />
+                {shut.has(a.id) ? <View style={styles.shutGap} /> : <Group>
                   {a.projects.map((p, i) => <ProjectRow key={p.id} p={p} today={today} last={i === a.projects.length - 1 && !a.todos}
                     onPress={() => onOpen(p.href, p.name)} />)}
                   {a.todos > 0 && <Row last label={`${a.name} to-dos`} title="To-dos" meta={`${a.todos} open`} chevron
-                    start={<Icon d={ICON.list} size={18} color={COLOR.mut2} />} onPress={() => web(a.todosHref, `${a.name} to-dos`)} />}
-                </Group>
+                    start={<Icon d={ICON.list} size={18} color={COLOR.mut2} />} onPress={() => onOpen(a.todosHref, `${a.name} to-dos`)} />}
+                </Group>}
               </View>
             ))}
             {data && !areas.length
@@ -337,7 +365,7 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
   const refreshControl = usePull(page.refresh);
   const now = useNow(active);
   const today = dayOf(now);
-  const { note } = useSheet();
+  const { note, ask } = useSheet();
   const web = onOpenWeb ?? ((path, label) => onOpen(path, label));
   const { setData } = page;
 
@@ -357,6 +385,30 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
         haptic.warning();
         note(`Couldn't change the task. ${e.message}`);
       }
+    }
+  }
+
+  /** The project's menu: put it aside (Settings → Hidden areas and projects brings it back), or its planner page. */
+  function menu(p) {
+    haptic.hold();
+    ask({
+      title: p.name,
+      actions: [
+        { text: "Hide project", destructive: true, onPress: () => hide(p) },
+        { text: "Open in the planner", onPress: () => web(p.href ?? url.slice(origin.length), p.name) },
+      ],
+    });
+  }
+
+  async function hide(p) {
+    try {
+      await api.hide("project", p.id, true);
+      haptic.success();
+      note(`${p.name} is hidden. Settings → Hidden areas and projects brings it back.`);
+      onClose?.();
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut?.();
+      else note(e.status === 404 || e.status === 405 ? "Hiding a project comes with the next PacedMind update." : `Couldn't hide it. ${e.message}`);
     }
   }
 
@@ -386,8 +438,8 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
         return (
           <ScrollView contentContainerStyle={styles.scroll} refreshControl={refreshControl}>
             {/* Its name in full, wrapping as long as it is, and its area under it. */}
-            <PageHead onBack={onClose}
-              right={<RoundButton icon={ICON.external} label="Open in the planner" onPress={() => web(p?.href ?? url.slice(origin.length), p?.name ?? title)} />}>
+            <PageHead onBack={onClose} backLabel="Close the project"
+              right={p ? <RoundButton icon={ICON.more} label="More" onPress={() => menu(p)} /> : null}>
               <Text accessibilityRole="header" style={TITLE}>{p?.name ?? title}</Text>
               {p?.area ? <View style={styles.areaLine}>
                 <Dot color={p.area.color} />
@@ -428,6 +480,11 @@ const styles = StyleSheet.create({
   // The area's dot in the column of its projects' dots, its name over theirs.
   areaLabel: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: LABEL_GAP },
   areaDotBox: { width: 22, alignItems: "center" },
+  // Folded: the chevron points along the line; open, down at the projects.
+  fold: { width: 22, alignItems: "center" },
+  foldOpen: { transform: [{ rotate: "90deg" }] },
+  shutGap: { height: 18 },
+  pressed: { opacity: 0.6 },
   areaDot: { width: 7, height: 7, borderRadius: 4 },
   // A project's row: its dot in the column where a row's start sits, its name, Track and counts beside it.
   project: { flexDirection: "row", gap: 14 },

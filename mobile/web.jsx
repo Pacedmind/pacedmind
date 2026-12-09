@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, BackHandler, Dimensions, Easing, Platform, Share, StyleSheet, Text, View } from "react-native";
-import Reanimated, { measure, useAnimatedKeyboard, useAnimatedRef, useAnimatedStyle } from "react-native-reanimated";
+import Reanimated, { KeyboardState, makeMutable, measure, useAnimatedKeyboard, useAnimatedRef, useAnimatedStyle } from "react-native-reanimated";
 import { WebView } from "react-native-webview";
 import { COLOR, EDGE, ICON, SURFACE, Skeleton, SkeletonRows, useReducedMotion } from "./theme";
 import { Button, RoundButton } from "./ui";
 import { navigationDecision, shareableUrl } from "./navigation.cjs";
 import { useOpenOutside, useSheet } from "./sheet";
 
+// How tall the keyboard was when it last stood open, for every view: the next opening resizes to it at once.
+const keyboardFull = makeMutable(0);
+
 /**
- * Lifts a view's content over the keyboard, frame by frame as the keyboard moves: the view takes as padding under it
- * as much of itself as the keyboard covers, so a web page in it (Execute's composer, a form's last field) rises with
- * the keys instead of staying behind them. Drawn edge to edge, Android no longer shrinks the window for the keyboard.
+ * Lifts a view's content over the keyboard: the view takes as padding under it as much of itself as the keyboard
+ * covers, so a web page in it (Execute's composer, a form's last field) sits above the keys instead of behind them.
+ * Drawn edge to edge, Android no longer shrinks the window for the keyboard. A web view resized on every frame of the
+ * keyboard's slide lags behind it, so the view is resized once, to the keyboard's height when it last stood open, as
+ * the keyboard starts to open, and once as it starts to close; only the first opening follows it frame by frame.
  * Give `ref` and `style` to a Reanimated.View.
  */
 export function useKeyboardLift() {
@@ -18,11 +23,15 @@ export function useKeyboardLift() {
   const keyboard = useAnimatedKeyboard({ isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
   const screen = Dimensions.get("screen").height;
   const style = useAnimatedStyle(() => {
-    const height = keyboard.height.value;
+    const state = keyboard.state.value;
+    const now = keyboard.height.value;
+    if (state === KeyboardState.OPEN && now > 0) keyboardFull.value = now;
+    const closing = state === KeyboardState.CLOSING || state === KeyboardState.CLOSED;
+    const height = closing ? 0 : state === KeyboardState.OPENING && keyboardFull.value > 0 ? keyboardFull.value : now;
     if (height <= 0) return { paddingBottom: 0 };
     const box = measure(ref);
     const below = box ? Math.max(0, screen - (box.pageY + box.height)) : 0;
-    return { paddingBottom: Math.max(0, height - below) };
+    return { paddingBottom: Math.round(Math.max(0, height - below)) };
   });
   return { ref, style };
 }

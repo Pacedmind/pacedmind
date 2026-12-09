@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { AGENT, COLOR, DOT_ICON, ICON, INSET, Icon, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
-import { DotButton } from "./ui";
+import { COLOR, ICON, INSET, Icon, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
+import { ActionBar, ActionPill } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 
 /** How far a card goes before letting go of it acts (theme's SWIPE_FAR), and how fast a flick may be instead. */
@@ -194,14 +194,7 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
                   <Text numberOfLines={1} style={[styles.why, reason.danger && styles.danger]}>{reason.text}</Text>
                   <Text style={styles.count}>{Math.min(total, done + 1 + i)} of {total}</Text>
                 </View>
-                <Text numberOfLines={3} style={styles.title}>{t.title}</Text>
-                <View style={styles.foot}>
-                  {t.project ? <View style={styles.project}>
-                    <View style={[styles.dot, { backgroundColor: t.color ?? COLOR.faint }]} />
-                    <Text numberOfLines={1} style={styles.footText}>{t.project}</Text>
-                  </View> : <View style={styles.project} />}
-                  <Text style={styles.footText}>{t.doer === "human" ? "Yours" : AGENT[t.doer]}</Text>
-                </View>
+                <Text numberOfLines={4} style={styles.title}>{t.title}</Text>
               </Pressable>
               {!first && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dark, { opacity: at(DARKER) }]} />}
             </Animated.View>
@@ -209,11 +202,11 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
           );
         })}
       </View>
-      <View style={styles.buttons}>
-        <DotButton rows={DOT_ICON.later} icon={ICON.later} caption="Tomorrow" direction="left" fill={COLOR.mut} drag={drag} onPress={() => fling("left")} />
-        <DotButton rows={DOT_ICON.play} icon={ICON.play} caption="Execute" primary direction="up" drag={drag} onPress={() => fling("up")} />
-        <DotButton rows={DOT_ICON.check} icon={ICON.check} caption="Done" direction="right" fill={COLOR.strong} drag={drag} onPress={() => fling("right")} />
-      </View>
+      <ActionBar style={styles.buttons}>
+        <ActionPill icon={ICON.later} caption="Tomorrow" direction="left" drag={drag} onPress={() => fling("left")} />
+        <ActionPill icon={ICON.play} caption="Execute" primary direction="up" drag={drag} onPress={() => fling("up")} />
+        <ActionPill icon={ICON.check} caption="Done" direction="right" drag={drag} onPress={() => fling("right")} />
+      </ActionBar>
     </View>
   );
 }
@@ -228,15 +221,11 @@ const styles = StyleSheet.create({
   count: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
   danger: { color: COLOR.danger },
   title: { color: COLOR.strong, fontSize: 24, lineHeight: 30, fontWeight: "300", letterSpacing: -0.4, marginTop: 12, flex: 1 },
-  foot: { flexDirection: "row", alignItems: "center", gap: 12 },
-  project: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  footText: { color: COLOR.dim, fontSize: TYPE.meta },
   mark: { position: "absolute", top: 0, bottom: 0, justifyContent: "center" },
   markRight: { right: INSET },
   markLeft: { left: INSET },
   markUp: { left: 0, right: 0, top: undefined, bottom: 14, alignItems: "center" },
-  buttons: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26 },
+  buttons: { marginTop: 22 },
   dark: { backgroundColor: "#000", borderRadius: SURFACE.borderRadius },
   pressed: { opacity: 0.55 },
 });

@@ -67,6 +67,10 @@ export function createApi(origin) {
     sessions: () => call("/api/mobile/list?which=sessions"),
     projects: () => call("/api/mobile/list?which=projects"),
     project: (id) => call(`/api/mobile/list?which=project&id=${encodeURIComponent(id)}`),
+    // An area's open to-dos (its tasks in no project).
+    todos: (id) => call(`/api/mobile/list?which=todos&id=${encodeURIComponent(id)}`),
+    // Puts a project or an area aside (hidden true), or back.
+    hide: (kind, id, hidden) => call("/api/mobile/hide", { method: "POST", body: { kind, id, hidden } }),
     answer: (id, answer, code) => call("/api/mobile/answer", { method: "POST", body: { id, answer, ...(code ? { code } : {}) } }),
     computers: () => call("/api/mobile/computers"),
     askToPair: (body) => call("/api/mobile/pair", { method: "POST", body }),

@@ -38,7 +38,8 @@ const NATIVE = {
   "/inbox": "inbox", "/upcoming": "upcoming", "/calendar": "calendar", "/timeline": "timeline", "/sessions": "sessions", "/projects": "projects",
 };
 const PROJECT_PATH = /^\/project\/([^/?#]+)$/;
-const nativeKind = (path) => NATIVE[path] ?? (PROJECT_PATH.test(path) ? "project" : "web");
+const TODOS_PATH = /^\/area\/([^/?#]+)\/todos$/;
+const nativeKind = (path) => NATIVE[path] ?? (PROJECT_PATH.test(path) ? "project" : TODOS_PATH.test(path) ? "todos" : "web");
 /** How far the page underneath moves back while another slides over it, as a share of the width. */
 const BEHIND = 0.28;
 
@@ -315,6 +316,12 @@ function Companion() {
     if (kind === "project") {
       return <ProjectScreen key={path} id={decodeURIComponent(PROJECT_PATH.exec(path)[1])} {...common} url={url} title={title} onOpenWeb={openWeb} />;
     }
+    if (kind === "todos") {
+      const id = decodeURIComponent(TODOS_PATH.exec(path)[1]);
+      return <OrWeb kind={kind} url={url} title={title} origin={origin} onClose={onClose} active={active} reload={reload}>
+        {(onMissing) => <ListScreen key={path} which="todos" name={`todos-${id}`} load={() => api.todos(id)} title={title} {...common} onMissing={onMissing} />}
+      </OrWeb>;
+    }
     if (kind !== "web") return <ListScreen which={kind} title={title} {...common} />;
     return <WebPage key={key} origin={origin} url={url} title={title} onClose={onClose} active={active} />;
   };
@@ -340,7 +347,7 @@ function Companion() {
               const kind = nativeKind(p.path);
               return (
                 <Animated.View key={p.id} style={[shown(p.id), kind === "web" && styles.aboveTabs]}>
-                  {screen(kind, { title: p.label, url: `${origin}${p.path}`, key: reloads[p.id] ?? 0, reload: reloads[p.id] ?? 0, active: tab === p.id && !page })}
+                  {screen(kind, { title: p.label, path: p.path, url: `${origin}${p.path}`, key: reloads[p.id] ?? 0, reload: reloads[p.id] ?? 0, active: tab === p.id && !page })}
                 </Animated.View>
               );
             })}
