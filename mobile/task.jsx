@@ -285,7 +285,7 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
         </Group>}
 
         <Group label="Details">
-          {facts.map((f, i) => <Fact key={f.key} last={i === facts.length - 1} {...f} />)}
+          {facts.map(({ key, ...fact }, i) => <Fact key={key} last={i === facts.length - 1} {...fact} />)}
         </Group>
 
         {subtasks.length > 0 && <Group label="Steps" count={`${stepsDone} of ${subtasks.length}`}>
