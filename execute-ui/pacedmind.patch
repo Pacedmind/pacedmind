@@ -5645,10 +5645,10 @@ index 0000000000..89dfeaefd6
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..1103e09c6a
+index 0000000000..1708c94425
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,1107 @@
+@@ -0,0 +1,1171 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
@@ -5691,9 +5691,11 @@ index 0000000000..1103e09c6a
 +  ChevronRightIcon,
 +  EllipsisIcon,
 +  FolderIcon,
++  HourglassIcon,
 +  PinIcon,
 +  PlusIcon,
 +} from "lucide-react";
++import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 +import {
 +  type KeyboardEvent,
 +  type MouseEvent,
@@ -5727,6 +5729,7 @@ index 0000000000..1103e09c6a
 +import { ProjectFavicon } from "../ProjectFavicon";
 +import { filterSidebarV2VisibleThreads } from "../Sidebar.logic";
 +import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
++import { Spinner } from "../ui/spinner";
 +import { SidebarChromeFooter, SidebarChromeHeader } from "./SidebarChrome";
 +import { SidebarThreadHeader } from "./SidebarThreadHeader";
 +import { usePendingPairing } from "./PacedMindAddComputer";
@@ -5744,7 +5747,10 @@ index 0000000000..1103e09c6a
 +import { isElectron } from "../../env";
 +import { isPacedMindPhone } from "../../pacedmind";
 +import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR, takeTypedKeys } from "../chat/composerFocusRedirect";
++import {
++  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
++  takeTypedKeys,
++} from "../chat/composerFocusRedirect";
 +import { isEditableFocused } from "../../lib/editableFocus";
 +import { isPreviewFocused } from "../../lib/previewFocus";
 +import { isTerminalFocused } from "../../lib/terminalFocus";
@@ -5813,28 +5819,65 @@ index 0000000000..1103e09c6a
 +  home?: EnvironmentProject | null;
 +}
 +
-+/** Whether a thread is working now. */
-+function working(thread: EnvironmentThreadShell): boolean {
++/**
++ * What a thread is doing, in the order T3's own status pill reads it: it waits for you (an approval, an answer, a
++ * guest's message), works (or starts), or waits for another thread or background work it started. Null when it rests.
++ */
++type ThreadState = { kind: "you" | "working" | "waits"; label: string } | null;
++
++function threadState(thread: EnvironmentThreadShell): ThreadState {
++  if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
++    return { kind: "you", label: "Waiting for your approval" };
++  }
++  if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
++    return { kind: "you", label: "Waiting for your answer" };
++  }
++  if ((thread.pendingGuestMessageCount ?? 0) > 0) {
++    return { kind: "you", label: "A guest's message waits for you" };
++  }
 +  const status = thread.runtime?.status;
-+  return (
-+    status === "running" || status === "starting" || status === "preparing" || status === "queued"
-+  );
++  const blocked = thread.blockedOnThreadWait === true;
++  if ((status === "running" && !blocked) || status === "waiting") {
++    return { kind: "working", label: "Working" };
++  }
++  if (status === "preparing" || status === "starting" || status === "queued") {
++    return { kind: "working", label: "Starting" };
++  }
++  if (status === "running" && blocked)
++    return { kind: "waits", label: "Waiting for another thread" };
++  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks)) {
++    return { kind: "waits", label: "Waiting for background work" };
++  }
++  return null;
 +}
 +
-+/** What a thread waits for, as a dot: you (an approval or a question), or itself (running). */
-+function ThreadDot({ thread }: { thread: EnvironmentThreadShell }) {
-+  if (thread.hasPendingApprovals || thread.hasPendingUserInput) {
-+    return <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Waiting for you" />;
++/**
++ * A thread's state at its row's right edge, all in one column: a spinner while it works, the accent's dot (PacedMind's
++ * mark for what waits for you) when it needs you, an hourglass while it waits for other work. Nothing while it rests.
++ * The row's own text says the state for screen readers.
++ */
++function ThreadStateMark({ state }: { state: NonNullable<ThreadState> }) {
++  if (state.kind === "you") {
++    return <span className="size-2 rounded-full bg-primary ring-[3px] ring-primary/20" />;
 +  }
-+  if (working(thread)) {
++  if (state.kind === "working") {
 +    return (
-+      <span
-+        className="size-1.5 shrink-0 animate-pulse rounded-full bg-muted-foreground"
-+        title="Working"
++      <Spinner
++        role="presentation"
++        aria-label={undefined}
++        className={cn(
++          "size-3 text-sidebar-muted-foreground",
++          isPacedMindPhone && "size-3.5",
++          state.label === "Starting" && "opacity-60",
++        )}
 +      />
 +    );
 +  }
-+  return null;
++  return (
++    <HourglassIcon
++      className={cn("size-3 text-sidebar-muted-foreground", isPacedMindPhone && "size-3.5")}
++    />
++  );
 +}
 +
 +/** A thread's sub-threads in the list: how many, whether they show under it, and the switch. */
@@ -5845,7 +5888,7 @@ index 0000000000..1103e09c6a
 +}
 +
 +/**
-+ * The sub-thread count at the end of a row, in the "…" button's place. The row reserves its width with an invisible
++ * The sub-thread count near the end of a row, before the state's column. The row reserves its width with an invisible
 + * copy, so the title's ellipsis keeps its gap from the number whatever its digits.
 + */
 +const KIDS_COUNT =
@@ -5885,8 +5928,18 @@ index 0000000000..1103e09c6a
 +  onMenu: (at: { x: number; y: number }) => void;
 +  onRenamed: (title: string | null) => void;
 +}) {
-+  const { thread, threadKey, remote, active, selected, kids, renaming, onClick, onMenu, onRenamed } =
-+    props;
++  const {
++    thread,
++    threadKey,
++    remote,
++    active,
++    selected,
++    kids,
++    renaming,
++    onClick,
++    onMenu,
++    onRenamed,
++  } = props;
 +  const done = useRef(false);
 +  if (renaming !== null) {
 +    const finish = (title: string | null) => {
@@ -5921,25 +5974,11 @@ index 0000000000..1103e09c6a
 +    onMenu({ x: rect.left, y: rect.bottom + 4 });
 +  };
 +  const kidsLabel = kids ? `${kids.count} sub-thread${kids.count === 1 ? "" : "s"}` : "";
-+  const more = (
-+    <button
-+      type="button"
-+      data-thread-more=""
-+      aria-label={`More for ${thread.title || "this thread"}`}
-+      title="More"
-+      onClick={openMenuHere}
-+      className={cn(
-+        "flex items-center justify-center rounded text-sidebar-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none",
-+        // Over a count of any width it keeps the place it has in a row without sub-threads.
-+        kids ? "absolute inset-y-0 right-0 w-5" : "absolute top-[5px] right-1 size-5",
-+      )}
-+    >
-+      <EllipsisIcon className="size-3.5" />
-+    </button>
-+  );
++  const state = threadState(thread);
 +  return (
-+    // A thread with sub-threads ends with its chevron and their count, at the row's right edge. On hover (or with "…"
-+    // focused) the count fades into "…", in the same place, while the chevron stays: it always opens and closes them.
++    // Every row ends with the same column: the thread's state (ThreadStateMark), which on hover (or with "…" focused)
++    // fades into "…". A thread with sub-threads has its chevron and their count just before it; the chevron always
++    // opens and closes them.
 +    <div
 +      className="group/thread relative"
 +      onContextMenu={(event) => {
@@ -5955,6 +5994,7 @@ index 0000000000..1103e09c6a
 +        onClick={onClick}
 +        title={[
 +          thread.title,
++          state?.label,
 +          askedOverMcp(thread) ? ASKED_OVER_MCP : null,
 +          remote ? `Runs on ${remote.label}` : null,
 +        ]
@@ -5962,9 +6002,8 @@ index 0000000000..1103e09c6a
 +          .join("\n")}
 +        className={cn(
 +          // The whole row lights up, also over its chevron and "…". Shift-click chooses rows, so it selects no text.
-+          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/80 select-none outline-none group-hover/thread:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
++          "flex h-[30px] w-full items-center gap-2 rounded-md px-2 pr-7 text-left text-[13px] text-sidebar-foreground/80 select-none outline-none group-hover/thread:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
 +          isPacedMindPhone && "h-11 gap-2.5 text-[15px]",
-+          kids ? "pr-1" : "pr-7",
 +          active && "bg-sidebar-row-active text-sidebar-foreground",
 +          // Chosen: the accent, which in PacedMind marks selection.
 +          selected &&
@@ -5982,6 +6021,7 @@ index 0000000000..1103e09c6a
 +        ) : null}
 +        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
 +        {selected ? <span className="sr-only">, selected</span> : null}
++        {state ? <span className="sr-only">, {state.label}</span> : null}
 +        {askedOverMcp(thread) ? (
 +          <BotIcon
 +            role="img"
@@ -5997,19 +6037,19 @@ index 0000000000..1103e09c6a
 +            className="size-3.5 shrink-0 text-sidebar-muted-foreground"
 +          />
 +        ) : null}
-+        <ThreadDot thread={thread} />
 +        {kids ? (
 +          // Keeps the title clear of the chevron and the count, however many digits it has.
 +          <span aria-hidden="true" className="invisible flex shrink-0 items-center">
-+            <span className="w-5" />
-+            <span className={KIDS_COUNT}>{kids.count}</span>
++            <span className={isPacedMindPhone ? "w-8" : "w-5"} />
++            <span className={cn(KIDS_COUNT, isPacedMindPhone && "text-[13px]")}>{kids.count}</span>
 +          </span>
 +        ) : null}
 +      </button>
 +      {kids ? (
 +        <div
 +          className={cn(
-+            "absolute top-[5px] right-1 flex items-center",
++            // Only the chevron takes clicks: the count's are the row's.
++            "pointer-events-none absolute top-[5px] right-6 flex items-center",
 +            isPacedMindPhone && "top-0 h-11",
 +          )}
 +        >
@@ -6020,7 +6060,7 @@ index 0000000000..1103e09c6a
 +            title={kidsLabel}
 +            onClick={kids.toggle}
 +            className={cn(
-+              "flex h-5 w-5 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++              "pointer-events-auto flex h-5 w-5 items-center justify-center rounded text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
 +              isPacedMindPhone && "h-11 w-8",
 +            )}
 +          >
@@ -6030,24 +6070,39 @@ index 0000000000..1103e09c6a
 +              <ChevronRightIcon className={isPacedMindPhone ? "size-4" : "size-3"} />
 +            )}
 +          </button>
-+          <span className="relative">
-+            <span
-+              aria-hidden="true"
-+              title={kidsLabel}
-+              className={cn(
-+                KIDS_COUNT,
-+                isPacedMindPhone && "text-[13px]",
-+                "text-sidebar-muted-foreground transition-opacity duration-150 group-hover/thread:opacity-0 group-has-[[data-thread-more]:focus-visible]/thread:opacity-0 motion-reduce:transition-none",
-+              )}
-+            >
-+              {kids.count}
-+            </span>
-+            {more}
++          <span
++            aria-hidden="true"
++            title={kidsLabel}
++            className={cn(
++              KIDS_COUNT,
++              isPacedMindPhone && "text-[13px]",
++              "text-sidebar-muted-foreground",
++            )}
++          >
++            {kids.count}
 +          </span>
 +        </div>
-+      ) : (
-+        more
-+      )}
++      ) : null}
++      <div className={cn("absolute top-[5px] right-1 size-5", isPacedMindPhone && "top-0 h-11")}>
++        {state ? (
++          <span
++            aria-hidden="true"
++            className="pointer-events-none flex size-full items-center justify-center transition-opacity duration-150 group-hover/thread:opacity-0 group-has-[[data-thread-more]:focus-visible]/thread:opacity-0 motion-reduce:transition-none"
++          >
++            <ThreadStateMark state={state} />
++          </span>
++        ) : null}
++        <button
++          type="button"
++          data-thread-more=""
++          aria-label={`More for ${thread.title || "this thread"}`}
++          title="More"
++          onClick={openMenuHere}
++          className="absolute inset-0 flex items-center justify-center rounded text-sidebar-muted-foreground opacity-0 transition-opacity duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover/thread:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
++        >
++          <EllipsisIcon className="size-3.5" />
++        </button>
++      </div>
 +    </div>
 +  );
 +}
@@ -6311,11 +6366,7 @@ index 0000000000..1103e09c6a
 +      const kids = childrenOf.get(key) ?? [];
 +      const kidKeys = kids.map(threadKeyOf);
 +      const open =
-+        kidsOpen[key] ??
-+        kids.some(
-+          (k, i) =>
-+            working(k) || k.hasPendingApprovals || k.hasPendingUserInput || kidKeys[i] === activeKey,
-+        );
++        kidsOpen[key] ?? kids.some((k, i) => threadState(k) !== null || kidKeys[i] === activeKey);
 +      const kidsProp: Kids | undefined = kids.length
 +        ? {
 +            count: kids.length,
@@ -6356,7 +6407,11 @@ index 0000000000..1103e09c6a
 +  const bulk = useThreadBulkActions();
 +  const listRef = useRef<HTMLDivElement>(null);
 +
-+  const onRowClick = (event: MouseEvent<HTMLButtonElement>, thread: EnvironmentThreadShell, key: string) => {
++  const onRowClick = (
++    event: MouseEvent<HTMLButtonElement>,
++    thread: EnvironmentThreadShell,
++    key: string,
++  ) => {
 +    const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
 +    if (mod) {
 +      event.preventDefault();
@@ -6439,7 +6494,10 @@ index 0000000000..1103e09c6a
 +    if (isMobile ? !openMobile : !sidebarOpen) return null;
 +    if (isEditableFocused(event.target) || isTerminalFocused() || isPreviewFocused()) return null;
 +    if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return null;
-+    if (event.target instanceof Element && event.target.closest('[role="menu"],[role="dialog"],[role="alertdialog"]')) {
++    if (
++      event.target instanceof Element &&
++      event.target.closest('[role="menu"],[role="dialog"],[role="alertdialog"]')
++    ) {
 +      return null;
 +    }
 +    const focused =
@@ -6472,7 +6530,13 @@ index 0000000000..1103e09c6a
 +          anchorThreadKey: orderedKeys[0] ?? null,
 +        });
 +    }
-+    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && focusedKey && !mod && !otherMod && !event.altKey) {
++    if (
++      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
++      focusedKey &&
++      !mod &&
++      !otherMod &&
++      !event.altKey
++    ) {
 +      const at = orderedKeys.indexOf(focusedKey);
 +      const next = orderedKeys[at + (event.key === "ArrowDown" ? 1 : -1)];
 +      if (at < 0 || !next) return () => {};
