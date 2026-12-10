@@ -36,7 +36,7 @@ export function ConnectTailscale({ onConnecting }) {
     }
     ask({
       title: "Connect Tailscale",
-      message: "On iPhone, create a shortcut named ?Connect Tailscale? with the Tailscale Connect action. You can also connect directly in the Tailscale app.",
+      message: "On iPhone, create a shortcut named Connect Tailscale with the Tailscale Connect action. You can also connect directly in the Tailscale app.",
       actions: [
         { text: "Run shortcut", primary: true, onPress: () => open(SHORTCUT) },
         { text: "Open Shortcuts", onPress: () => open("shortcuts://") },

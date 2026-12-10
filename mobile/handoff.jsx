@@ -28,7 +28,7 @@ const Context = createContext(null);
  * hard it thinks. `choose(task)` slides up the Execute sheet with what PacedMind would pick (the task's computer and
  * model settings, else your last choice), and resolves with the choice, or null when you cancel. `start(task, choice)`
  * then sends it (POST /api/mobile/tasks/:id/start, mobileStart), asking for a current two-factor code when that
- * computer wants one, and resolves true once it went. Home's cards fly off between the two, so Execute feels instant.
+ * computer wants one, and resolves with the accepted request. Home's cards fly off between the two, so Execute feels instant.
  */
 export function useExecute(onSignedOut) {
   const { choose, start } = useContext(Context);
@@ -193,7 +193,7 @@ export function ExecuteProvider({ api, children }) {
       : signedOut ? SIGN_IN[pick.agent] + " on " + computer.name + " before starting."
         : !tools?.has ? "No usable agent on this computer."
           : [!computer.starts && "Approval on computer", computer.code && "Two-factor code",
-            !computer.online && "Offline, waits up to 10 min"].filter(Boolean).join(" ? ");
+            !computer.online && "Offline, waits up to 10 min"].filter(Boolean).join(" \u00b7 ");
   // The agent's own "default" entry is the sheet's Default; the rest after the first few wait behind "more".
   const listed = (models.length ? models : pick?.model ? [{ id: pick.model, name: pick.model, efforts: [] }] : []).filter((m) => m.id !== "default");
   const shownModels = allModels || listed.length <= FIRST_MODELS + 1 ? listed
@@ -247,7 +247,7 @@ export function ExecuteProvider({ api, children }) {
                 {options.computers.map((c, i) => <Row key={c.id} title={c.name}
                   meta={!c.takes ? "Remote starts off" : c.online ? undefined : "Offline"}
                   end={c.id === pick.deviceId ? <Icon d={ICON.check} size={16} color={COLOR.accent} /> : null}
-                  last={i === options.computers.length - 1} muted={!c.takes} label={c.name}
+                  last={i === options.computers.length - 1} label={c.name}
                   onPress={c.takes ? () => {
                     change({ deviceId: c.id, executeAccountId: last.current?.accounts?.[c.id]?.[pick.agent] ?? null });
                     setEditing(null);
@@ -287,9 +287,9 @@ export function ExecuteProvider({ api, children }) {
               </View> : <View style={styles.summary}>
                 <RunRow icon={ICON.computer} label="Computer" value={computer.name}
                   onPress={options.computers.length > 1 ? () => edit("computer") : undefined} />
-                <RunRow icon={ICON.user} label="Agent and account" value={[AGENT[pick.agent], account?.name].filter(Boolean).join(" ? ")}
+                <RunRow icon={ICON.user} label="Agent" value={AGENT[pick.agent]} detail={account?.name}
                   onPress={() => edit("agent")} />
-                <RunRow icon={ICON.spark} label="Model" value={[model?.name ?? pick.model ?? "Default", pick.effort && thinking(pick.effort)].filter(Boolean).join(" ? ")}
+                <RunRow icon={ICON.spark} label="Model" value={model?.name ?? pick.model ?? "Default"} detail={pick.effort && thinking(pick.effort)}
                   onPress={() => edit("model")} last />
               </View>}
             </ScrollView>
@@ -307,9 +307,13 @@ export function ExecuteProvider({ api, children }) {
   );
 }
 
-function RunRow({ icon, label, value, onPress, last }) {
-  return <Row start={<Icon d={icon} size={17} color={COLOR.mut2} />} title={label} end={value}
-    chevron={!!onPress} onPress={onPress} label={[label, value].filter(Boolean).join(", ")} last={last} />;
+function RunRow({ icon, label, value, detail, onPress, last }) {
+  const end = detail ? <View style={styles.selection}>
+    <Text numberOfLines={1} style={styles.selectionName}>{value}</Text>
+    <Text numberOfLines={1} style={styles.selectionDetail}>{detail}</Text>
+  </View> : value;
+  return <Row start={<Icon d={icon} size={17} color={COLOR.mut2} />} title={label} end={end}
+    chevron={!!onPress} onPress={onPress} label={[label, value, detail].filter(Boolean).join(", ")} last={last} />;
 }
 
 /** One of the sheet's choices: its name, small and grey, over its pills. */
@@ -326,6 +330,9 @@ const styles = StyleSheet.create({
   modal: { flex: 1, justifyContent: "flex-end", backgroundColor: SCRIM },
   body: { flexGrow: 0, flexShrink: 1 },
   summary: { backgroundColor: COLOR.raised, borderColor: COLOR.line2, borderWidth: 1, borderRadius: 16, overflow: "hidden", marginTop: 16 },
+  selection: { alignItems: "flex-end", flexShrink: 1, maxWidth: "55%" },
+  selectionName: { color: COLOR.fg2, fontSize: 14 },
+  selectionDetail: { color: COLOR.mut2, fontSize: 12 },
   options: { paddingTop: 16, gap: 16 },
   part: { gap: 4 },
   skeleton: { paddingTop: 18, gap: 8 },
