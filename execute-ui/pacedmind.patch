@@ -5645,20 +5645,21 @@ index 0000000000..89dfeaefd6
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..c9848ccb79
+index 0000000000..1103e09c6a
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,1086 @@
+@@ -0,0 +1,1107 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
 +// unread mark show (NOT_SHOWN_HERE); renaming happens in the row. A thread belongs to the area its T3 project
 +// is linked to (picked when a thread started there, on any machine), else to the area whose folder (its workspace,
 +// PacedMind's own folder for it, or one of its projects' folders) holds the thread's project. A thread's sub-threads
-+// (delegate_task's, its agent's own subagents, tasks a thread on another computer delegated here) fold under it, and a
-+// thread on another computer shows that computer's icon, and one an agent started over MCP (T3's own tools, such as
-+// delegate_task, or PacedMind's start_session) a robot. Several threads can be chosen at once (⌘- or Ctrl-click,
-+// Shift-click, X, ⌘A) and acted on with single keys: A archive, D delete, P pin, R rename (PacedMindSelection.tsx).
++// (conversations of their own: delegate_task's, tasks a thread on another computer delegated here) fold under it; its
++// agent's own subagents stay in the thread, in its side panel. A thread on another computer shows that computer's
++// icon, and one an agent outside Execute asked PacedMind for over MCP (ChatGPT, Claude, Claude Code in a terminal…) a
++// robot. Several threads can be chosen at once (⌘- or Ctrl-click, Shift-click, X, ⌘A) and acted on with single keys:
++// A archive, D delete, P pin, R rename (PacedMindSelection.tsx).
 +// On a phone (the phone app's Execute tab) this list is the page itself: no mode switch, task start or footer, only
 +// the areas with threads, rows a finger's size, and "+" starts a thread in a folder of the area's that this computer's
 +// Execute already has (choosing one needs PacedMind's window).
@@ -5676,6 +5677,7 @@ index 0000000000..c9848ccb79
 +} from "@t3tools/client-runtime/state/runtime";
 +import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 +import {
++  isProviderNativeSubagentThread,
 +  resolveEnvironmentMachineKind,
 +  type EnvironmentId,
 +  type EnvironmentMachineKind,
@@ -5849,6 +5851,16 @@ index 0000000000..c9848ccb79
 +const KIDS_COUNT =
 +  "flex h-5 min-w-5 shrink-0 items-center justify-center px-1 text-[11px] leading-none tabular-nums";
 +
++/**
++ * A thread PacedMind started because an agent outside Execute asked for it over MCP (start_session from ChatGPT,
++ * Claude, a terminal's Claude Code…): launched for you (createdBy "user"), from an MCP request (creationSource "mcp").
++ * Threads T3's own tools start from a conversation (delegate_task, a thread launch) are the agent's (createdBy
++ * "agent"), and PacedMind starts those Execute's agents ask for as "server".
++ */
++const askedOverMcp = (thread: EnvironmentThreadShell): boolean =>
++  thread.source.createdBy === "user" && thread.source.creationSource === "mcp";
++const ASKED_OVER_MCP = "Started by an agent over MCP";
++
 +/** The computer a thread runs on when it isn't this one. */
 +interface Remote {
 +  label: string;
@@ -5943,7 +5955,7 @@ index 0000000000..c9848ccb79
 +        onClick={onClick}
 +        title={[
 +          thread.title,
-+          thread.source.creationSource === "mcp" ? "Started by an agent" : null,
++          askedOverMcp(thread) ? ASKED_OVER_MCP : null,
 +          remote ? `Runs on ${remote.label}` : null,
 +        ]
 +          .filter(Boolean)
@@ -5970,10 +5982,10 @@ index 0000000000..c9848ccb79
 +        ) : null}
 +        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
 +        {selected ? <span className="sr-only">, selected</span> : null}
-+        {thread.source.creationSource === "mcp" ? (
++        {askedOverMcp(thread) ? (
 +          <BotIcon
 +            role="img"
-+            aria-label="Started by an agent"
++            aria-label={ASKED_OVER_MCP}
 +            className="size-3.5 shrink-0 text-sidebar-muted-foreground"
 +          />
 +        ) : null}
@@ -6081,12 +6093,21 @@ index 0000000000..c9848ccb79
 +  const [query, setQuery] = useState("");
 +  const searchInputRef = useRef<HTMLInputElement>(null);
 +
-+  // Sub-threads: those a thread started (delegate_task, or the agent's own subagents) and tasks a thread on another
-+  // computer delegated here, each under the thread it belongs to, newest first.
++  // Sub-threads: conversations a thread started (delegate_task) and tasks a thread on another computer delegated here,
++  // each under the thread it belongs to, newest first. The agent's own subagents (Claude's Agent tool, Codex's) aren't
++  // conversations: they stay in their thread's side panel.
 +  const childrenOf = useMemo(() => {
 +    const out = new Map<string, EnvironmentThreadShell[]>();
 +    for (const thread of threads) {
-+      if (thread.archivedAt !== null || thread.deletedAt !== null || thread.lineage.sideChat)
++      if (
++        thread.archivedAt !== null ||
++        thread.deletedAt !== null ||
++        thread.lineage.sideChat ||
++        isProviderNativeSubagentThread({
++          lineage: thread.lineage,
++          creationSource: thread.source.creationSource,
++        })
++      )
 +        continue;
 +      const parent =
 +        thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId

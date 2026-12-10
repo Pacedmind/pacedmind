@@ -4,6 +4,16 @@
  * Shown next to the session it asked for (Session.requestedBy), so it changes with the agent itself.
  */
 
+/** What the agents in Execute's threads are called, since they reach PacedMind's MCP server with Execute's token. */
+export const EXECUTE_CALLER = "Execute";
+
+/**
+ * Whether a session was asked for by an agent outside Execute (ChatGPT, Claude, a terminal's Claude Code…), which
+ * Execute's thread list marks with a robot; sessions Execute's own agents ask for are part of their conversation.
+ */
+export const askedFromOutside = (requestedBy: string | null | undefined): boolean =>
+  !!requestedBy && requestedBy !== EXECUTE_CALLER;
+
 const KNOWN: [RegExp, string][] = [
   [/^(openai([-_ ]?mcp)?|chat[-_ ]?gpt)\b/i, "ChatGPT"],
   [/^claude[-_ ]?(code|cli)\b/i, "Claude Code"],

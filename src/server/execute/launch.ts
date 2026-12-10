@@ -5,6 +5,7 @@ import * as repo from "@/server/repo";
 import { dataDir } from "@/server/device";
 import { changesPrompt, kickoffPrompt } from "@/server/launcher";
 import { modelCatalogOf, type ModelCatalog, type ModelSelection } from "@/lib/agent-models";
+import { askedFromOutside } from "@/lib/agent-names";
 import { nudgeText } from "@/lib/recovery";
 import { usageLimitsOf, type UsageLimits } from "@/lib/usage-limits";
 import { AGENT_LABEL, MCP_NAME, isLiveSession, type AgentId, type Project, type Session, type Task } from "@/lib/types";
@@ -270,8 +271,9 @@ export async function startTaskThread(session: Session, task: Task, project: Pro
     const threadId = await launchThread({
       key: `session-${session.id}`, projectId, title: `${task.key} · ${task.title}`.slice(0, 120), text: kickoffPrompt(task, session.id),
       modelSelection: chosen.selection, runtimeMode: chosen.runtimeMode,
-      // An agent asked for it: Execute's thread list marks it as an agent's.
-      creationSource: session.requestedBy ? "mcp" : "server",
+      // An agent outside Execute asked for it over MCP: Execute's thread list marks it with a robot. Execute's own
+      // agents' threads are part of their conversation, like the ones T3's own tools start.
+      creationSource: askedFromOutside(session.requestedBy) ? "mcp" : "server",
     });
     writeLinks([
       ...readLinks().filter((l) => l.sessionId !== session.id),

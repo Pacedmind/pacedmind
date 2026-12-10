@@ -4,7 +4,7 @@ import { SERVER_INSTRUCTIONS, registerTools } from "@/server/mcp";
 import { runAs } from "@/server/mcp/principal";
 import { noteClient } from "@/server/signals";
 import { runAsAgent } from "@/server/supabase";
-import { agentDisplayName } from "@/lib/agent-names";
+import { EXECUTE_CALLER, agentDisplayName } from "@/lib/agent-names";
 
 // The tools live in src/server/mcp: planning.ts (areas, projects, tasks), calendar.ts (events, agenda,
 // work hours) and agents.ts (dependencies, sessions and the start_task / finish_task protocol). A new server is
@@ -41,7 +41,7 @@ async function guarded(req: Request): Promise<Response> {
     if (client) await noteClient(who.sessionId, client.name, client.version).catch(() => {});
     return runAs(who, () => handler(req));
   }
-  const name = who.via === "execute" ? "Execute" : agentDisplayName(client?.name) ?? agentDisplayName(req.headers.get("user-agent"));
+  const name = who.via === "execute" ? EXECUTE_CALLER : agentDisplayName(client?.name) ?? agentDisplayName(req.headers.get("user-agent"));
   return runAs(who, () => handler(req), name);
 }
 

@@ -600,7 +600,10 @@ export async function launchThread(input: {
   key: string; projectId: string; title: string; text: string;
   modelSelection: { instanceId: string; model: string; options?: { id: string; value: string | boolean }[] };
   runtimeMode: string;
-  /** "mcp" for a thread one of your agents asked for over MCP (start_session), as T3 marks its own agents' threads. */
+  /**
+   * "mcp" for a thread an agent outside Execute asked for over MCP (start_session from ChatGPT, Claude…): T3 records it
+   * as launched for you (createdBy "user") from MCP, which Execute's thread list marks with a robot.
+   */
   creationSource?: "server" | "mcp";
 }): Promise<string> {
   const client = engine.client;
