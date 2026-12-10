@@ -26,7 +26,7 @@ export function useKeyboardLift(active = true) {
   useEffect(() => {
     on.set(active);
   }, [on, active]);
-  const keyboard = useAnimatedKeyboard({ isStatusBarTranslucentAndroid: true, isNavigationBarTranslucentAndroid: true });
+  const keyboard = useAnimatedKeyboard();
   const screen = Dimensions.get("screen").height;
   const style = useAnimatedStyle(() => {
     const rest = { paddingBottom: 0, transform: [{ translateY: 0 }] };
