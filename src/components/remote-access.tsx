@@ -62,7 +62,7 @@ const PANEL_WIDTH = 320;
 /** Below the button, right-aligned with it. */
 const below = (el: HTMLElement, width: number): Anchor => {
   const r = el.getBoundingClientRect();
-  return { x: r.right - width - 6, y: r.bottom + 4 };
+  return { x: r.right - width - 6, y: r.bottom + 4, from: el };
 };
 
 export function tailscaleStateText(view: TailscaleView | null, tx: ReturnType<typeof useTranslation>): string {

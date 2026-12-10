@@ -96,7 +96,7 @@ function AccountMenu({ email, userId }: { email: string; userId: string | null }
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           // Below the button, right-aligned with it.
-          setAnchor(anchor ? null : { x: r.right - MENU_WIDTH - 6, y: r.bottom + 4 });
+          setAnchor(anchor ? null : { x: r.right - MENU_WIDTH - 6, y: r.bottom + 4, from: e.currentTarget });
         }}>
         {/* Your profile picture (Google's, or one you chose), else your initials. */}
         <PersonMark userId={userId} name={email} email={email} size={24} className="border-line2 text-fg2" />

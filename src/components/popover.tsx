@@ -5,8 +5,11 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { cx } from "./ui";
 
-/** Where to open: next to an element's box, or at a pointer position (context menu). */
-export type Anchor = { x: number; y: number; w?: number; h?: number };
+/**
+ * Where to open: next to an element's box, or at a pointer position (context menu). `from` is the button that
+ * opens and closes it: pressing it doesn't count as outside, so its own click can close what it opened.
+ */
+export type Anchor = { x: number; y: number; w?: number; h?: number; from?: Element };
 
 export const anchorOf = (el: Element): Anchor => {
   const r = el.getBoundingClientRect();
@@ -54,7 +57,10 @@ export function Popover({ anchor, onClose, children, width = 232, className, abo
 
   useEffect(() => {
     // Pointer, not mouse: Safari on a phone sends no mouse events for a tap on something that isn't clickable.
-    const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target instanceof Element && e.target.closest("[data-picker-popup]"))) onClose(); };
+    const onDown = (e: PointerEvent) => {
+      if (anchor.from?.contains(e.target as Node)) return;
+      if (!ref.current?.contains(e.target as Node) && !(e.target instanceof Element && e.target.closest("[data-picker-popup]"))) onClose();
+    };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     const onScroll = (e: Event) => { if (!ref.current?.contains(e.target as Node) && !(e.target instanceof Element && e.target.closest("[data-picker-popup]"))) onClose(); };
     document.addEventListener("pointerdown", onDown);
@@ -67,7 +73,7 @@ export function Popover({ anchor, onClose, children, width = 232, className, abo
       window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [onClose]);
+  }, [onClose, anchor.from]);
 
   return createPortal(
     <div ref={ref} role="menu" style={{ width: pos?.width ?? width, left: pos?.left ?? -9999, top: pos?.top ?? -9999, maxHeight: pos?.maxHeight }}
