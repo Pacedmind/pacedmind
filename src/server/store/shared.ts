@@ -71,6 +71,9 @@ export interface SessionFilter {
 
 export interface LaunchRequestFilter {
   deviceId?: string;
+  kind?: LaunchRequestKind;
+  /** Only requests that have yet to expire at this time (an ISO timestamp). */
+  expiresAfter?: string;
   status?: LaunchRequestStatus[];
   taskId?: number;
   /** Only requests made since then (an ISO timestamp). */
@@ -89,6 +92,7 @@ export interface LaunchRequestInput {
   kind?: LaunchRequestKind;
   surface?: Surface | null;
   targetSessionId?: string | null;
+  executeAccountId?: string | null;
   /** changes: what should change; continue: the message it goes on with (optional). */
   changes?: string | null;
   /** For a desktop app asking for its own agent (via "agent"): that agent's name. The database names approved agents itself. */

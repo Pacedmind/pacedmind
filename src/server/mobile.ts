@@ -15,7 +15,7 @@ import {
 } from "@/lib/types";
 import { parseQuickAdd } from "@/lib/parse";
 import { saveProject } from "./ops";
-import { modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
+import { EXECUTE_ACCOUNT_ID, modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
 
 /**
  * The mobile app's native screens (mobile/): a few small JSON answers instead of the planner's pages. The phone's
@@ -65,9 +65,13 @@ export const timing = (marks: [string, number][]) => marks.map(([name, ms]) => `
 export async function mobileHome(marks: [string, number][] = []) {
   const today = todayStr();
   let at = performance.now();
-  const [tasks, projects, areas, schedule, sessions, state] = await Promise.all([
-    repo.listTasks(), repo.listProjects(), repo.listAreas(), repo.occurrences(today, today),
-    repo.listSessions({ status: ["finished", ...LIVE_STATUSES] }), readAuthState(),
+  // The computer creates the session before settling the request. Read requests first so a handoff can't fall between the two reads.
+  const launches = (async () => {
+    const requests = await repo.listLaunchRequests({ kind: "start", status: ["pending"], expiresAfter: new Date().toISOString() });
+    return { requests, sessions: await repo.listSessions({ status: ["finished", ...LIVE_STATUSES] }) };
+  })();
+  const [tasks, projects, areas, schedule, { requests, sessions }, state] = await Promise.all([
+    repo.listTasks(), repo.listProjects(), repo.listAreas(), repo.occurrences(today, today), launches, readAuthState(),
   ]);
   marks.push(["data", performance.now() - at]);
   at = performance.now();
@@ -88,7 +92,14 @@ export async function mobileHome(marks: [string, number][] = []) {
   const planned = tasks.filter((t) => isOpen(t) && t.plannedDate === today && !overdue.includes(t) && !due.includes(t)).sort(urgency);
   // A task an agent is at (a running session) is out of your cards until it hands back.
   const busy = new Set(live.map((s) => s.taskId));
-  const view = (list: Task[]) => list.map((t) => ({ ...mobileTask(t, byProject, areas), running: busy.has(t.id) }));
+  const pendingStarts = new Map<number, number>();
+  for (const r of requests) {
+    const expires = Date.parse(r.expiresAt);
+    if (!busy.has(r.taskId)) pendingStarts.set(r.taskId, Math.max(expires, pendingStarts.get(r.taskId) ?? 0));
+  }
+  const view = (list: Task[]) => list.map((t) => ({
+    ...mobileTask(t, byProject, areas), running: busy.has(t.id), launchPendingUntil: pendingStarts.get(t.id),
+  }));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const bySession = new Map(sessions.map((s) => [s.id, s]));
   const about = (s: Session) => {
@@ -474,7 +485,7 @@ export async function mobileTomorrow(id: number): Promise<{ ok: true; tomorrow: 
 }
 
 export type MobileStart =
-  | { ok: true; message: string }
+  | { ok: true; message: string; launchPendingUntil: number }
   | { ok: false; error: string; needCode?: boolean; needAgent?: boolean };
 
 /** The models a computer's agent runs with there: Execute's where Execute runs its sessions, else its CLI's. */
@@ -519,7 +530,7 @@ export async function mobileRunOptions(id: number) {
       model: task.modelSettings?.agent === agent ? task.modelSettings.model : null,
       effort: task.modelSettings?.agent === agent ? task.modelSettings.effort : null,
     },
-    computers: computers.map(computerChoice),
+    computers: computers.map((d) => computerChoice(d, task.runIn !== "cloud")),
   };
 }
 
@@ -528,7 +539,7 @@ const byOnline = (a: Device, b: Device) =>
   Number(deviceOnline(b)) - Number(deviceOnline(a)) || Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name);
 
 /** A computer as the phone's sheets offer it: whether it's online and takes sessions from elsewhere, its agents' models. */
-function computerChoice(d: Device) {
+function computerChoice(d: Device, offerAccounts = false) {
   return {
     id: d.id, name: d.name, platform: d.platform, online: deviceOnline(d), takes: d.remoteStart !== "off",
     // Whether it starts at once or asks you there first, and whether it wants a current two-factor code.
@@ -540,7 +551,12 @@ function computerChoice(d: Device) {
         has: !!(tools?.cli || tools?.app || tools?.execute?.available),
         // Its sessions start in Execute there, which has no signed-in account of the agent: one would fail at once.
         signedOut: !!(tools?.execute?.available && tools.execute.signedOut),
-        models: models?.map((m) => ({ id: m.id, name: m.name, efforts: m.efforts })) ?? [],
+        models: models?.map(({ id, name, efforts }) => ({ id, name, efforts })) ?? [],
+        ...(offerAccounts && tools?.execute?.accounts ? {
+          accounts: tools.execute.accounts.map(({ id, name, models }) => ({
+            id, name, models: models.map(({ id, name, efforts }) => ({ id, name, efforts })),
+          })),
+        } : {}),
       }];
     })),
   };
@@ -565,7 +581,7 @@ export async function mobileNewTaskOptions() {
     // Projects in no area.
     projects: projects.filter((p) => !p.areaId).sort(bySort).map(project),
     labels: [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 24).map(([l]) => l),
-    computers: computersOf(devices).sort(byOnline).map(computerChoice),
+    computers: computersOf(devices).sort(byOnline).map((d) => computerChoice(d)),
   };
 }
 
@@ -678,7 +694,13 @@ export async function mobileCreate(body: Record<string, unknown>): Promise<{ ok:
   return { ok: true, task: mobileTask(task, new Map(projects.map((p) => [p.id, p])), areas) };
 }
 
-export interface MobileRun { agent: AgentId | null; deviceId: string | null; model: string | null; effort: string | null }
+export interface MobileRun {
+  agent: AgentId | null;
+  deviceId: string | null;
+  executeAccountId?: string | null;
+  model: string | null;
+  effort: string | null;
+}
 
 /**
  * Hands a task to an agent on one of your computers, from the phone (Home's swipe up, the task's Execute): a launch
@@ -699,6 +721,8 @@ export async function mobileStart(id: number, run: MobileRun, code: string): Pro
   const agent = run.agent ?? own;
   const wanted = run.agent;
   if (!agent) return { ok: false, needAgent: true, error: `${task.key} is yours. Pick the agent that does it.` };
+  const pending = await repo.listLaunchRequests({ taskId: id, kind: "start", status: ["pending"], expiresAfter: new Date().toISOString(), limit: 1 });
+  if (pending.length) return { ok: false, error: `${task.key} already has a start request waiting.` };
   if ((await repo.listSessions({ taskId: id, status: LIVE_STATUSES })).length) return { ok: false, error: `${task.key} already has a running session.` };
   const devices = computersOf(await repo.listDevices());
   const offered = offeredDevice(task, project, devices, agent);
@@ -708,14 +732,17 @@ export async function mobileStart(id: number, run: MobileRun, code: string): Pro
   const device = devices.find((d) => d.id === (run.deviceId ?? offered.deviceId));
   if (!device) return { ok: false, error: "No computer to send it to. Sign in to PacedMind on one, and make it the default in Settings → Computers." };
   if (device.remoteStart === "off") return { ok: false, error: `${device.name} doesn't take sessions from elsewhere. Change that in its Settings.` };
-  const execute = device.agents[agent]?.execute;
+  const execute = task.runIn === "cloud" ? undefined : device.agents[agent]?.execute;
+  const accountId = run.executeAccountId;
+  const account = accountId && EXECUTE_ACCOUNT_ID.test(accountId) ? execute?.accounts?.find((a) => a.id === accountId) : undefined;
+  if (accountId && !account) return { ok: false, error: "That Execute account is unavailable on this computer. Pick an account again." };
   if (execute?.available && execute.signedOut) {
     return { ok: false, error: `${AGENT_LABEL[agent]} isn't signed in on ${device.name}. Sign in there, then send it again.` };
   }
   // The model and thinking level, checked against what that computer said its agent has (left out: the agent's default).
   let settings: ModelSelection | null = null;
   if (run.model) {
-    const models = modelsOn(device, agent);
+    const models = account?.models ?? modelsOn(device, agent);
     const m = models?.find((x) => x.id === run.model);
     if (models && !m) return { ok: false, error: `${AGENT_LABEL[agent]} on ${device.name} has no model ${run.model}.` };
     const effort = run.effort && (!m || m.efforts.includes(run.effort)) ? run.effort : null;
@@ -732,10 +759,16 @@ export async function mobileStart(id: number, run: MobileRun, code: string): Pro
       if (!until || until <= Date.now()) return { ok: false, error: "Enter a current two-factor code.", needCode: true };
     }
   }
-  if (wanted && own !== wanted) await repo.updateTask(id, { agent: wanted });
-  if (JSON.stringify(settings) !== JSON.stringify(task.modelSettings ?? null)) await repo.updateTask(id, { modelSettings: settings });
+  const patch: Parameters<typeof repo.updateTask>[1] = {};
+  if (wanted && own !== wanted) patch.agent = wanted;
+  if (JSON.stringify(settings) !== JSON.stringify(task.modelSettings ?? null)) patch.modelSettings = settings;
+  if (Object.keys(patch).length) await repo.updateTask(id, patch);
+  let launchPendingUntil: number;
   try {
-    await repo.createLaunchRequest({ deviceId: device.id, taskId: id, agent, via: "web", kind: "start", surface: null });
+    const request = await repo.createLaunchRequest({
+      deviceId: device.id, taskId: id, agent, via: "web", kind: "start", surface: null, executeAccountId: account?.id,
+    });
+    launchPendingUntil = Date.parse(request.expiresAt);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (!refusedStepUp(message)) return { ok: false, error: message };
@@ -745,7 +778,7 @@ export async function mobileStart(id: number, run: MobileRun, code: string): Pro
   const asks = device.remoteStart !== "auto" || task.runIn === "cloud";
   const away = deviceOnline(device) ? "" : " It hasn't been online lately; the request waits there for 10 minutes.";
   const who = AGENT_LABEL[agent];
-  return { ok: true, message: `Sent to ${who} on ${device.name}: ${asks ? "allow it there to start" : "it starts within seconds"}.${away}` };
+  return { ok: true, launchPendingUntil, message: `Sent to ${who} on ${device.name}: ${asks ? "allow it there to start" : "it starts within seconds"}.${away}` };
 }
 
 /**

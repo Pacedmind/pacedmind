@@ -48,7 +48,9 @@ function fit(options, pick) {
   if (!computer) return { ...pick, deviceId: null };
   let agent = pick.agent;
   if (!computer.agents[agent]?.has) agent = AGENTS.find((a) => computer.agents[a]?.has) ?? agent;
-  const models = computer.agents[agent]?.models ?? [];
+  const tools = computer.agents[agent];
+  const account = tools?.accounts?.find((a) => a.id === pick.executeAccountId) ?? tools?.accounts?.[0];
+  const models = account?.models ?? tools?.models ?? [];
   let { model, effort } = agent === pick.agent ? pick : { model: null, effort: null };
   // A computer that didn't say which models it has keeps the task's own; one that did, only one of those.
   if (models.length) {
@@ -56,7 +58,7 @@ function fit(options, pick) {
     if (!m) model = effort = null;
     else if (effort && !m.efforts.includes(effort)) effort = null;
   }
-  return { deviceId: computer.id, agent, model: model ?? null, effort: model ? effort ?? null : null };
+  return { deviceId: computer.id, agent, executeAccountId: account?.id ?? null, model: model ?? null, effort: model ? effort ?? null : null };
 }
 
 export function ExecuteProvider({ api, children }) {
@@ -89,10 +91,12 @@ export function ExecuteProvider({ api, children }) {
   }, [open, rise, reduced]);
 
   const load = useCallback(async (t) => {
+    const resolve = resolver.current;
     setOptions(null);
     setFailed(null);
     try {
       const o = await api.runOptions(t.id);
+      if (resolve !== resolver.current) return;
       const saved = last.current;
       const chosen = { ...o.chosen };
       const by = (id) => o.computers.find((c) => c.id === id);
@@ -100,11 +104,12 @@ export function ExecuteProvider({ api, children }) {
       const was = saved?.deviceId && by(saved.deviceId);
       if (!o.pinned && was?.takes && (was.online || !by(chosen.deviceId)?.online)) chosen.deviceId = was.id;
       if (t.doer === "human" && AGENTS.includes(saved?.agent)) chosen.agent = saved.agent;
+      chosen.executeAccountId = saved?.accounts?.[chosen.deviceId]?.[chosen.agent] ?? null;
       if (!chosen.model && saved?.models?.[chosen.agent]?.model) Object.assign(chosen, saved.models[chosen.agent]);
       setOptions(o);
       setPick(fit(o, chosen));
     } catch (e) {
-      setFailed(e instanceof SignedOut ? "Sign in again to use your computers." : e.message);
+      if (resolve === resolver.current) setFailed(e instanceof SignedOut ? "Sign in again to use your computers." : e.message);
     }
   }, [api]);
 
@@ -129,7 +134,12 @@ export function ExecuteProvider({ api, children }) {
   function go() {
     if (!pick?.deviceId) return;
     const saved = last.current ?? {};
-    last.current = { deviceId: pick.deviceId, agent: pick.agent, models: { ...saved.models, [pick.agent]: { model: pick.model, effort: pick.effort } } };
+    if (!resolver.current) return;
+    last.current = {
+      deviceId: pick.deviceId, agent: pick.agent,
+      accounts: { ...saved.accounts, [pick.deviceId]: { ...saved.accounts?.[pick.deviceId], [pick.agent]: pick.executeAccountId } },
+      models: { ...saved.models, [pick.agent]: { model: pick.model, effort: pick.effort } },
+    };
     SecureStore.setItemAsync(LAST_KEY, JSON.stringify(last.current)).catch(() => {});
     close(pick);
   }
@@ -139,10 +149,10 @@ export function ExecuteProvider({ api, children }) {
     try {
       for (;;) {
         try {
-          const { message } = await api.start(t.id, { ...choice, code });
+          const sent = await api.start(t.id, { ...choice, code });
           haptic.success();
-          note(message ?? "Sent.");
-          return true;
+          note(sent.message ?? "Sent.");
+          return sent;
         } catch (e) {
           if (!(e instanceof NeedsCode)) throw e;
           code = await askText({
@@ -167,7 +177,9 @@ export function ExecuteProvider({ api, children }) {
 
   const value = useMemo(() => ({ choose, start }), [choose, start]);
   const computer = options?.computers.find((c) => c.id === pick?.deviceId);
-  const models = computer?.agents[pick?.agent]?.models ?? [];
+  const tools = computer?.agents[pick?.agent];
+  const accounts = tools?.accounts ?? [];
+  const models = accounts.find((a) => a.id === pick?.executeAccountId)?.models ?? tools?.models ?? [];
   const model = models.find((m) => m.id === pick?.model);
   // The computer runs its sessions in Execute, which has no signed-in account of this agent: a thread would fail there.
   const signedOut = !!computer?.agents[pick?.agent]?.signedOut;
@@ -191,7 +203,8 @@ export function ExecuteProvider({ api, children }) {
     if (agent !== pick?.agent) haptic.select();
     animateLayout();
     setAllModels(false);
-    setPick((p) => fit(options, { ...p, agent, model: saved?.model ?? null, effort: saved?.effort ?? null }));
+    setPick((p) => fit(options, { ...p, agent, executeAccountId: last.current?.accounts?.[p.deviceId]?.[agent] ?? null,
+      model: saved?.model ?? null, effort: saved?.effort ?? null }));
   };
 
   return (
@@ -223,7 +236,7 @@ export function ExecuteProvider({ api, children }) {
                     {options.computers.map((c) => {
                       const on = c.id === pick.deviceId;
                       return (
-                        <Choice key={c.id} on={on} off={!c.takes} onPress={() => change({ deviceId: c.id })}
+                        <Choice key={c.id} on={on} off={!c.takes} onPress={() => change({ deviceId: c.id, executeAccountId: last.current?.accounts?.[c.id]?.[pick.agent] ?? null })}
                           label={`${c.name}${c.online ? "" : ", offline"}${c.takes ? "" : ", doesn't take sessions from elsewhere"}`}>
                           <View style={[styles.online, on && styles.onlineOn, !c.online && styles.away]} />
                           <ChoiceText on={on}>{c.name}</ChoiceText>
@@ -240,6 +253,12 @@ export function ExecuteProvider({ api, children }) {
                     })}
                   </View>
                 </Part>
+                {accounts.length > 0 && <Part label="Account">
+                  <View style={[styles.row, styles.wrap]} accessibilityRole="radiogroup">
+                    {accounts.map((a) => <Choice key={a.id} on={a.id === pick.executeAccountId}
+                      onPress={() => change({ executeAccountId: a.id })} label={a.name} />)}
+                  </View>
+                </Part>}
                 <Part label="Model">
                   <View style={[styles.row, styles.wrap]}>
                     <Choice on={!pick.model} onPress={() => pickModel(null)} label="Default" />

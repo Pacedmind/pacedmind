@@ -70,6 +70,11 @@ begin
   if (select agent_name from public.launch_requests where id = request) is distinct from 'ChatGPT' then
     raise exception 'An agent named itself something else';
   end if;
+  begin
+    insert into public.launch_requests(device_id, task_id, agent, execute_account_id)
+      values (pc, task, 'claude', 'claude-work');
+    raise exception 'An agent chose an Execute account';
+  exception when check_violation then null; end;
   -- Stopping takes no message; resuming and sending changes stay the user's.
   begin
     insert into public.launch_requests(device_id, task_id, agent, kind, target_session_id, changes)
@@ -138,6 +143,27 @@ begin
   if (select agent_name from public.launch_requests where id = request) is not null then
     raise exception 'A person''s request named an agent';
   end if;
+
+  -- A person's selected account travels with the start request and can't be changed afterward.
+  insert into public.launch_requests(device_id, task_id, agent, execute_account_id)
+    values (mac, task, 'claude', 'claude-work') returning id into request;
+  if (select execute_account_id from public.launch_requests where id = request) is distinct from 'claude-work' then
+    raise exception 'The start request lost the selected Execute account';
+  end if;
+  begin
+    update public.launch_requests set execute_account_id = 'claudeAgent' where id = request;
+    raise exception 'The selected Execute account could be changed';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.launch_requests(device_id, task_id, agent, execute_account_id)
+      values (mac, task, 'claude', 'bad/id');
+    raise exception 'A malformed Execute account id was accepted';
+  exception when check_violation then null; end;
+  begin
+    insert into public.launch_requests(device_id, task_id, agent, surface, execute_account_id)
+      values (mac, task, 'claude', 'cloud', 'claude-work');
+    raise exception 'A cloud launch chose a local Execute account';
+  exception when check_violation then null; end;
 
   /* ---------- sessions: who asked, and a task's recovery ---------- */
 

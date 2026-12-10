@@ -54,9 +54,9 @@ export function createApi(origin) {
     tomorrow: (id) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { tomorrow: true } }),
     // Where a task's session runs and with what: the computers, their agents, models and thinking levels.
     runOptions: (id) => call(`/api/mobile/tasks/${id}/start`),
-    start: (id, { agent, deviceId, model, effort, code } = {}) => call(`/api/mobile/tasks/${id}/start`, {
+    start: (id, { agent, deviceId, executeAccountId, model, effort, code } = {}) => call(`/api/mobile/tasks/${id}/start`, {
       method: "POST",
-      body: Object.fromEntries(Object.entries({ agent, deviceId, model, effort, code }).filter(([, v]) => v)),
+      body: Object.fromEntries(Object.entries({ agent, deviceId, executeAccountId, model, effort, code }).filter(([, v]) => v)),
     }),
     subtask: (id, subtask, done) => call(`/api/mobile/tasks/${id}`, { method: "POST", body: { subtask, done } }),
     days: (from, count = 7) => call(`/api/mobile/list?which=days&from=${encodeURIComponent(from)}&count=${count}`),

@@ -19,6 +19,7 @@ import { ExecuteProvider } from "./handoff";
 import { NewTaskProvider } from "./newtask";
 import { Opening } from "./opening";
 import { TaskScreen } from "./task";
+import { TaskChangesProvider, useTaskChanges } from "./task-changes";
 import { CalendarScreen } from "./calendar";
 import { TimelineScreen } from "./timeline";
 import { SessionsScreen } from "./sessions";
@@ -101,6 +102,8 @@ function Companion() {
   const homeControls = useRef({});
   const handledCallback = useRef(null);
   const { ask } = useSheet();
+  const { clear: clearTaskChanges, revision } = useTaskChanges();
+  const homeRead = useRef(0);
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [fade] = useState(() => new Animated.Value(1));
@@ -117,29 +120,53 @@ function Companion() {
   useLockOffer(!opening && !signedOut && home !== null, ask);
 
   const signOut = useCallback(() => {
+    homeRead.current++;
+    clearTaskChanges();
     forgetAll();
     setHome(null);
     setSignedOut(true);
-  }, []);
+  }, [clearTaskChanges]);
 
-  const refresh = useCallback(() => api.home().then((next) => {
-    setHome(next);
-    setAt(Date.now());
-    setError(null);
-    setSignedOut(false);
-    cacheHome(origin, next);
-    return true;
-  }, (e) => {
-    if (e instanceof SignedOut) signOut();
-    else setError(e.message);
-    return false;
-  }), [signOut]);
+  const refresh = useCallback(() => {
+    const read = ++homeRead.current;
+    return api.home().then((next) => {
+      if (read !== homeRead.current) return false;
+      setHome(next);
+      setAt(Date.now());
+      setError(null);
+      setSignedOut(false);
+      cacheHome(origin, next);
+      return true;
+    }, (e) => {
+      if (read !== homeRead.current) return false;
+      if (e instanceof SignedOut) signOut();
+      else setError(e.message);
+      return false;
+    });
+  }, [signOut]);
 
   const change = useCallback((update) => setHome((current) => {
     const next = update(current);
     if (next) cacheHome(origin, next);
     return next;
   }), []);
+
+  useEffect(() => { if (revision) refresh(); }, [revision, refresh]);
+
+  const launchPending = home?.sections.some((s) => s.tasks.some((t) => t.launchPendingUntil > Date.now()));
+  useEffect(() => {
+    if (!launchPending) return;
+    let stopped = false;
+    let timer;
+    function later() {
+      timer = setTimeout(async () => {
+        if (AppState.currentState === "active") await refresh();
+        if (!stopped) later();
+      }, 5_000);
+    }
+    later();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [launchPending, refresh]);
 
   useEffect(() => {
     refresh();
@@ -302,7 +329,7 @@ function Companion() {
   const shade = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] });
   const openWeb = (path, name) => open(path, name, null, "web");
   const screen = (kind, { title, url, path, key, task, active, reload = 0, onClose }) => {
-    const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload, onClose };
+    const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload: reload + revision, onClose };
     if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={openWeb} onChanged={refresh} />;
     if (kind === "calendar" || kind === "timeline") {
       const Screen = kind === "calendar" ? CalendarScreen : TimelineScreen;
@@ -358,8 +385,9 @@ function Companion() {
           {/* Floating frosted glass: the tabs in a pill (the one you're on opens to its name), and + for a new task. */}
           <Animated.View pointerEvents="box-none" style={[styles.dock, { transform: [{ translateY: dock.interpolate({ inputRange: [0, 1], outputRange: [0, 110] }) }] }]}>
             <View style={styles.tabBar} accessibilityRole="tablist">
-              <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
-              <View style={styles.tabTint} />
+              {tab !== "agents" && <BlurView blurTarget={blurTarget} intensity={50} tint="dark"
+                blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />}
+              <View style={[styles.tabTint, tab === "agents" && styles.tabSolid]} />
               {tabs.map(({ id, label, icon }) => {
                 const selected = tab === id;
                 const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
@@ -416,7 +444,11 @@ export default function App() {
     <SafeAreaProvider>
       {/* Outermost after the insets: its lock screen covers the whole app, and the sheets step aside while locked. */}
       <LockProvider>
-        <SheetProvider><ExecuteProvider api={api}><NewTaskProvider api={api}><Companion /></NewTaskProvider></ExecuteProvider></SheetProvider>
+        <SheetProvider>
+          <TaskChangesProvider api={api}>
+            <ExecuteProvider api={api}><NewTaskProvider api={api}><Companion /></NewTaskProvider></ExecuteProvider>
+          </TaskChangesProvider>
+        </SheetProvider>
       </LockProvider>
     </SafeAreaProvider>
   );
@@ -437,6 +469,7 @@ const styles = StyleSheet.create({
     shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 12,
   },
   tabTint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(12,12,14,0.62)" },
+  tabSolid: { backgroundColor: COLOR.ctl },
   tab: { height: 42, minWidth: 48, borderRadius: 21, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
   tabOn: { backgroundColor: "rgba(255,255,255,0.08)", paddingRight: 16 },
   tabPressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },

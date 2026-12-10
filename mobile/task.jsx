@@ -6,6 +6,7 @@ import { DotButton, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui"
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { useExecute } from "./handoff";
+import { useTaskChanges } from "./task-changes";
 
 const NOTES_BLOCKS = 6;
 const PRIORITY = { 1: "Urgent", 2: "High", 3: "Medium", 4: "Low" };
@@ -121,7 +122,10 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
   const [now, setNow] = useState(() => Date.now());
   const { note } = useSheet();
   const execute = useExecute(onSignedOut);
+  const { changes, stage, revision } = useTaskChanges();
+  const staged = changes.get(row.id)?.kind;
   const shown = { ...row, ...task };
+  if (staged === "done") shown.done = true;
 
   const refresh = useCallback(() => api.task(row.id).then((next) => {
     setTask(next);
@@ -134,7 +138,7 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
     else setError(e.message);
   }), [api, origin, name, row.id, onSignedOut]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh, revision]);
   useEffect(() => {
     if (!active) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => { onClose(); return true; });
@@ -161,30 +165,26 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
   }
 
   async function toggle() {
-    const done = !shown.done;
-    if (done) haptic.success();
-    setTask((t) => ({ ...(t ?? row), done }));
+    if (staged) return;
+    if (!shown.done) {
+      haptic.success();
+      stage(row.id, "done", () => setTask((t) => ({ ...(t ?? row), done: true })), onSignedOut);
+      return;
+    }
+    setTask((t) => ({ ...(t ?? row), done: false }));
     try {
-      const { again } = await api.done(row.id, done);
+      await api.done(row.id, false);
       onChanged?.();
       refresh();
-      if (again) note(`Done. It comes back as ${again}.`);
     } catch (e) {
-      setTask((t) => ({ ...(t ?? row), done: !done }));
+      setTask((t) => ({ ...(t ?? row), done: true }));
       failed(e);
     }
   }
 
-  async function tomorrow() {
+  function tomorrow() {
     haptic.select();
-    try {
-      const moved = await api.tomorrow(row.id);
-      onChanged?.();
-      note(`Moved to ${shortDate(moved.tomorrow)}.`);
-      refresh();
-    } catch (e) {
-      failed(e);
-    }
+    stage(row.id, "tomorrow", undefined, onSignedOut);
   }
 
   async function toggleSub(sub) {
@@ -227,7 +227,7 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
   const dueAt = shown.due && `${shortDate(shown.due)}${timeOf(shown.due) ? `, ${timeOf(shown.due)}` : ""}`;
   const plannedAt = shown.planned && `${shortDate(shown.planned)}${shown.plannedTime ? `, ${shown.plannedTime}` : ""}`;
   // One line under the title: what matters about it now.
-  const status = shown.done ? "Done"
+  const status = staged === "tomorrow" ? "Moving to tomorrow" : shown.done ? "Done"
     : agentAtIt ? `${AGENT[session.agent] ?? "Its agent"} is at it`
       : overdue ? `Overdue, due ${dueAt}`
         : shown.planned === todayStr ? `Today${shown.plannedTime ? `, ${shown.plannedTime}` : ""}`
@@ -267,9 +267,9 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
 
         {/* What Home's cards do, with Home's buttons: Execute, the one main action, in navy. */}
         <View style={styles.actions}>
-          <DotButton icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done} onPress={tomorrow} />
-          <DotButton icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done} onPress={send} />
-          <DotButton icon={ICON.check} caption={shown.done ? "Reopen" : "Done"} fill={COLOR.strong} onPress={toggle} />
+          <DotButton icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done || !!staged} onPress={tomorrow} />
+          <DotButton icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done || !!staged} onPress={send} />
+          <DotButton icon={ICON.check} caption={shown.done && staged !== "done" ? "Reopen" : "Done"} fill={COLOR.strong} disabled={!!staged} onPress={toggle} />
         </View>
 
         {limited && <Group>

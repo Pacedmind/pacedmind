@@ -709,6 +709,7 @@ export interface LaunchRequest {
    * Code conversation from a terminal into the Claude app. changes: always a terminal.
    */
   surface: Surface | null;
+  executeAccountId: string | null;
   /** The session to resume, send back, continue or stop. */
   targetSessionId: string | null;
   /**

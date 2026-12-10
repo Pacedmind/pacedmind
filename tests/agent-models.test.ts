@@ -30,6 +30,25 @@ test("changing account, model capabilities, agent or surface cannot silently fal
   assert.equal(modelSelectionProblem(null, "claude", "cloud"), null);
 });
 
+test("Execute sends only account labels and their own model capabilities", () => {
+  const alternate = { id: "alternate-only-model", name: "Alternate model", efforts: ["medium"], speeds: [] };
+  const reported = modelCatalogOf({
+    ...catalog,
+    accounts: [
+      { id: "codex", name: "Main", models: catalog.models, email: "private@example.invalid" },
+      { id: "codex-work", name: "work@example.invalid", models: [alternate] },
+      { id: "codex-work", name: "Duplicate", models: catalog.models },
+      { id: "codex/invalid", name: "Invalid", models: catalog.models },
+      { id: "codex-empty", name: "No models", models: [] },
+    ],
+  });
+  assert.deepEqual(reported?.accounts, [
+    { id: "codex", name: "Main", models: catalog.models },
+    { id: "codex-work", name: "codex-work", models: [alternate] },
+  ]);
+  assert.equal(modelCatalogOf(catalog)?.accounts, undefined);
+});
+
 test("older agents do not gain invented effort levels or speed entitlements", () => {
   const old = catalogFromAgent("claude", { models: [{ value: "custom-model", supportsEffort: true, supportsFastMode: true }] });
   assert.deepEqual(old.models[0].efforts, []);

@@ -127,6 +127,7 @@ type Times = { at: number; until: number };
  */
 async function ask(
   task: Task, agent: AgentId | null, from: ApprovalFrom, requestId: string | null, times?: Times, surface?: Surface, agentName?: string | null,
+  executeAccountId?: string | null,
 ): Promise<Approval | null> {
   const project = task.projectId ? await repo.getProject(task.projectId) : null;
   const who = agent ?? agentOf(task, project?.agent);
@@ -139,7 +140,7 @@ async function ask(
   const a: Approval = {
     id: requestId ?? crypto.randomUUID(), requestId, from, kind: "start", taskId: task.id, key: task.key, agent: who, folder,
     surface: where, modelSettings: task.modelSettings, requestedAt: times?.at ?? now, expiresAt: times?.until ?? now + TTL_MS,
-    agentName: agentNameOf(agentName),
+    agentName: agentNameOf(agentName), executeAccountId,
     // The agent's cloud has its own servers, not this computer's.
     missing: task.needs.length && where !== "cloud" ? missingFrom(task.needs, toolsHere(who, folder)) : [],
   };
@@ -245,7 +246,7 @@ async function act(a: Approval): Promise<LaunchResult> {
   }
   return startSession(a.taskId, {
     agent: a.agent, surface: a.surface, reason: "approved", expect: { key: a.key, agent: a.agent, folder: a.folder, surface: a.surface, modelSettings: a.modelSettings },
-    requestedBy: a.agentName ?? (a.from === "elsewhere" ? null : "An agent"),
+    requestedBy: a.agentName ?? (a.from === "elsewhere" ? null : "An agent"), executeAccountId: a.executeAccountId,
   });
 }
 
@@ -430,10 +431,10 @@ async function handle(r: LaunchRequest, settings: { remoteStart: RemoteStart; re
     if (setting === "auto" && surface !== "cloud" && folder) {
       return done(await startSession(task.id, {
         agent: r.agent, surface, reason: agent ? "agent" : r.freshCode ? "remote" : "remoteNoCode",
-        expect: { key: task.key, agent: r.agent, folder, surface, modelSettings: task.modelSettings }, requestedBy: agentName,
+        expect: { key: task.key, agent: r.agent, folder, surface, modelSettings: task.modelSettings }, requestedBy: agentName, executeAccountId: r.executeAccountId,
       }));
     }
-    if (!(await ask(task, r.agent, agent ? "agentElsewhere" : "elsewhere", r.id, times, surface, agentName))) {
+    if (!(await ask(task, r.agent, agent ? "agentElsewhere" : "elsewhere", r.id, times, surface, agentName, r.executeAccountId))) {
       await settle("failed", { note: "That task can't run on this computer" });
     }
     return;

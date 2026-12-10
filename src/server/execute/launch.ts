@@ -46,10 +46,15 @@ const signedOut = (p: Provider) => p.auth.status === "unauthenticated";
  * Execute's instance (account) of an agent here: a signed-in one, its default (instance id = driver) first, else any
  * enabled one, which a thread then can't use (`executeSelection` says so).
  */
+const providersOf = (config: Config, agent: AgentId) =>
+  config.providers.filter((p) => p.driver === DRIVER[agent] && p.enabled);
+
+const canStart = (p: Provider) => p.installed && !signedOut(p) && p.models.some((m) => !m.isLegacy);
+
 function providerOf(config: Config, agent: AgentId): Provider | null {
-  const all = config.providers.filter((p) => p.driver === DRIVER[agent] && p.enabled);
+  const all = providersOf(config, agent);
   const first = (list: Provider[]) => list.find((p) => p.instanceId === DRIVER[agent]) ?? list[0] ?? null;
-  return first(all.filter((p) => !signedOut(p))) ?? first(all);
+  return first(all.filter(canStart)) ?? first(all.filter((p) => !signedOut(p))) ?? first(all);
 }
 
 /** How to sign an agent's CLI in on its computer, for the message when Execute has no signed-in account of it. */
@@ -85,7 +90,7 @@ export async function executeModels(agent: AgentId, start = false):
   const config = await engineConfigNow();
   const provider = providerOf(config, agent);
   if (!provider) return null;
-  const models = provider.models.filter((m) => !m.isLegacy).map((m) => {
+  const modelsOf = (p: Provider) => p.models.filter((m) => !m.isLegacy).map((m) => {
     const effort = effortOf(m);
     return {
       id: m.slug, name: m.name,
@@ -93,8 +98,11 @@ export async function executeModels(agent: AgentId, start = false):
       speeds: speedsOf(m),
     };
   });
+  const accounts = [provider, ...providersOf(config, agent).filter((p) => p !== provider)]
+    .filter(canStart).map((p) => ({ id: p.instanceId, name: p.displayName, models: modelsOf(p) }));
   const catalog = modelCatalogOf({
-    checkedAt: new Date().toISOString(), available: provider.installed && models.length > 0, models, signedOut: signedOut(provider),
+    checkedAt: new Date().toISOString(), available: provider.installed, models: modelsOf(provider),
+    signedOut: signedOut(provider), accounts,
   })!;
   // Claude Code's own names (opus, sonnet…), which a task's model settings from its CLI's list have, are aliases here.
   return { catalog, defaultModel: defaultModel(config, provider)?.slug ?? null, resolve: (id) => findModel(provider, id)?.slug ?? null };
@@ -146,10 +154,11 @@ type Selection = { instanceId: string; model: string; options?: { id: string; va
  * What T3 gets for a thread of `agent` with the task's model settings (`want`, null for the defaults): the model, with
  * the thinking level and speed as that model's options, and the permissions T3's settings give new threads. Or why not.
  */
-export async function executeSelection(agent: AgentId, want: ModelSelection | null):
+export async function executeSelection(agent: AgentId, want: ModelSelection | null, accountId?: string | null):
   Promise<{ selection: Selection; runtimeMode: string; label: string } | { error: string }> {
   const config = await engineConfigNow();
-  const provider = providerOf(config, agent);
+  const provider = accountId ? providersOf(config, agent).find((p) => p.instanceId === accountId) : providerOf(config, agent);
+  if (accountId && !provider) return { error: "That Execute account is no longer available on this computer. Pick an account again." };
   if (!provider) return { error: `Execute has no ${AGENT_LABEL[agent]} on this computer. Turn it on in Execute's settings.` };
   if (!provider.installed) return { error: `Execute can't find ${AGENT_LABEL[agent]} on this computer.` };
   const out = signedOutError(agent, provider);
@@ -247,7 +256,7 @@ export const threadOfSession = (sessionId: string): string | null => readLinks()
  * Starts `session` (just created, for `task` in `folder`) as a new thread of this computer's engine, with the task's model
  * settings. The thread's T3 project is the folder's, put under the task's area when it isn't under one yet.
  */
-export async function startTaskThread(session: Session, task: Task, project: Project | null, folder: string):
+export async function startTaskThread(session: Session, task: Task, project: Project | null, folder: string, accountId?: string | null):
   Promise<{ ok: true; threadId: string; label: string } | { ok: false; error: string }> {
   try {
     await ensureEngine();
@@ -259,7 +268,7 @@ export async function startTaskThread(session: Session, task: Task, project: Pro
     if (own && own.agent !== session.agent) {
       return { ok: false, error: `${task.key}'s model settings are for ${AGENT_LABEL[own.agent]}. Pick a model for ${AGENT_LABEL[session.agent]}, or use the default.` };
     }
-    const chosen = await executeSelection(session.agent, own);
+    const chosen = await executeSelection(session.agent, own, accountId);
     if ("error" in chosen) return { ok: false, error: chosen.error };
     const config = await engineConfigNow();
     const projectId = await projectFor(folder, project?.name ?? (path.basename(folder) || folder));

@@ -1132,7 +1132,7 @@ const toRequest = (r: Row): LaunchRequest => ({
   id: String(r.id), kind: (KINDS.has(String(r.kind)) ? String(r.kind) : "start") as LaunchRequestKind,
   deviceId: String(r.device_id), taskId: Number(r.task_id), agent: String(r.agent) as AgentId,
   surface: SURFACES.has(String(r.surface)) ? (String(r.surface) as Surface) : null,
-  targetSessionId: s(r.target_session_id), changes: s(r.changes),
+  targetSessionId: s(r.target_session_id), changes: s(r.changes), executeAccountId: s(r.execute_account_id),
   // Set by the database. One without the column (before the remote_code migration) took requests only with a fresh code.
   freshCode: r.fresh_code !== false,
   requestedVia: String(r.requested_via), agentName: agentNameOf(r.agent_name), requestedAt: String(r.requested_at), expiresAt: String(r.expires_at),
@@ -1143,6 +1143,8 @@ const toRequest = (r: Row): LaunchRequest => ({
 export async function listLaunchRequests(filter: LaunchRequestFilter = {}): Promise<LaunchRequest[]> {
   const db = await accountDb();
   let q = db.from("launch_requests").select("*");
+  if (filter.kind) q = q.eq("kind", filter.kind);
+  if (filter.expiresAfter) q = q.gt("expires_at", filter.expiresAfter);
   if (filter.deviceId) q = q.eq("device_id", filter.deviceId);
   if (filter.status) q = q.in("status", filter.status);
   if (filter.taskId !== undefined) q = q.eq("task_id", filter.taskId);
@@ -1161,6 +1163,7 @@ export async function createLaunchRequest(input: LaunchRequestInput): Promise<La
   const r = one(await db.from("launch_requests").insert({
     device_id: input.deviceId, task_id: input.taskId, agent: input.agent, requested_via: input.via, kind: input.kind ?? "start",
     surface: input.surface ?? null, target_session_id: input.targetSessionId ?? null, changes: input.changes ?? null,
+    ...(input.executeAccountId ? { execute_account_id: input.executeAccountId } : {}),
     // Only when there's one, so an account's database from before agent_name still takes the rest.
     ...(input.via === "agent" && agentNameOf(input.agentName) ? { agent_name: agentNameOf(input.agentName) } : {}),
   }).select().single());

@@ -17,6 +17,7 @@ export type ApprovalFrom = "elsewhere" | "agent" | "agentElsewhere";
 /** A session waiting for you, with what it would run as you saw it: launching refuses if any of it changed. */
 export interface Approval {
   modelSettings: import("@/lib/agent-models").ModelSelection | null;
+  executeAccountId?: string | null;
   id: string;
   /** The launch request it answers, or null when it's this computer's own (an agent over MCP). */
   requestId: string | null;

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, INSET, LABEL, SUBTITLE, SURFACE, TAB_H, TYPE, haptic } from "./theme";
+import { COLOR, EDGE, INSET, LABEL, SUBTITLE, SURFACE, TAB_H, TYPE } from "./theme";
 import { LoadingGroup, TaskRow, shortDate } from "./tasks";
 import { Group, PageHead, Row, Track } from "./ui";
-import { useSheet } from "./sheet";
+import { useTaskChanges } from "./task-changes";
 
 const parse = (s) => {
   const [y, m, d] = s.slice(0, 10).split("-").map(Number);
@@ -96,7 +96,7 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [height, setHeight] = useState(0);
-  const { note } = useSheet();
+  const { changes, stage } = useTaskChanges();
 
   const refresh = useCallback(() => api.timeline().then((next) => {
     setData(next);
@@ -122,26 +122,17 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
     setRefreshing(false);
   }
 
-  async function toggle(task) {
-    const flip = (done) => setData((d) => d && {
-      ...d, weeks: d.weeks.map((w) => ({ ...w, tasks: w.tasks.map((t) => (t.id === task.id ? { ...t, done } : t)) })),
-    });
-    flip(!task.done);
-    try {
-      await api.done(task.id, !task.done);
-    } catch (e) {
-      flip(task.done);
-      if (e instanceof SignedOut) onSignedOut?.();
-      else {
-        haptic.warning();
-        note(e.message);
-      }
-    }
+  function toggle(task) {
+    stage(task.id, "done", () => setData((d) => d && {
+      ...d, weeks: d.weeks.map((w) => ({ ...w, tasks: w.tasks.filter((t) => t.id !== task.id) })),
+    }), onSignedOut);
   }
 
   const openProject = (p) => onOpen(projectPath(p.id), p.name);
   const today = data?.today ?? "";
-  const weeks = (data?.weeks ?? []).map((w, i) => ({ ...w, i })).filter((w) => w.i === 0 || w.tasks.length || w.projects.length);
+  const weeks = (data?.weeks ?? []).map((w, i) => ({
+    ...w, i, tasks: w.tasks.filter((t) => changes.get(t.id)?.kind !== "done"),
+  })).filter((w) => w.i === 0 || w.tasks.length || w.projects.length);
 
   return (
     <View style={styles.screen}>

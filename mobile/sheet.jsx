@@ -38,6 +38,7 @@ export function SheetProvider({ children }) {
   const [sheet, setSheet] = useState(null);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState(null);
+  const [undo, setUndo] = useState(null);
   const [typed, setTyped] = useState("");
   const [rise] = useState(() => new Animated.Value(0));
   const [fade] = useState(() => new Animated.Value(0));
@@ -55,7 +56,7 @@ export function SheetProvider({ children }) {
       onCancel: () => resolve(null),
     });
   }), [ask]);
-  const value = useMemo(() => ({ ask, note, askText }), [ask, note, askText]);
+  const value = useMemo(() => ({ ask, note, askText, setUndo }), [ask, note, askText]);
 
   // The panel rises once, easing out: no bounce.
   useEffect(() => {
@@ -86,7 +87,14 @@ export function SheetProvider({ children }) {
     <Context.Provider value={value}>
       <View style={styles.root}>
         {children}
-        {toast && <Animated.View pointerEvents="none" accessibilityLiveRegion="polite"
+        {undo && !locked ? <View pointerEvents="box-none" style={[styles.toastWrap, { bottom: insets.bottom + 136 }]}>
+          <View style={[styles.toast, styles.undoToast]}>
+            <Text accessibilityLiveRegion="polite" style={styles.toastText}>{undo.text}</Text>
+            <Pressable accessibilityRole="button" onPress={undo.onPress} hitSlop={8} style={styles.undoButton}>
+              <Text style={styles.undoText}>Undo</Text>
+            </Pressable>
+          </View>
+        </View> : toast && <Animated.View pointerEvents="none" accessibilityLiveRegion="polite"
           style={[styles.toastWrap, { bottom: insets.bottom + 136, opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>
           <View style={styles.toast}><Text style={styles.toastText}>{toast.text}</Text></View>
         </Animated.View>}
@@ -135,5 +143,8 @@ const styles = StyleSheet.create({
   toastWrap: { position: "absolute", left: EDGE, right: EDGE, alignItems: "center" },
   // A small surface of its own over the page, its edge a little stronger so it reads over the cards too.
   toast: { ...SURFACE, borderRadius: 22, borderColor: COLOR.lineStrong, paddingHorizontal: 18, paddingVertical: 11, maxWidth: "100%" },
+  undoToast: { flexDirection: "row", alignItems: "center", gap: 18, paddingVertical: 5 },
+  undoButton: { paddingVertical: 9, paddingHorizontal: 2 },
+  undoText: { color: COLOR.accent, fontSize: 14, fontWeight: "600" },
   toastText: { color: COLOR.fg, fontSize: 14, lineHeight: 20, textAlign: "center" },
 });

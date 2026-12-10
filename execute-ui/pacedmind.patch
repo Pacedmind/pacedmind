@@ -1709,6 +1709,124 @@ index 302330f291..eea7715ccc 100644
      collapsed: composerControlsCollapsed,
      measuredHiddenBlockCount,
    });
+diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
+index b9653da6b3..432627a532 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -21,6 +21,7 @@ import {
+ } from "@t3tools/contracts";
+ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
++import { isPacedMindPhone } from "../../pacedmind";
+ import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
+ import { observeResize } from "~/lib/observeResize";
+ import { useStableCallback } from "~/hooks/useStableCallback";
+@@ -770,7 +771,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   );
+   // Run status/timestamps change per stream event; keep them out of shared row context.
+   const runs = useStableHandoffRuns(runsProp);
+-  const minimapItems = deriveTimelineMinimapItems(rows);
++  const minimapItems = isPacedMindPhone ? [] : deriveTimelineMinimapItems(rows);
+   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
+   const restoreRowIndex =
+     restoringThreadPosition && rememberedPosition?.atEnd === false
+@@ -970,10 +971,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
+         viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1,
+     );
+   });
+-
++  // The phone has no minimap gutter.
+   const minimapRefreshFrameRef = useRef<number | null>(null);
+   const scheduleMinimapRefresh = useStableCallback(() => {
+-    if (minimapRefreshFrameRef.current !== null) return;
++    if (isPacedMindPhone || minimapRefreshFrameRef.current !== null) return;
+     // LegendList recycles row containers before React commits their positions.
+     minimapRefreshFrameRef.current = requestAnimationFrame(() => {
+       minimapRefreshFrameRef.current = null;
+@@ -1068,7 +1069,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   // force a layout on every chunk.
+   const measuredLaneWidthRef = useRef<number | null>(null);
+   const observeLaneWidth = (lane: HTMLDivElement | null) => {
+-    if (!lane) return;
++    if (isPacedMindPhone || !lane) return;
+     return observeResize(lane, (entries) => {
+       const width = entries.at(-1)?.contentRect.width;
+       if (width === undefined || width === measuredLaneWidthRef.current) return;
+@@ -1080,12 +1081,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   const attachTimelineViewportElement = (viewportElement: HTMLDivElement | null) => {
+     setTimelineViewportElement(viewportElement);
+     if (!viewportElement) return;
+-    const stopObserving = observeResize(viewportElement, () => {
+-      measureTimelineGutter(viewportElement);
+-      scheduleMinimapRefresh();
+-    });
++    const stopObserving = isPacedMindPhone
++      ? null
++      : observeResize(viewportElement, () => {
++          measureTimelineGutter(viewportElement);
++          scheduleMinimapRefresh();
++        });
+     return () => {
+-      stopObserving();
++      stopObserving?.();
+       setTimelineViewportElement(null);
+     };
+   };
+@@ -1456,7 +1459,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
+                 !liveFollowEnabled ||
+                 fullscreenAppRowId !== null
+                   ? false
+-                  : isWorking && !prefersReducedMotion && settlingListIdentity === null
++                  : isWorking &&
++                      !isPacedMindPhone &&
++                      !prefersReducedMotion &&
++                      settlingListIdentity === null
+                     ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
+                     : TIMELINE_MAINTAIN_SCROLL_AT_END
+               }
+@@ -1481,23 +1487,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
+               ListHeaderComponent={listHeader}
+               ListFooterComponent={timelineListFooter}
+             />
+-            <TimelineMinimap
+-              items={minimapItems}
+-              hasPersistentGutter={minimapHasPersistentGutter}
+-              hitStripWidth={minimapHitStripWidth}
+-              currentIndex={minimapCurrentIndex}
+-              atEnd={minimapAtEnd}
+-              stripMap={minimapStripMap}
+-              onWheel={forwardMinimapWheel}
+-              onSelect={(item) => {
+-                navigateTimeline();
+-                void listRef.current?.scrollToIndex({
+-                  index: item.rowIndex,
+-                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+-                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+-                });
+-              }}
+-            />
++            {!isPacedMindPhone && (
++              <TimelineMinimap
++                items={minimapItems}
++                hasPersistentGutter={minimapHasPersistentGutter}
++                hitStripWidth={minimapHitStripWidth}
++                currentIndex={minimapCurrentIndex}
++                atEnd={minimapAtEnd}
++                stripMap={minimapStripMap}
++                onWheel={forwardMinimapWheel}
++                onSelect={(item) => {
++                  navigateTimeline();
++                  void listRef.current?.scrollToIndex({
++                    index: item.rowIndex,
++                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
++                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
++                  });
++                }}
++              />
++            )}
+           </TooltipScrollDismissArea>
+         </TimelineRowActivityCtx>
+       </MarkdownFindContext>
 diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
 index e7e3253d2c..d2bfb3e96a 100644
 --- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
@@ -5738,10 +5856,10 @@ index 0000000000..980a41c165
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..1708c94425
+index 0000000000..fa39d75a17
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,1171 @@
+@@ -0,0 +1,1244 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
@@ -5779,12 +5897,14 @@ index 0000000000..1708c94425
 +} from "@t3tools/contracts";
 +import { useRouter } from "@tanstack/react-router";
 +import {
++  ArchiveIcon,
 +  BotIcon,
 +  ChevronDownIcon,
 +  ChevronRightIcon,
 +  EllipsisIcon,
 +  FolderIcon,
 +  HourglassIcon,
++  MonitorIcon,
 +  PinIcon,
 +  PlusIcon,
 +} from "lucide-react";
@@ -5838,7 +5958,7 @@ index 0000000000..1708c94425
 +import { PacedMindModeSwitch } from "./PacedMindModeSwitch";
 +import { PacedMindTaskStart } from "./PacedMindTaskStart";
 +import { isElectron } from "../../env";
-+import { isPacedMindPhone } from "../../pacedmind";
++import { isPacedMindPhone, pickPhoneComputer } from "../../pacedmind";
 +import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 +import {
 +  TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
@@ -6239,6 +6359,26 @@ index 0000000000..1708c94425
 +  const [collapsed, toggleCollapsed] = useCollapsed();
 +  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 +  const [query, setQuery] = useState("");
++  const [archived, setArchived] = useState(false);
++  const localComputer = computers.find(
++    (computer) => computer.id === here || (here && computer.deviceIds?.includes(here)),
++  );
++  const archivedThreads = useMemo(
++    () =>
++      isPacedMindPhone
++        ? threads.filter(
++            (thread) =>
++              thread.archivedAt !== null &&
++              thread.deletedAt === null &&
++              !thread.lineage.sideChat &&
++              !isProviderNativeSubagentThread({
++                lineage: thread.lineage,
++                creationSource: thread.source.creationSource,
++              }),
++          )
++        : [],
++    [threads],
++  );
 +  const searchInputRef = useRef<HTMLInputElement>(null);
 +
 +  // Sub-threads: conversations a thread started (delegate_task) and tasks a thread on another computer delegated here,
@@ -6280,7 +6420,11 @@ index 0000000000..1708c94425
 +    const projectByKey = new Map(projects.map((p) => [`${p.environmentId}:${p.id}`, p]));
 +    const areaOf = makeAreaOf(areas ?? [], links, primaryEnvironmentId);
 +    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-+    const visible = filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent)
++    const visible = (
++      archived
++        ? archivedThreads
++        : filterSidebarV2VisibleThreads(threads, null, delegatedUnderParent)
++    )
 +      .filter((t) => t.deletedAt === null)
 +      .filter((t) => words.every((word) => t.title.toLowerCase().includes(word)))
 +      .sort(
@@ -6345,7 +6489,17 @@ index 0000000000..1708c94425
 +      ...others.values(),
 +    ];
 +    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- isScratch and machineLabel follow projects and environments.
-+  }, [areas, links, projects, threads, delegatedUnderParent, query, primaryEnvironmentId]);
++  }, [
++    areas,
++    links,
++    projects,
++    threads,
++    delegatedUnderParent,
++    query,
++    primaryEnvironmentId,
++    archived,
++    archivedThreads,
++  ]);
 +
 +  // The engine leaves idle sub-threads out of its thread list (T3's omitIdleSubagents) and serves them per thread
 +  // family: read the family of each thread the list shows, as T3's thread view reads the open one's, so a thread's
@@ -6704,7 +6858,38 @@ index 0000000000..1708c94425
 +          <SidebarGroup
 +            className={cn("z-[1] gap-2 md:pt-2 md:pb-[18px]", isPacedMindPhone && "px-3 pt-3 pb-2")}
 +          >
-+            {isPacedMindPhone ? null : <PacedMindModeSwitch />}
++            {isPacedMindPhone ? (
++              <div className="flex items-center justify-between gap-2">
++                <button
++                  type="button"
++                  aria-label="Choose a computer"
++                  className="flex h-10 min-w-0 items-center gap-2 rounded-lg px-2 text-sm text-sidebar-foreground hover:bg-sidebar-row-hover"
++                  onClick={() => pickPhoneComputer()}
++                >
++                  <MonitorIcon className="size-4 shrink-0" />
++                  <span className="truncate">{localComputer?.name ?? "Computers"}</span>
++                  <ChevronDownIcon className="size-4 shrink-0" />
++                </button>
++                {archived || archivedThreads.length > 0 ? (
++                  <button
++                    type="button"
++                    aria-pressed={archived}
++                    className={cn(
++                      "flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm hover:bg-sidebar-row-hover",
++                      archived
++                        ? "bg-sidebar-row-hover text-sidebar-foreground"
++                        : "text-sidebar-muted-foreground",
++                    )}
++                    onClick={() => setArchived((value) => !value)}
++                  >
++                    <ArchiveIcon className="size-4" />
++                    Archived
++                  </button>
++                ) : null}
++              </div>
++            ) : (
++              <PacedMindModeSwitch />
++            )}
 +            <SidebarThreadHeader
 +              hasProjects={false}
 +              projectScope={null}
@@ -6742,7 +6927,13 @@ index 0000000000..1708c94425
 +                isPacedMindPhone && "px-2 py-3 text-[15px]",
 +              )}
 +            >
-+              No threads yet.
++              {query
++                ? "No matching threads."
++                : archived
++                  ? "No archived threads."
++                  : isPacedMindPhone
++                    ? "No threads on this computer yet."
++                    : "No threads yet."}
 +            </p>
 +          ) : (
 +            layout.map(({ group, shut, all, rows }) => {
@@ -8409,10 +8600,10 @@ index 771c714b1f..72ae2b96cd 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..32bed1870f
+index 0000000000..58148c436a
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,446 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows. Your other devices (the phone app's Execute tab) open
 +// it from a computer's share port (PacedMind's src/server/execute/share.ts): there it has no frame and no PacedMind
@@ -8850,6 +9041,14 @@ index 0000000000..32bed1870f
 +  window.setInterval(measure, 400);
 +  window.addEventListener("transitionend", measure);
 +  measure();
++}
++
++/** Opens the phone's own authorized computer picker from the thread list. */
++export function pickPhoneComputer(): void {
++  if (isPacedMindPhone)
++    (
++      window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }
++    ).ReactNativeWebView?.postMessage(JSON.stringify({ chooseComputer: true }));
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
 index 19c69c8c07..61b4de6c32 100644

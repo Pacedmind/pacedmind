@@ -137,6 +137,8 @@ With an account, agents reach the account through PacedMind Cloud's MCP server (
 
 Every request you're asked about shows the task, the agent, where it runs and the folder (and for changes, what should change), and acting refuses if any of them changed in between. A Claude Code or Codex conversation stays on the computer that ran it, so a request to resume a session or send it back goes only there: the database refuses one for a session of another task, agent, computer or account, and the computer checks again that the session is its own and can be reopened. What should change is your note to the agent: it goes on the session's report, where the agent reads it through `start_task`, and never onto a command line.
 
+A person's mobile start request may carry an Execute account ID. The destination resolves it against its enabled accounts for the requested agent and checks its model and sign-in there. The computer's report contains a label, an ID and model capabilities for each account it offers. Authentication details stay on the computer.
+
 **The Computers page** lists the computers signed in to the account. Signing one out deletes its session in the database: it can't read anything from that moment, and within a minute it signs itself out and its agents lose access.
 
 ## What you need to set in Supabase

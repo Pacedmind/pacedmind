@@ -53,6 +53,7 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
   const cards = tasks;
   const top = cards[0];
   const now = useRef({ top, busy: false });
+  const flingRef = useRef(null);
   // What the gesture's callbacks read, kept current after each render (before paint, so a touch never sees an old one).
   useLayoutEffect(() => {
     now.current = { top, busy: leaving !== null };
@@ -64,10 +65,16 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
   useEffect(() => {
     if (!drag) return undefined;
     const id = pan.addListener(({ x, y }) => {
-      drag.x.set(x);
-      drag.y.set(y);
+      if (!now.current.busy) {
+        drag.x.set(x);
+        drag.y.set(y);
+      }
     });
-    return () => pan.removeListener(id);
+    return () => {
+      pan.removeListener(id);
+      drag.x.set(0);
+      drag.y.set(0);
+    };
   }, [pan, drag]);
 
   // After a card left: the one now in front takes its place from where it sat behind, and the drag starts over. Before
@@ -90,7 +97,10 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
   async function fling(direction, velocity = 0) {
     const { top: card, busy } = now.current;
     if (!card || busy) return;
+    now.current.busy = true;
     setLeaving(card.id);
+    drag.x.set(0);
+    drag.y.set(0);
     let choice = null;
     if (direction === "up") {
       if (!reduced) Animated.spring(pan, { toValue: { x: 0, y: -LIFT }, ...SNAP, useNativeDriver: false }).start();
@@ -111,11 +121,19 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
       else (direction === "right" ? onDone : onTomorrow)(card);
     };
     if (reduced) return finish();
+    if (direction === "up") {
+      Animated.timing(pan, { toValue: to, duration: 180, easing: Easing.in(Easing.quad), useNativeDriver: false }).start(finish);
+      return;
+    }
     Animated.spring(pan, {
-      toValue: to, velocity: { x: direction === "up" ? 0 : velocity, y: direction === "up" ? velocity : 0 },
+      toValue: to, velocity: { x: velocity, y: 0 },
       stiffness: 260, damping: 30, mass: 0.9, overshootClamping: true, restDisplacementThreshold: 40, restSpeedThreshold: 40, useNativeDriver: false,
     }).start(finish);
   }
+
+  useLayoutEffect(() => {
+    flingRef.current = fling;
+  });
 
   const [follow] = useState(() => Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }));
   // The refs are read in the gesture's callbacks only, never while rendering.
@@ -142,9 +160,9 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
       zone.current = null;
       onDrag?.(false);
       const up = -g.dy > Math.abs(g.dx);
-      if (up && (-g.dy > FAR || -g.vy > FLICK)) return fling("up", g.vy);
-      if (!up && (g.dx > FAR || g.vx > FLICK)) return fling("right", g.vx);
-      if (!up && (g.dx < -FAR || g.vx < -FLICK)) return fling("left", g.vx);
+      if (up && (-g.dy > FAR || -g.vy > FLICK)) return flingRef.current("up");
+      if (!up && (g.dx > FAR || g.vx > FLICK)) return flingRef.current("right", g.vx);
+      if (!up && (g.dx < -FAR || g.vx < -FLICK)) return flingRef.current("left", g.vx);
       Animated.spring(pan, { toValue: { x: 0, y: 0 }, ...SNAP, useNativeDriver: false }).start();
     },
     onPanResponderTerminate: () => {
@@ -177,7 +195,7 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
               // A drag that starts on the top card is the card's, so the page under it stops scrolling until you let go.
               onTouchStart={first ? () => onDrag?.(true) : undefined} onTouchEnd={first ? () => onDrag?.(false) : undefined}
               onTouchCancel={first ? () => onDrag?.(false) : undefined}>
-              <Pressable disabled={!first} accessibilityRole="button" accessibilityLabel={t.title}
+              <Pressable disabled={!first || leaving !== null} accessibilityRole="button" accessibilityLabel={t.title}
                 accessibilityHint="Swipe right when done, left for tomorrow, up to execute it on your computer"
                 accessibilityActions={[{ name: "done", label: "Done" }, { name: "tomorrow", label: "Tomorrow" }, { name: "run", label: "Execute" }]}
                 onAccessibilityAction={(e) => fling({ done: "right", tomorrow: "left", run: "up" }[e.nativeEvent.actionName])}

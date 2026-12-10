@@ -37,6 +37,8 @@ This requires deploying the matching hosted callback and allowing the native-mar
 
 Home, Inbox and Upcoming are the app's own screens, from the hosted app's mobile API (`src/server/mobile.ts`, `src/app/api/mobile/`): `home` (today, the calendar, and what the agents wait for you about: questions and permissions to answer here, sessions waiting in their terminal, finished ones with a report; `Server-Timing` says where its time went), `list?which=inbox|upcoming`, `tasks` (quick add) and `tasks/<id>` (check off), and `answer` (an agent's question or permission, with a current two-factor code where the account asks for one). The phone keeps the last copy of each (`api.js`), so they open at once and offline. Other pages of the planner slide in over them in a WebView, which shows the page's shape until it's there; one hidden view loads a page after start so the first one you open finds the web engine warm.
 
+**Done** and **Tomorrow** offer six seconds to undo the change before the phone saves it. Completed tasks fade out of Inbox and other open-task lists. From Home or a task's details, **Execute** offers the selected computer's agent accounts and their models. Home keeps a task off the cards while its start request is pending or its session is running.
+
 ## Execute on your computer
 
 The **Agents** tab shows the agent threads on one of your computers and starts new ones there: T3 Code's web app, served by T3's server that PacedMind runs on that computer. Sessions are those threads, so the app has no Sessions tab.
@@ -45,7 +47,7 @@ Not paired yet, it lists your computers (`computers.jsx`, `/api/mobile/computers
 
 Or with a code: on the computer, open PacedMind → **Devices** (the foot of the sidebar) → **Show pairing code**, or Settings → General → Execute → **Pair a computer** (`src/lib/pair-code.ts`), and on the phone choose **Use a pairing code instead** (an older pairing link, `http://192.168.1.5:3999/pair#token=…`, works too).
 
-The app accepts only such a pairing for a private address (`executePairing`, `readPairCode` and `sealedPairing` in `navigation.cjs`), keeps only the computer's address and name (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. Holding the Agents tab reloads it, picks another computer or forgets this one. Android allows cleartext and iOS local networking for this; see SECURITY.md.
+The app accepts only such a pairing for a private address (`executePairing`, `readPairCode` and `sealedPairing` in `navigation.cjs`), keeps only the computer's address and name (in `expo-secure-store`; T3's session is a cookie in the Execute view), and the Execute view stays on that one address. The computer picker above the thread list switches computers, and **Archived** opens their older threads. Holding the Execute tab also offers reload and forget. If the computer can't be reached, **Connect Tailscale** calls the Android client's Connect action or offers to run an iPhone shortcut named **Connect Tailscale**. On the iPhone, create the shortcut with Tailscale's **Connect** action once. Execute retries when you return to PacedMind. Android allows cleartext and iOS local networking for the paired connection (see SECURITY.md).
 
 ## Native builds
 

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Rect, Text as SvgText } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, TAB_H, TYPE, haptic } from "./theme";
-import { EventRow, LoadingGroup, TaskRow, dayTitle, markDone } from "./tasks";
+import { COLOR, EDGE, TAB_H, TYPE } from "./theme";
+import { EventRow, LoadingGroup, TaskRow, dayTitle } from "./tasks";
 import { Empty, Group, PageHead } from "./ui";
-import { useSheet } from "./sheet";
+import { useTaskChanges } from "./task-changes";
 
 const EMPTY = {
   inbox: ["Your inbox is clear", "Tasks without an area or project land here."],
@@ -23,7 +23,7 @@ export function ListScreen({ which, name = which, load, title, origin, api, onOp
   const [list, setList] = useState(() => cached(origin, name)?.data ?? null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
-  const { note } = useSheet();
+  const { changes, stage } = useTaskChanges();
 
   const fetchList = load ?? (() => api.list(which));
   const refresh = useCallback(() => fetchList().then((next) => {
@@ -54,24 +54,22 @@ export function ListScreen({ which, name = which, load, title, origin, api, onOp
     setRefreshing(false);
   }
 
-  async function toggle(task) {
-    const change = (done) => setList((current) => {
-      const next = markDone(current, task.id, done);
+  function toggle(task) {
+    stage(task.id, "done", () => setList((current) => {
+      if (!current) return current;
+      const next = { ...current, sections: current.sections.map((s) => ({
+        ...s, tasks: s.tasks.filter((t) => t.id !== task.id),
+      })) };
       cache(origin, name, next);
       return next;
-    });
-    change(!task.done);
-    try {
-      await api.done(task.id, !task.done);
-    } catch (e) {
-      haptic.warning();
-      change(task.done);
-      note(`Couldn't change the task. ${e.message}`);
-    }
+    }), onSignedOut);
   }
 
   const today = new Date();
-  const count = list?.sections.reduce((n, s) => n + s.tasks.filter((t) => !t.done).length, 0) ?? 0;
+  const sections = list?.sections.map((s) => ({
+    ...s, tasks: s.tasks.filter((t) => !t.done && changes.get(t.id)?.kind !== "done"),
+  }));
+  const count = sections?.reduce((n, s) => n + s.tasks.length, 0) ?? 0;
   const [emptyTitle, emptyText] = EMPTY[which] ?? ["Nothing here", ""];
 
   return (
@@ -84,10 +82,10 @@ export function ListScreen({ which, name = which, load, title, origin, api, onOp
           {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
         </PageHead>
         {!list && !error && <LoadingGroup rows={6} />}
-        {which === "upcoming" && list && <Load sections={list.sections} today={today} />}
-        {list?.sections.map((s) => {
+        {which === "upcoming" && sections && <Load sections={sections} today={today} />}
+        {sections?.map((s) => {
           if (!(s.events.length + s.tasks.length)) return null;
-          const open = s.title ? s.tasks.filter((t) => !t.done).length : 0;
+          const open = s.title ? s.tasks.length : 0;
           return (
             <Group key={s.id} label={s.title ? dayTitle(s.title, today) : null} count={open || null}>
               {s.events.map((e, j) => <EventRow key={e.id} event={e} last={!s.tasks.length && j === s.events.length - 1} />)}
@@ -96,7 +94,7 @@ export function ListScreen({ which, name = which, load, title, origin, api, onOp
             </Group>
           );
         })}
-        {list && !list.sections.some((s) => s.tasks.length || s.events.length) && <Empty title={emptyTitle} text={emptyText} />}
+        {sections && !sections.some((s) => s.tasks.length || s.events.length) && <Empty title={emptyTitle} text={emptyText} />}
       </ScrollView>
     </View>
   );

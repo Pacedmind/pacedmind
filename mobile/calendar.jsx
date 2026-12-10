@@ -10,6 +10,7 @@ import { COLOR, EDGE, FadeIn, ICON, Icon, SNAP, SUBTITLE, SURFACE, TAB_H, TITLE,
 import { EventRow, LoadingGroup, TaskRow, shortDate, timeOf } from "./tasks";
 import { Button, Choice, Fact, Group, PageHead, RoundButton, Row, SCRIM, SELECTED, SHEET, SheetHead, Track } from "./ui";
 import { useSheet } from "./sheet";
+import { useTaskChanges } from "./task-changes";
 import { useLock } from "./lock";
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -285,6 +286,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
   const { note } = useSheet();
+  const { changes, stage } = useTaskChanges();
   const scroller = useRef(null);
   // The day the hours were last scrolled to its time for, and whether you've scrolled them since.
   const placedFor = useRef({ day: null, touched: false });
@@ -368,7 +370,10 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   const [dayX, daySwipe] = useSwipe((step) => setDay((d) => addDays(d, step)));
   const [monthX, monthSwipe] = useSwipe((step) => setMonth((m) => (m ? addMonths(m, step) : m)));
 
-  const shown = days[day] ?? saved[day] ?? null;
+  const loaded = days[day] ?? saved[day] ?? null;
+  const shown = useMemo(() => loaded && changes.size ? {
+    ...loaded, tasks: loaded.tasks.map((t) => changes.get(t.id)?.kind === "done" ? { ...t, done: true } : t),
+  } : loaded, [loaded, changes]);
   const sorted = useMemo(() => sortDay(shown), [shown]);
 
   // On a new day the hours scroll to now (today), else to its first timed item or 08:00, until you scroll them yourself.
@@ -430,13 +435,14 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   async function toggle(task) {
     const flip = (done) => (d) => (d.tasks.some((t) => t.id === task.id)
       ? { ...d, tasks: d.tasks.map((t) => (t.id === task.id ? { ...t, done } : t)) } : d);
-    setDays((all) => edited(all, saved, flip(!task.done)));
+    if (changes.has(task.id)) return;
+    if (!task.done) {
+      stage(task.id, "done", () => setDays((all) => edited(all, saved, flip(true))), onSignedOut);
+      return;
+    }
+    setDays((all) => edited(all, saved, flip(false)));
     try {
-      const answer = await api.done(task.id, !task.done);
-      if (answer?.again) {
-        note(`Done. It comes back as ${answer.again}.`);
-        load(week);
-      }
+      await api.done(task.id, false);
     } catch (e) {
       setDays((all) => edited(all, saved, flip(task.done)));
       if (e instanceof SignedOut) onSignedOut?.();

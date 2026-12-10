@@ -6,12 +6,20 @@ export interface ModelOption {
   efforts: string[];
   speeds: { id: string; name: string }[];
 }
+export interface ExecuteAccount {
+  id: string;
+  name: string;
+  models: ModelOption[];
+}
+
 export interface ModelCatalog {
   checkedAt: string;
   models: ModelOption[];
   available: boolean;
   /** Execute's: none of its accounts for the agent is signed in there, so a thread of it would fail at once. */
   signedOut?: boolean;
+  /** Accounts this computer's Execute can start with, in its default order. */
+  accounts?: ExecuteAccount[];
 }
 export interface ModelSelection {
   agent: AgentId;
@@ -22,6 +30,7 @@ export interface ModelSelection {
 
 // These values reach two different shells and TOML. Catalogs and cloud rows must pass the same boundary.
 export const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/;
+export const EXECUTE_ACCOUNT_ID = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 const OPTION_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,29}$/;
 const record = (v: unknown): Record<string, unknown> => v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
 const label = (v: unknown, fallback: string) => typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 80) : fallback;
@@ -41,11 +50,9 @@ export function checkedModelSelection(value: unknown): ModelSelection | null {
   return result;
 }
 
-export function modelCatalogOf(value: unknown): ModelCatalog | undefined {
-  const v = record(value);
-  if (typeof v.checkedAt !== "string" || !Number.isFinite(Date.parse(v.checkedAt))) return undefined;
+function readModels(value: unknown): ModelOption[] {
   const models: ModelOption[] = [];
-  for (const raw of (Array.isArray(v.models) ? v.models : []).slice(0, 50)) {
+  for (const raw of (Array.isArray(value) ? value : []).slice(0, 50)) {
     const m = record(raw);
     if (typeof m.id !== "string" || !MODEL_ID.test(m.id) || models.some((x) => x.id === m.id)) continue;
     const efforts = [...new Set((Array.isArray(m.efforts) ? m.efforts : []).filter((x): x is string => typeof x === "string" && OPTION_ID.test(x)))].slice(0, 12);
@@ -55,9 +62,26 @@ export function modelCatalogOf(value: unknown): ModelCatalog | undefined {
     });
     models.push({ id: m.id, name: label(m.name, m.id), efforts, speeds });
   }
+  return models;
+}
+
+export function modelCatalogOf(value: unknown): ModelCatalog | undefined {
+  const v = record(value);
+  if (typeof v.checkedAt !== "string" || !Number.isFinite(Date.parse(v.checkedAt))) return undefined;
+  const models = readModels(v.models);
+  const accounts: ExecuteAccount[] = [];
+  for (const raw of (Array.isArray(v.accounts) ? v.accounts : []).slice(0, 12)) {
+    const a = record(raw);
+    if (typeof a.id !== "string" || !EXECUTE_ACCOUNT_ID.test(a.id) || accounts.some((x) => x.id === a.id)) continue;
+    const listed = readModels(a.models);
+    // Display labels are user-configured; auth fields, including email addresses, stay on the computer.
+    const name = label(a.name, a.id).trim();
+    if (listed.length) accounts.push({ id: a.id, name: name && !name.includes("@") ? name : a.id, models: listed });
+  }
   return {
     checkedAt: v.checkedAt, available: v.available === true && models.length > 0, models,
     ...(v.signedOut === true ? { signedOut: true } : {}),
+    ...(accounts.length ? { accounts } : {}),
   };
 }
 

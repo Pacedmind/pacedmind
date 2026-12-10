@@ -8,6 +8,7 @@ import { useNewTask } from "./newtask";
 import { AGENT, COLOR, DOT_ICON, DotIcon, EDGE, ICON, Icon, SUBTITLE, SkeletonRows, TAB_H, TYPE, animateLayout, haptic } from "./theme";
 import { EventRow, Section, TaskRow, markDone } from "./tasks";
 import { useSheet } from "./sheet";
+import { useTaskChanges } from "./task-changes";
 import { Deck } from "./deck";
 import { DotDisplay } from "./dots";
 import { DayTitle, LivePill } from "./header";
@@ -31,12 +32,15 @@ const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit"
  * list; and what an agent waits for you to answer (the agents' threads are Execute's). The
  * tab bar's + adds a task (`controls.add`). Opens on the last copy the phone saw; `start` is when it first shows.
  */
-export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSignedOut, onExecute, scroll, controls, start, awake }) {
+export function Home({ home: snapshot, error, at, api, onRefresh, onChange, onOpen, onSignedOut, onExecute, scroll, controls, start, awake }) {
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
   const [answering, setAnswering] = useState(null);
   const [view, setView] = useState("cards");
   const [locked, setLocked] = useState(false);
+  const [launching, setLaunching] = useState(() => new Set());
+  const launchInFlight = useRef(new Set());
+  const { changes, stage } = useTaskChanges();
   // Where the top card is while you drag it: its buttons fill by it and the display answers (deck.jsx, dots.jsx).
   const dragX = useSharedValue(0);
   const dragY = useSharedValue(0);
@@ -66,15 +70,17 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
   }
 
   async function toggle(task) {
-    onChange((h) => markDone(h, task.id, !task.done));
+    if (!task.done) {
+      stage(task.id, "done", () => onChange((h) => markDone(h, task.id, true)), onSignedOut);
+      return;
+    }
+    onChange((h) => markDone(h, task.id, false));
     try {
-      const { again } = await api.done(task.id, !task.done);
-      // A repeating task came back on its next date.
-      if (again) onRefresh();
+      await api.done(task.id, false);
     } catch (e) {
       haptic.warning();
       animateLayout();
-      onChange((h) => markDone(h, task.id, task.done));
+      onChange((h) => markDone(h, task.id, true));
       note(`Couldn't change the task. ${e.message}`);
     }
   }
@@ -85,17 +91,8 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
     toggle(task);
   }
 
-  /** Puts a task off to tomorrow: off today's list at once, back if the server refuses. */
-  async function tomorrow(task) {
-    onChange((h) => withTask(h, task.id, () => null));
-    try {
-      await api.tomorrow(task.id);
-      note("Moved to tomorrow.");
-    } catch (e) {
-      haptic.warning();
-      note(`Couldn't move it. ${e.message}`);
-      onRefresh();
-    }
+  function tomorrow(task) {
+    stage(task.id, "tomorrow", () => onChange((h) => withTask(h, task.id, () => null)), onSignedOut);
   }
 
   /**
@@ -103,12 +100,28 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
    * none came with it): off your cards at once, back if it doesn't go.
    */
   async function run(task, choice) {
-    const chosen = choice ?? await execute.choose(task);
-    if (!chosen) return;
-    const busy = (running) => onChange((h) => withTask(h, task.id, (t) => ({ ...t, running })));
-    busy(true);
-    if (await execute.start(task, chosen)) onRefresh();
-    else busy(false);
+    if (launchInFlight.current.has(task.id)) return;
+    launchInFlight.current.add(task.id);
+    try {
+      const chosen = choice ?? await execute.choose(task);
+      if (!chosen) return;
+      setLaunching((ids) => new Set(ids).add(task.id));
+      const sent = await execute.start(task, chosen);
+      if (sent) {
+        // Keep the handoff visible to Home while the computer receives the request or waits for approval.
+        const launchPendingUntil = sent.launchPendingUntil ?? Date.now() + 10_000;
+        onChange((h) => withTask(h, task.id, (t) => ({ ...t, launchPendingUntil })));
+      }
+      onRefresh();
+    } finally {
+      launchInFlight.current.delete(task.id);
+      setLaunching((ids) => {
+        if (!ids.has(task.id)) return ids;
+        const next = new Set(ids);
+        next.delete(task.id);
+        return next;
+      });
+    }
   }
 
   /** Everything a card does, in a sheet (holding it). */
@@ -221,9 +234,20 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
     if (value) answer(question, value);
   }
 
+  const home = snapshot && changes.size ? {
+    ...snapshot,
+    sections: snapshot.sections.map((s) => ({
+      ...s, tasks: s.tasks.flatMap((t) => {
+        const change = changes.get(t.id)?.kind;
+        if (change === "tomorrow") return [];
+        return [change === "done" ? { ...t, done: true } : t];
+      }),
+    })).filter((s) => s.tasks.length),
+  } : snapshot;
   const all = home?.sections.flatMap((s) => s.tasks) ?? [];
   const left = all.filter((t) => !t.done).length;
   const total = all.length;
+  const awaitingStart = all.some((t) => launching.has(t.id) || t.launchPendingUntil > Date.now());
   // The agents at work. A server from before `live`: the tasks an agent is at, without a clock.
   const live = home?.live ?? all.filter((t) => t.running).map((t) => ({ id: `task-${t.id}`, agent: t.doer ?? t.agent ?? "claude", since: null, waiting: false }));
   const overdue = home?.sections.find((s) => s.id === "overdue")?.tasks.filter((t) => !t.done).length ?? 0;
@@ -233,7 +257,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
     // A server from before `doer`: the task's own agent, else Claude Code.
     doer: t.doer ?? (t.agent === "human" ? "human" : (t.agent ?? "claude")),
   })))
-    .filter((t) => !t.done && !t.running) ?? [];
+    .filter((t) => !t.done && !t.running && !launching.has(t.id) && !(t.launchPendingUntil > Date.now())) ?? [];
 
   return (
     <View style={styles.screen}>
@@ -275,7 +299,7 @@ export function Home({ home, error, at, api, onRefresh, onChange, onOpen, onSign
           </View>
           : home.sections.length > 0 && <View style={styles.empty}>
             <Icon d={ICON.check} size={28} color={COLOR.mut} width={2} />
-            <Text style={styles.emptyTitle}>All clear for today</Text>
+            <Text style={styles.emptyTitle}>{awaitingStart ? "Waiting for the session to start" : "All clear for today"}</Text>
             <Pressable accessibilityRole="button" onPress={() => onOpen("/upcoming", "Upcoming")} style={styles.retry}>
               <Text style={styles.retryText}>{"See what's next"}</Text>
             </Pressable>

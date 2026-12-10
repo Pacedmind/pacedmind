@@ -672,6 +672,7 @@ export function startSession(
     agent?: AgentId; surface?: Surface; reason: LaunchReason; expect?: { key: string; agent: AgentId; folder: string; surface: Surface; modelSettings: ModelSelection | null };
     /** The agent that asked for it ("ChatGPT", "Claude Code"), for the marker next to the session. A label only. */
     requestedBy?: string | null;
+    executeAccountId?: string | null;
   },
 ): Promise<LaunchResult> {
   return exclusive(async () => {
@@ -701,12 +702,16 @@ export function startSession(
     // picks the folder, agent and model (or asks), as its button does. A request (an agent's, one from elsewhere, or
     // one you allowed) starts its thread right away from here, with the task's model settings, so it runs while nobody
     // is at the window. Only the agent's own cloud, which Execute doesn't reach, still starts from the launcher.
-    if (surface !== "cloud" && executeHere()) {
+    const inExecute = surface !== "cloud" && executeHere();
+    if (options.executeAccountId && !inExecute) {
+      return { ok: false, error: "The selected account needs Execute on this computer. Start again after turning on Execute." };
+    }
+    if (inExecute) {
       if (e && (e.key !== task.key || e.agent !== agent || e.folder !== plannedFolder(task) || JSON.stringify(e.modelSettings) !== JSON.stringify(task.modelSettings))) {
         return { ok: false, error: `${task.key} changed after you allowed it (its task, agent, folder or model settings). Ask for the session again.` };
       }
       if (options.reason === "you") return { ok: true, execute: true, message: `Opened ${task.key} in Execute` };
-      return startInExecute(task, project, agent, options.reason, device.deviceId, options.requestedBy ?? null);
+      return startInExecute(task, project, agent, options.reason, device.deviceId, options.requestedBy ?? null, options.executeAccountId);
     }
     const problem = surfaceProblem(agent, surface);
     if (problem) return { ok: false, error: problem };
@@ -744,6 +749,7 @@ export function startSession(
  */
 async function startInExecute(
   task: Task, project: Project | null, agent: AgentId, reason: LaunchReason, deviceId: string | null, requestedBy: string | null,
+  executeAccountId?: string | null,
 ): Promise<LaunchResult> {
   const { folder, error } = resolveFolder(task);
   if (!folder) return { ok: false, error };
@@ -752,7 +758,7 @@ async function startInExecute(
   const { startTaskThread } = await import("./execute/launch");
   // Where its folder stands, for the changes its report shows (diff.ts).
   await noteStart(session.id, folder);
-  const r = await startTaskThread(session, task, project, folder);
+  const r = await startTaskThread(session, task, project, folder, executeAccountId);
   if (!r.ok) {
     await repo.updateSession(session.id, { status: "failed", endedAt: session.startedAt, note: r.error.slice(0, 2000) });
     await repo.addSessionEvent(session.id, "failed", r.error.slice(0, 2000));

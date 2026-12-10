@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, AppState, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import * as SecureStore from "expo-secure-store";
 import { executeNavigation, executeOrigin, executePairing } from "./navigation.cjs";
@@ -8,6 +8,7 @@ import Reanimated from "react-native-reanimated";
 import { HARDENED, Loading, Progress, styles as web, useKeyboardLift } from "./web";
 import { useOpenOutside, useSheet } from "./sheet";
 import { Computers } from "./computers";
+import { ConnectTailscale } from "./tailscale";
 
 /** The paired computer's Execute origin (http://100.101.2.3:4321): an address, no secret. Its session is a cookie in its view. */
 const EXECUTE_KEY = "pacedmind.execute.origin";
@@ -40,8 +41,22 @@ const WATCH = `(function () {
       window.ReactNativeWebView.postMessage(state);
     }
   }
-  setInterval(check, 200);
-  check();
+  function observe() {
+    var root = document.getElementById("root");
+    if (root) new MutationObserver(check).observe(root, { childList: true });
+    check();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", observe, { once: true });
+  else observe();
+  window.addEventListener("popstate", check);
+  ["pushState", "replaceState"].forEach(function (name) {
+    var change = history[name];
+    history[name] = function () {
+      var result = change.apply(this, arguments);
+      check();
+      return result;
+    };
+  });
 })();
 true;`;
 
@@ -114,6 +129,21 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
     Object.values(timers.current).forEach(clearTimeout);
     timers.current = {};
   }, [navigation]);
+  const reload = useCallback(() => {
+    setFailed(false);
+    setAgain(false);
+    setStart(`${paired}/`);
+    setNavigation((value) => value + 1);
+  }, [paired]);
+
+  useEffect(() => {
+    if (!active || !failed) return;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") reload();
+    });
+    return () => subscription.remove();
+  }, [active, failed, reload]);
+
   useEffect(() => {
     controls.current = {
       back: () => {
@@ -190,12 +220,7 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
     });
   }
 
-  function reload() {
-    setFailed(false);
-    setAgain(false);
-    setStart(`${paired}/`);
-    setNavigation((value) => value + 1);
-  }
+
 
   /** The computer forgot this phone: the effect below asks it again, or the view says so. */
   function forgotten(at) {
@@ -209,6 +234,10 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
     try {
       state = JSON.parse(data);
     } catch {
+      return;
+    }
+    if (state?.chooseComputer === true) {
+      switchComputer();
       return;
     }
     if (state && Array.isArray(state.open)) {
@@ -346,6 +375,10 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
         <Pressable accessibilityRole="button" onPress={reload} style={web.retry}>
           <Text style={web.retryText}>Try again</Text>
         </Pressable>
+        <ConnectTailscale onConnecting={() => {
+          clearTimeout(timers.current.tailscale);
+          timers.current.tailscale = setTimeout(reload, 1600);
+        }} />
         <Pressable accessibilityRole="button" onPress={switchComputer} style={styles.link}>
           <Text style={styles.linkText}>Use another computer</Text>
         </Pressable>

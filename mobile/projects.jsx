@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
-import { SignedOut, cache } from "./api";
+import { SignedOut } from "./api";
 import { AGENT, COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, animateLayout, haptic } from "./theme";
 import { Empty, Fact, Group, PageHead, RoundButton, Row, Track } from "./ui";
 import { TaskRow, shortDate } from "./tasks";
 import { useSheet } from "./sheet";
+import { useTaskChanges } from "./task-changes";
 import { Dot, PageFrame, Stats, useNow, usePageData, usePull } from "./sessions";
 
 const DAY = 86_400_000;
@@ -367,25 +368,10 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
   const today = dayOf(now);
   const { note, ask } = useSheet();
   const web = onOpenWeb ?? ((path, label) => onOpen(path, label));
-  const { setData } = page;
+  const { changes, stage } = useTaskChanges();
 
-  async function toggle(task) {
-    const flip = (done) => setData((current) => {
-      const next = withDone(current, task.id, done);
-      if (next) cache(origin, name, next);
-      return next;
-    });
-    flip(!task.done);
-    try {
-      await api.done(task.id, !task.done);
-    } catch (e) {
-      flip(task.done);
-      if (e instanceof SignedOut) onSignedOut?.();
-      else {
-        haptic.warning();
-        note(`Couldn't change the task. ${e.message}`);
-      }
-    }
+  function toggle(task) {
+    stage(task.id, "done", () => page.setData((current) => withDone(current, task.id, true)), onSignedOut);
   }
 
   /** The project's menu: put it aside (Settings → Hidden areas and projects brings it back), or its planner page. */
@@ -435,6 +421,9 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
     <PageFrame page={page} origin={origin} url={url} title={title} onClose={onClose} active={active} reload={reload}>
       {() => {
         const { data: p, error, gone } = page;
+        const open = (list) => list.filter((t) => !t.done && changes.get(t.id)?.kind !== "done");
+        const tasks = p ? open(p.tasks) : [];
+        const related = p ? open(p.related) : [];
         return (
           <ScrollView contentContainerStyle={styles.scroll} refreshControl={refreshControl}>
             {/* Its name in full, wrapping as long as it is, and its area under it. */}
@@ -458,10 +447,10 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
               : <Track done={p.done} total={p.total} color={p.color ?? COLOR.fg} style={styles.track} />)}
             {p && <Group>{facts(p)}</Group>}
 
-            {p && p.tasks.length > 0 && <Group label="Open" count={p.tasks.filter((t) => !t.done).length}>{rows(p.tasks)}</Group>}
-            {p && !p.tasks.length ? <Empty title={p.total ? "Nothing open" : "No tasks yet"}
+            {p && tasks.length > 0 && <Group label="Open" count={tasks.length}>{rows(tasks)}</Group>}
+            {p && !tasks.length ? <Empty title={p.total ? "Nothing open" : "No tasks yet"}
               text={p.total ? `Every task in ${p.name} is done.` : "Add them in the planner, or ask an agent to plan the project with you."} /> : null}
-            {p && p.related.length > 0 && <Group label="Related" count={p.related.filter((t) => !t.done).length}>{rows(p.related)}</Group>}
+            {p && related.length > 0 && <Group label="Related" count={related.length}>{rows(related)}</Group>}
           </ScrollView>
         );
       }}

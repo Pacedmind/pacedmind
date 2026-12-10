@@ -1,3 +1,4 @@
+import { EXECUTE_ACCOUNT_ID } from "@/lib/agent-models";
 import { NO_STORE, guardMobileRead, guardMobileWrite, mobileRunOptions, mobileStart } from "@/server/mobile";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export async function GET(_request: Request, ctx: RouteContext<"/api/mobile/task
 }
 
 /**
- * Hands a task to an agent on one of your computers, from the phone: `{ agent?, deviceId?, model?, effort?, code? }`
+ * Hands a task to an agent on one of your computers, from the phone: `{ agent?, deviceId?, executeAccountId?, model?, effort?, code? }`
  * (mobileStart). Refused with `needCode` until a current two-factor code goes with it, unless that computer takes
  * requests without one, and with `needAgent` for a task you do yourself until the phone names Claude Code or Codex.
  */
@@ -35,13 +36,17 @@ export async function POST(request: Request, ctx: RouteContext<"/api/mobile/task
     if (!id) return Response.json({ error: "No such task" }, { status: 404, headers: NO_STORE });
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const agent = body?.agent === "claude" || body?.agent === "codex" ? (body.agent as "claude" | "codex") : null;
-    const run = { agent, deviceId: text(body?.deviceId, 100), model: text(body?.model, 200), effort: text(body?.effort, 40) };
+    const accountId = body?.executeAccountId;
+    if (accountId != null && (typeof accountId !== "string" || !EXECUTE_ACCOUNT_ID.test(accountId))) {
+      return Response.json({ error: "Pick an Execute account again." }, { status: 400, headers: NO_STORE });
+    }
+    const run = { agent, deviceId: text(body?.deviceId, 100), executeAccountId: accountId, model: text(body?.model, 200), effort: text(body?.effort, 40) };
     const r = await mobileStart(id, run, text(body?.code, 20) ?? "");
     if (!r.ok) {
       return Response.json({ error: r.error, needCode: !!r.needCode, needAgent: !!r.needAgent },
         { status: r.needCode ? 403 : 409, headers: NO_STORE });
     }
-    return Response.json({ message: r.message }, { headers: NO_STORE });
+    return Response.json({ message: r.message, launchPendingUntil: r.launchPendingUntil }, { headers: NO_STORE });
   } catch (e) {
     if (e instanceof Response) return e;
     throw e;
