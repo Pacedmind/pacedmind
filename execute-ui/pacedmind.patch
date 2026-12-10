@@ -430,7 +430,7 @@ index eae9e43459..545c984bcd 100644
          <div className="contents @xl/composer-surface:hidden">
            <RunContextSelector
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec562059..0e471d41d5 100644
+index fbec562059..16a929d853 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -125,6 +125,7 @@ import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
@@ -516,17 +516,7 @@ index fbec562059..0e471d41d5 100644
              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
              <ChatHeader
                activeThreadEnvironmentId={activeThread.environmentId}
-@@ -3430,7 +3451,8 @@ export default function ChatView(props: ChatViewProps) {
-             />
-             <div
-               {...conversationArea}
--              className="relative flex min-h-0 flex-1 flex-col bg-background"
-+              // PacedMind: its faint landscape behind the conversation (index.css), as behind its own pages.
-+              className="pacedmind-landscape relative flex min-h-0 flex-1 flex-col bg-background"
-             >
-               <WorkspaceMutationIdContext value={workspaceMutationId}>
-                 <ThreadTimeline
-@@ -3577,11 +3599,15 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3577,11 +3598,15 @@ export default function ChatView(props: ChatViewProps) {
                              : undefined
                          }
                        >
@@ -547,7 +537,7 @@ index fbec562059..0e471d41d5 100644
                        </div>
                      </div>
                    ) : null}
-@@ -3596,7 +3622,11 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3596,7 +3621,11 @@ export default function ChatView(props: ChatViewProps) {
                    >
                      <ChildThreadApprovals threadRef={activeThreadRef} />
                      <div className="relative">
@@ -560,7 +550,7 @@ index fbec562059..0e471d41d5 100644
                          <ComposerSurface.Host
                            inert={queuedRunEdit.isSaving}
                            aria-busy={queuedRunEdit.isSaving}
-@@ -3730,6 +3760,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3730,6 +3759,7 @@ export default function ChatView(props: ChatViewProps) {
                                  getShortcutContext={getShortcutContextStable}
                                  terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                  gitCwd={gitCwd}
@@ -568,7 +558,7 @@ index fbec562059..0e471d41d5 100644
                                  pullRequestProjectId={
                                    supportsPullRequests ? (activeProject?.id ?? null) : null
                                  }
-@@ -3743,6 +3774,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3743,6 +3773,7 @@ export default function ChatView(props: ChatViewProps) {
                                  permissionsShownInStrip={
                                    showComposerContextStrip && !isServerThread
                                  }
@@ -576,7 +566,7 @@ index fbec562059..0e471d41d5 100644
                                  promptRef={promptRef}
                                  composerImagesRef={composerImagesRef}
                                  composerFilesRef={composerFilesRef}
-@@ -3789,64 +3821,93 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3789,64 +3820,93 @@ export default function ChatView(props: ChatViewProps) {
                              data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                              className="relative z-0"
                            >
@@ -891,19 +881,6 @@ index d6977fc043..a4c7c2312a 100644
  // Brand marks from Simple Icons (CC0).
  export const OpenRouterIcon: Icon = ({ className, ...props }) => (
    <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>
-diff --git a/apps/web/src/components/NoActiveThreadState.tsx b/apps/web/src/components/NoActiveThreadState.tsx
-index 651c664b6a..c231b4f813 100644
---- a/apps/web/src/components/NoActiveThreadState.tsx
-+++ b/apps/web/src/components/NoActiveThreadState.tsx
-@@ -6,7 +6,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
- export function NoActiveThreadState() {
-   return (
-     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
--      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-+      <div className="pacedmind-landscape flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-           {isElectron ? (
-             <span className="text-xs text-muted-foreground/50">No active thread</span>
 diff --git a/apps/web/src/components/PacedMindPhone.tsx b/apps/web/src/components/PacedMindPhone.tsx
 new file mode 100644
 index 0000000000..66abb537a8
@@ -8063,7 +8040,7 @@ index f96baf908b..a9280a9573 100644
        if (clicked._tag === "Failure" || clicked.value === null) return;
        const action: ThreadActionMenuId = clicked.value;
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..25a97cf1f7 100644
+index 771c714b1f..72ae2b96cd 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -8080,7 +8057,7 @@ index 771c714b1f..25a97cf1f7 100644
  }
  
  @theme inline {
-@@ -1277,6 +1279,370 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1279,349 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -8177,27 +8154,6 @@ index 771c714b1f..25a97cf1f7 100644
 +/* PacedMind's surfaces are flat: no grain, which lightens the near-black to gray. */
 +html[data-pacedmind] {
 +  --surface-grain: none;
-+}
-+
-+/* PacedMind's landscape behind the conversation, as behind its own pages (its .content-landscape, served by
-+   PacedMind at /backgrounds/landscape.webp): a veil of the background's own colour lets a few percent through. Not on
-+   the phone, whose page PacedMind's share port serves without it. */
-+html[data-pacedmind]:not([data-pacedmind-phone]) .pacedmind-landscape {
-+  --landscape-veil: color-mix(in srgb, var(--background) 94%, transparent);
-+  background-image:
-+    linear-gradient(var(--landscape-veil), var(--landscape-veil)),
-+    url("/backgrounds/landscape.webp");
-+  background-size:
-+    100% 100%,
-+    cover;
-+  background-position:
-+    center,
-+    center bottom;
-+  background-repeat: no-repeat;
-+}
-+
-+html[data-pacedmind].dark:not([data-pacedmind-phone]) .pacedmind-landscape {
-+  --landscape-veil: color-mix(in srgb, var(--background) 90%, transparent);
 +}
 +
 +@media (min-width: 48rem) {

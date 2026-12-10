@@ -21,7 +21,6 @@
     "desktop": "node scripts/build-desktop.mjs",
     "release": "node scripts/release.mjs",
     "icons": "node scripts/make-icons.mjs",
-    "landscape": "node scripts/ascii-landscape.mjs",
     "cursor-themes": "node scripts/cursor-themes.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "skills": "node scripts/install-skills.mjs",

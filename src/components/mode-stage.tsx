@@ -46,7 +46,7 @@ export function ModeStage({ sidebar, children }: { sidebar: ReactNode; children:
         {/* On a phone the sidebar is a panel over the page, and the page takes the whole width. */}
         <main
           style={beside ? { left: content.x, top: content.y, width: content.w, height: content.h } : undefined}
-          className={cx("content-landscape flex min-w-0 overflow-hidden rounded-[10px] border border-line bg-panel",
+          className={cx("flex min-w-0 overflow-hidden rounded-[10px] border border-line bg-panel",
             beside ? "absolute z-20"
               : cx("m-2 ml-0 flex-1 max-md:m-0 max-md:rounded-none max-md:border-x-0 max-md:border-b-0", overExecute && "ml-2"))}>
           {children}

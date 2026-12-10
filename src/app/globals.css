@@ -124,18 +124,6 @@ html[data-theme="light"] {
   }
 }
 
-/* The landscape behind the content card (public/backgrounds/landscape.webp, scripts/ascii-landscape.mjs): a veil of
-   the card's own colour over it lets a few percent through, there without competing with the page. Execute's
-   conversation has the same (the fork's .pacedmind-landscape). */
-.content-landscape {
-  --landscape-veil: color-mix(in srgb, var(--color-panel) 90%, transparent);
-  background-image: linear-gradient(var(--landscape-veil), var(--landscape-veil)), url("/backgrounds/landscape.webp");
-  background-size: 100% 100%, cover;
-  background-position: center, center bottom;
-  background-repeat: no-repeat;
-}
-html[data-theme="light"] .content-landscape { --landscape-veil: color-mix(in srgb, var(--color-panel) 94%, transparent); }
-
 /* Frameless task notes: only the header drags; the controls remain clickable. */
 .task-note-titlebar { -webkit-app-region: drag; }
 .task-note-titlebar button { -webkit-app-region: no-drag; }
