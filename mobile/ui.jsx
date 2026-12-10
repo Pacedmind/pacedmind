@@ -394,19 +394,18 @@ export const DotButton = memo(function DotButton({ icon, label, caption, primary
 
     // The fill: a glass filling from the bottom, its surface rippling, calm when empty and when full.
     const amp = (small ? 1 : 1.8) * Math.sin(p * Math.PI);
-    const water = Skia.Path.Make();
+    const water = Skia.PathBuilder.Make();
     water.moveTo(0, level);
     for (let x = 0; x <= size; x += 2) water.lineTo(x, level + amp * Math.sin(x / 6 + p * 11));
     water.lineTo(size, size);
     water.lineTo(0, size);
     water.close();
-    const glass = Skia.Path.Make();
-    glass.addCircle(c, c, r);
+    const glass = Skia.Path.Circle(c, c, r);
     canvas.save();
     canvas.clipPath(glass, ClipOp.Intersect, true);
     paint.setColor(Skia.Color(tint));
     paint.setAlphaf(1);
-    canvas.drawPath(water, paint);
+    canvas.drawPath(water.build(), paint);
     canvas.restore();
 
     // The ring as a line, in the fill's colour.
