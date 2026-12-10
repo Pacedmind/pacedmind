@@ -40,7 +40,7 @@ import { useOpenBilling } from "../billing";
 import { ConfirmDialog } from "../dialog";
 import { AgentIcon, AreaIconSvg, AreaMark, Icon, type IconName } from "../icons";
 import { ExecuteSettingsFrame } from "../settings-frame";
-import { useSettingsFromExecute, useSwitchMode } from "../mode-switch";
+import { useExecuteContent, useSettingsFromExecute, useSwitchMode } from "../mode-switch";
 import { ImportProjects } from "../import-projects";
 import { MAC_PERMISSIONS, MacPermissionState, macReady, useMacPermissions } from "../mac-permissions";
 import { AreaWorkspace } from "../area-workspace";
@@ -205,8 +205,10 @@ export function SettingsShell({ menu, children }: { menu: SettingsGroup[]; child
   const current = useSelectedLayoutSegment();
   const router = useRouter();
   const nav = useRef<HTMLElement>(null);
-  // Opened from Execute, Settings are Execute's: their header leads back there.
-  const fromExecute = useSettingsFromExecute();
+  // Opened from Execute, Settings are Execute's: beside its thread list, which leads back (a thread, its switch), or,
+  // when it isn't in sight (a narrow window, the list hidden), with a way back in their header.
+  const content = useExecuteContent();
+  const fromExecute = useSettingsFromExecute() && !(content && content.x > 48);
   const switchMode = useSwitchMode();
   useEffect(() => {
     if (current) return;

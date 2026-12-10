@@ -92,6 +92,10 @@ Claude is a trademark of Anthropic, and Codex of OpenAI. PacedMind uses their na
 
 The sign-in page's **Continue with Google** button shows Google's "G" logo (`GoogleMark` in `src/app/login/forms.tsx`). It is a trademark of Google LLC, used in a sign-in button as Google's sign-in branding guidelines allow (https://developers.google.com/identity/branding-guidelines); the AGPL doesn't cover it.
 
+## Landscape photo
+
+The faint landscape behind the content card (`public/backgrounds/landscape.webp`, made by `scripts/ascii-landscape.mjs`) is drawn from the photo in `scripts/assets/landscape.jpg`: "Breathtaking Austrian Alps", the Dachstein mountains over Gosausee, by Dhm03 on Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Breathtaking_Austrian_Alps.JPG), dedicated to the public domain under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). No notice is required; this records where it came from.
+
 ## T3 Code
 
 Execute is built on [T3 Code](https://github.com/pingdotgg/t3code). Its web app, changed by `execute-ui/pacedmind.patch` and built by `scripts/execute-ui.mjs` from the commit in `execute-ui/UPSTREAM`, is what Execute shows; `src/server/execute/t3/` holds copies of its contracts. PacedMind starts T3 Code's own server, installed apart, and does not ship it. T3 Code is under the MIT License:

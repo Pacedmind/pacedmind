@@ -17,6 +17,7 @@ export function AreaDetail({ area, projects, onClose }: { area: Area; projects: 
   const tx = useTranslation();
   const { devices, hereId, desktop, folders } = useExecution();
   const own = projects.filter((p) => p.areaId === area.id);
+  const computers = oneEach(devices, hereId);
   return <aside aria-label={tx("Area details")} className="flex w-[340px] shrink-0 flex-col border-l border-line max-lg:w-[300px] max-md:fixed max-md:inset-0 max-md:z-30 max-md:w-auto max-md:border-l-0 max-md:bg-panel">
     <div className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-4">
       <AreaMark area={area} size={16} /><h2 className="min-w-0 flex-1 truncate font-medium text-strong">{area.name}</h2>
@@ -29,8 +30,8 @@ export function AreaDetail({ area, projects, onClose }: { area: Area; projects: 
         <AreaWorkspace bare key={`${area.id}-${area.folder}`} area={area} />
       </Section>}
       <Section title={tx("Computers")} action={<Link href="/settings/computers" className="text-[12px] text-mut hover:text-fg2">{tx("Manage")}</Link>}>
-        {devices.length ? <div className="divide-y divide-line rounded-lg border border-line2">
-          {devices.map((d) => <Computer key={d.id} device={d} area={area} projects={own} local={desktop && d.id === hereId} hereId={hereId} />)}
+        {computers.length ? <div className="divide-y divide-line rounded-lg border border-line2">
+          {computers.map(({ device: d, ids }) => <Computer key={d.id} device={d} ids={ids} area={area} projects={own} local={desktop && d.id === hereId} hereId={hereId} />)}
         </div> : <p className="text-[12px] text-mut2">{tx("None yet. Open the desktop app on a computer to add it.")}</p>}
       </Section>
       <Section title={tx("Projects")} action={<button type="button" onClick={() => openAdd({ areaId: area.id })} className="flex items-center gap-1 text-[12px] text-mut hover:text-fg2">
@@ -76,10 +77,30 @@ function Here({ project, found }: { project: Project; found: FoundFolder[] }) {
   return <span className="shrink-0 text-[11.5px] text-dim" title={tx("No folder of it on this computer")}>{tx("Not here")}</span>;
 }
 
+/**
+ * The account's computers, one each: every sign-in on a computer is an entry of its own, folded by name and system as
+ * Settings → Computers folds them. Each shows as this computer's entry when it's this one, else its latest.
+ */
+function oneEach(devices: Device[], hereId: string | null): { device: Device; ids: string[] }[] {
+  const seen = (d: Device) => Date.parse(d.lastSeenAt ?? d.createdAt) || 0;
+  const groups = new Map<string, Device[]>();
+  for (const d of devices) {
+    const key = `${d.name.trim().toLowerCase()}|${d.platform}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  return [...groups.values()].map((entries) => ({
+    device: entries.find((d) => d.id === hereId) ?? [...entries].sort((x, y) => seen(y) - seen(x))[0]!,
+    ids: entries.map((d) => d.id).filter(Boolean),
+  }));
+}
+
 /** One computer: where it stands, which of the area's projects use it, and a new task for one of its agents. */
-function Computer({ device: d, area, projects, local, hereId }: { device: Device; area: Area; projects: Project[]; local: boolean; hereId: string | null }) {
+function Computer({ device: d, ids, area, projects, local, hereId }: {
+  device: Device; ids: string[]; area: Area; projects: Project[]; local: boolean; hereId: string | null;
+}) {
   const tx = useTranslation();
-  const used = projects.filter((p) => (!!d.id && p.deviceId === d.id) || d.otherSessions.some((s) => s.projectId === p.id) || (local && !!p.folder));
+  // A project pinned to the computer with any of its sign-ins counts.
+  const used = projects.filter((p) => (!!p.deviceId && ids.includes(p.deviceId)) || d.otherSessions.some((s) => s.projectId === p.id) || (local && !!p.folder));
   const agents = (["claude", "codex"] as const).flatMap((agent) => (["terminal", "desktop"] as Surface[]).flatMap((runIn) => {
     const tools = d.agents[agent];
     if (!(runIn === "terminal" ? tools.cli : tools.app)) return [];

@@ -57,10 +57,12 @@ function navigate(router: ReturnType<typeof useRouter>, href: string) {
 export function useSwitchMode() {
   const router = useRouter();
   const path = usePathname();
+  // Settings opened from Execute are Execute's: Plan leaves them for the planner page you left, Execute closes them.
+  const overExecute = useSettingsFromExecute();
   return useCallback((to: Mode) => {
-    if (modeOf(path) === to) return;
+    if (!overExecute && modeOf(path) === to) return;
     navigate(router, to === "execute" ? "/execute" : (sessionStorage.getItem(PLAN_PAGE) ?? "/today"));
-  }, [router, path]);
+  }, [router, path, overExecute]);
 }
 
 // A task to start a thread for, left for Execute's frame (the fork's pacedmindTaskStart.ts, the same origin and tab,
@@ -101,6 +103,38 @@ export function useSettingsFromExecute(): boolean {
   const path = usePathname();
   const from = useSyncExternalStore(onSettingsFromExecute, settingsFromExecute, () => false);
   return from && isSettingsPath(path);
+}
+
+/** Where Execute's content card is in its frame (the frame covers the whole stage, so in the stage's coordinates). */
+export interface FrameBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// The frame reports it whenever it changes (the fork's reportPacedMindContent): Settings opened from Execute take
+// that place, beside Execute's thread list.
+let executeContent: FrameBox | null = null;
+const contentListeners = new Set<() => void>();
+
+/** ModeStage passes on what the frame said. */
+export function noteExecuteContent(box: FrameBox) {
+  executeContent = box;
+  for (const listener of contentListeners) listener();
+}
+
+/** Execute's content card, once the frame said where it is; null before, or when it has none on screen. */
+export function useExecuteContent(): FrameBox | null {
+  const box = useSyncExternalStore(
+    (listener) => {
+      contentListeners.add(listener);
+      return () => void contentListeners.delete(listener);
+    },
+    () => executeContent,
+    () => null,
+  );
+  return box && box.w > 0 && box.h > 0 ? box : null;
 }
 
 /** Opens a planner page from Execute's frame (its settings, which Settings shows there, still in Execute), crossfading. */

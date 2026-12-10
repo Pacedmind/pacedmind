@@ -430,7 +430,7 @@ index eae9e43459..545c984bcd 100644
          <div className="contents @xl/composer-surface:hidden">
            <RunContextSelector
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index fbec562059..16a929d853 100644
+index fbec562059..0e471d41d5 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -125,6 +125,7 @@ import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
@@ -516,7 +516,17 @@ index fbec562059..16a929d853 100644
              {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
              <ChatHeader
                activeThreadEnvironmentId={activeThread.environmentId}
-@@ -3577,11 +3598,15 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3430,7 +3451,8 @@ export default function ChatView(props: ChatViewProps) {
+             />
+             <div
+               {...conversationArea}
+-              className="relative flex min-h-0 flex-1 flex-col bg-background"
++              // PacedMind: its faint landscape behind the conversation (index.css), as behind its own pages.
++              className="pacedmind-landscape relative flex min-h-0 flex-1 flex-col bg-background"
+             >
+               <WorkspaceMutationIdContext value={workspaceMutationId}>
+                 <ThreadTimeline
+@@ -3577,11 +3599,15 @@ export default function ChatView(props: ChatViewProps) {
                              : undefined
                          }
                        >
@@ -537,7 +547,7 @@ index fbec562059..16a929d853 100644
                        </div>
                      </div>
                    ) : null}
-@@ -3596,7 +3621,11 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3596,7 +3622,11 @@ export default function ChatView(props: ChatViewProps) {
                    >
                      <ChildThreadApprovals threadRef={activeThreadRef} />
                      <div className="relative">
@@ -550,7 +560,7 @@ index fbec562059..16a929d853 100644
                          <ComposerSurface.Host
                            inert={queuedRunEdit.isSaving}
                            aria-busy={queuedRunEdit.isSaving}
-@@ -3730,6 +3759,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3730,6 +3760,7 @@ export default function ChatView(props: ChatViewProps) {
                                  getShortcutContext={getShortcutContextStable}
                                  terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                  gitCwd={gitCwd}
@@ -558,7 +568,7 @@ index fbec562059..16a929d853 100644
                                  pullRequestProjectId={
                                    supportsPullRequests ? (activeProject?.id ?? null) : null
                                  }
-@@ -3743,6 +3773,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3743,6 +3774,7 @@ export default function ChatView(props: ChatViewProps) {
                                  permissionsShownInStrip={
                                    showComposerContextStrip && !isServerThread
                                  }
@@ -566,7 +576,7 @@ index fbec562059..16a929d853 100644
                                  promptRef={promptRef}
                                  composerImagesRef={composerImagesRef}
                                  composerFilesRef={composerFilesRef}
-@@ -3789,64 +3820,93 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3789,64 +3821,93 @@ export default function ChatView(props: ChatViewProps) {
                              data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                              className="relative z-0"
                            >
@@ -881,6 +891,19 @@ index d6977fc043..a4c7c2312a 100644
  // Brand marks from Simple Icons (CC0).
  export const OpenRouterIcon: Icon = ({ className, ...props }) => (
    <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>
+diff --git a/apps/web/src/components/NoActiveThreadState.tsx b/apps/web/src/components/NoActiveThreadState.tsx
+index 651c664b6a..c231b4f813 100644
+--- a/apps/web/src/components/NoActiveThreadState.tsx
++++ b/apps/web/src/components/NoActiveThreadState.tsx
+@@ -6,7 +6,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
+ export function NoActiveThreadState() {
+   return (
+     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
++      <div className="pacedmind-landscape flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
+           {isElectron ? (
+             <span className="text-xs text-muted-foreground/50">No active thread</span>
 diff --git a/apps/web/src/components/PacedMindPhone.tsx b/apps/web/src/components/PacedMindPhone.tsx
 new file mode 100644
 index 0000000000..66abb537a8
@@ -3777,10 +3800,10 @@ index 0000000000..fd98493865
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindModeSwitch.tsx b/apps/web/src/components/sidebar/PacedMindModeSwitch.tsx
 new file mode 100644
-index 0000000000..2a44694bfe
+index 0000000000..02398dd65c
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindModeSwitch.tsx
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,42 @@
 +import { pacedmindWord, requestPacedMindMode } from "~/pacedmind";
 +import { PacedMindIcon } from "./PacedMindIcon";
 +
@@ -3814,6 +3837,8 @@ index 0000000000..2a44694bfe
 +        aria-selected
 +        aria-label={execute}
 +        title={execute}
++        // Over PacedMind's Settings opened from here, it closes them; otherwise PacedMind is already here.
++        onClick={() => requestPacedMindMode("execute")}
 +        className="flex h-6 flex-1 cursor-pointer items-center justify-center rounded-[4px] bg-(--sidebar-row-selected) text-(--pacedmind-strong)"
 +      >
 +        <PacedMindIcon name="play" size={14} />
@@ -8038,7 +8063,7 @@ index f96baf908b..a9280a9573 100644
        if (clicked._tag === "Failure" || clicked.value === null) return;
        const action: ThreadActionMenuId = clicked.value;
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 771c714b1f..72ae2b96cd 100644
+index 771c714b1f..25a97cf1f7 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -169,9 +169,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
@@ -8055,7 +8080,7 @@ index 771c714b1f..72ae2b96cd 100644
  }
  
  @theme inline {
-@@ -1277,6 +1279,349 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1277,6 +1279,370 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    }
  }
  
@@ -8152,6 +8177,27 @@ index 771c714b1f..72ae2b96cd 100644
 +/* PacedMind's surfaces are flat: no grain, which lightens the near-black to gray. */
 +html[data-pacedmind] {
 +  --surface-grain: none;
++}
++
++/* PacedMind's landscape behind the conversation, as behind its own pages (its .content-landscape, served by
++   PacedMind at /backgrounds/landscape.webp): a veil of the background's own colour lets a few percent through. Not on
++   the phone, whose page PacedMind's share port serves without it. */
++html[data-pacedmind]:not([data-pacedmind-phone]) .pacedmind-landscape {
++  --landscape-veil: color-mix(in srgb, var(--background) 94%, transparent);
++  background-image:
++    linear-gradient(var(--landscape-veil), var(--landscape-veil)),
++    url("/backgrounds/landscape.webp");
++  background-size:
++    100% 100%,
++    cover;
++  background-position:
++    center,
++    center bottom;
++  background-repeat: no-repeat;
++}
++
++html[data-pacedmind].dark:not([data-pacedmind-phone]) .pacedmind-landscape {
++  --landscape-veil: color-mix(in srgb, var(--background) 90%, transparent);
 +}
 +
 +@media (min-width: 48rem) {
@@ -8407,10 +8453,10 @@ index 771c714b1f..72ae2b96cd 100644
  :root {
 diff --git a/apps/web/src/pacedmind.ts b/apps/web/src/pacedmind.ts
 new file mode 100644
-index 0000000000..872e9956fa
+index 0000000000..32bed1870f
 --- /dev/null
 +++ b/apps/web/src/pacedmind.ts
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,438 @@
 +// PacedMind: this build runs inside PacedMind's Execute page (a same-origin frame), which hands it its T3 server and
 +// session, and whose light or dark setting and fonts it follows. Your other devices (the phone app's Execute tab) open
 +// it from a computer's share port (PacedMind's src/server/execute/share.ts): there it has no frame and no PacedMind
@@ -8780,6 +8826,74 @@ index 0000000000..872e9956fa
 +    if (event.storageArea === window.sessionStorage && event.key === EXECUTE_OPEN && event.newValue)
 +      open();
 +  });
++  // Each page this frame goes to (a thread, a new one, home): PacedMind's Settings, shown over this frame's content
++  // card, close when you open something from the thread list beside them. A settings page only passes through here
++  // (it opens in PacedMind's Settings and the frame goes back), so it isn't one.
++  let lastRoute = `${history.location.pathname}${history.location.search}`;
++  let bouncing = false;
++  history.subscribe(() => {
++    const route = `${history.location.pathname}${history.location.search}`;
++    if (isSettingsPath(history.location.pathname)) {
++      // On its way to PacedMind's Settings: the page it goes back to next isn't one you opened.
++      bouncing = true;
++      return;
++    }
++    const bounced = bouncing;
++    bouncing = false;
++    if (route === lastRoute) return;
++    lastRoute = route;
++    if (!bounced) tellPacedMind({ pacedmind: "route", path: route });
++  });
++  reportPacedMindContent();
++}
++
++/**
++ * Tells PacedMind where this frame's content card is (T3's sidebar inset, beside the thread list), whenever it moves
++ * or changes size: PacedMind's Settings, opened from here, take its place and leave the thread list in sight, as
++ * Plan's Settings leave Plan's sidebar. A card of no size (none on screen) is sent as such.
++ */
++function reportPacedMindContent(): void {
++  let last = "";
++  let watched: Element | null = null;
++  const card = () => {
++    let best: Element | null = null;
++    let area = 0;
++    for (const el of document.querySelectorAll('main[data-slot="sidebar-inset"]')) {
++      const r = el.getBoundingClientRect();
++      if (r.width * r.height > area) {
++        best = el;
++        area = r.width * r.height;
++      }
++    }
++    return best;
++  };
++  const measure = () => {
++    const el = card();
++    if (el !== watched) {
++      if (watched) resize.unobserve(watched);
++      if (el) resize.observe(el);
++      watched = el;
++    }
++    const r = el?.getBoundingClientRect();
++    const rect = r
++      ? {
++          x: Math.round(r.left),
++          y: Math.round(r.top),
++          w: Math.round(r.width),
++          h: Math.round(r.height),
++        }
++      : { x: 0, y: 0, w: 0, h: 0 };
++    const key = `${rect.x},${rect.y},${rect.w},${rect.h}`;
++    if (key === last) return;
++    last = key;
++    tellPacedMind({ pacedmind: "content", rect });
++  };
++  const resize = new ResizeObserver(measure);
++  resize.observe(document.documentElement);
++  // The card changes with the page, and the thread list slides in and out: a light check catches both.
++  window.setInterval(measure, 400);
++  window.addEventListener("transitionend", measure);
++  measure();
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
 index 19c69c8c07..61b4de6c32 100644
