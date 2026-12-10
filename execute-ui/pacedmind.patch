@@ -5371,17 +5371,18 @@ index 0000000000..781266f92a
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSelection.tsx b/apps/web/src/components/sidebar/PacedMindSelection.tsx
 new file mode 100644
-index 0000000000..89dfeaefd6
+index 0000000000..980a41c165
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSelection.tsx
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,359 @@
 +// PacedMind: several threads chosen at once in Execute's thread list, and single keys that act on them, as in a mail
 +// or issue list. ⌘-click (Ctrl-click) adds or removes a thread, Shift-click takes the rows between, X adds or removes
 +// the thread under the pointer or the focus, ⌘A (Ctrl+A) takes every thread shown and Esc lets them go. A archives,
 +// D deletes, P pins (or unpins, when all are pinned) and R renames: the chosen threads when there are any, else the
 +// one under the pointer, else the one with the focus, never the open thread by itself, so a key pressed while reading
 +// does nothing. Keys never act while you type in a field or a dialog is open. The selection is T3's own store
-+// (threadSelectionStore.ts), which T3's Escape command clears too.
++// (threadSelectionStore.ts), which T3's Escape command clears too. Threads on a computer this window can't change now
++// (not connected, or paired to read only) are left out and stay chosen, and the message says which and why.
 +
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import {
@@ -5393,7 +5394,8 @@ index 0000000000..89dfeaefd6
 +  settlePromise,
 +  squashAtomCommandFailure,
 +} from "@t3tools/client-runtime/state/runtime";
-+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
++import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
++import { AsyncResult } from "effect/reactivity";
 +import { ArchiveIcon, PinIcon, PinOffIcon, Trash2Icon, XIcon } from "lucide-react";
 +import type { ReactNode } from "react";
 +
@@ -5401,7 +5403,10 @@ index 0000000000..89dfeaefd6
 +import { useThreadActions } from "../../hooks/useThreadActions";
 +import { readLocalApi } from "../../localApi";
 +import { readThreadShell } from "../../state/entities";
-+import { readEnvironmentScope } from "../../state/session";
++import { appAtomRegistry } from "../../rpc/atomRegistry";
++import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
++import { environmentSession, readEnvironmentScope } from "../../state/session";
++import { resolveEnvironmentOptionLabel } from "../BranchToolbar.logic";
 +import { useThreadSelectionStore } from "../../threadSelectionStore";
 +import { deleteSelectedThreadEntries } from "../Sidebar.logic";
 +import { Kbd } from "../ui/kbd";
@@ -5433,25 +5438,15 @@ index 0000000000..89dfeaefd6
 +  );
 +}
 +
-+/** Whether this connection may change every one of them; says so when it can't. */
-+function mayChange(threads: ReadonlyArray<EnvironmentThreadShell>): boolean {
-+  if (
-+    threads.every((thread) =>
-+      readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
-+    )
-+  ) {
-+    return true;
-+  }
-+  toastManager.add({
-+    type: "error",
-+    title: "Thread action unavailable",
-+    description:
-+      threads.length === 1
-+        ? "This connection cannot change this thread."
-+        : "This connection cannot change one or more of these threads.",
-+  });
-+  return false;
++/** Those of them this window may change now, and a sentence about the rest (where they run, and why), if any. */
++interface Changeable {
++  threads: EnvironmentThreadShell[];
++  left: number;
++  why: string | null;
 +}
++
++const joinNames = (names: string[]) =>
++  names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 +
 +/** Archive, delete and pin for one thread or many, with T3's own confirmations, undo and failures. */
 +export function useThreadBulkActions() {
@@ -5460,6 +5455,65 @@ index 0000000000..89dfeaefd6
 +  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
 +  const confirmThreadUnpin = useClientSettings((s) => s.confirmThreadUnpin);
 +  const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
++  const { environments } = useEnvironments();
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
++
++  const computerName = (environmentId: EnvironmentId) => {
++    if (environmentId === primaryEnvironmentId) return "this computer";
++    const env = environments.find((e) => e.environmentId === environmentId);
++    return env
++      ? resolveEnvironmentOptionLabel({
++          isPrimary: false,
++          environmentId: env.environmentId,
++          savedLabel: env.label,
++        })
++      : "another computer";
++  };
++
++  /**
++   * Splits them by whether this window may change them now (T3's operate scope on their computer, as its own commands
++   * check). The rest are named by computer: one that isn't connected (still connecting, or its connection failed), or
++   * one whose pairing lets this window only read its threads.
++   */
++  const changeable = (threads: ReadonlyArray<EnvironmentThreadShell>): Changeable => {
++    const ok: EnvironmentThreadShell[] = [];
++    const away = new Set<EnvironmentId>();
++    const readOnly = new Set<EnvironmentId>();
++    for (const thread of threads) {
++      if (readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
++        ok.push(thread);
++        continue;
++      }
++      const state = appAtomRegistry.get(environmentSession.sessionStateAtom(thread.environmentId));
++      const connected =
++        state._tag !== "Failure" && AsyncResult.getOrElse(state, () => null) !== null;
++      (connected ? readOnly : away).add(thread.environmentId);
++    }
++    const left = threads.length - ok.length;
++    const notes: string[] = [];
++    const names = (ids: Set<EnvironmentId>) => joinNames([...ids].map(computerName));
++    if (away.size)
++      notes.push(`${names(away)} ${away.size === 1 ? "isn't" : "aren't"} connected right now`);
++    if (readOnly.size) notes.push(`this window may only read threads on ${names(readOnly)}`);
++    const why = notes.join("; ");
++    return {
++      threads: ok,
++      left,
++      why: left ? `${why.charAt(0).toUpperCase()}${why.slice(1)}.` : null,
++    };
++  };
++
++  /** Says what was left out ("archive", "archived"); an error when nothing could be done. */
++  const tellLeftOut = (verb: string, done: string, { threads, left, why }: Changeable) => {
++    if (!left || !why) return;
++    toastManager.add({
++      type: threads.length ? "info" : "error",
++      title: threads.length
++        ? `${plural(left)} not ${done}`
++        : `Can't ${verb} ${left === 1 ? "this thread" : "these threads"}`,
++      description: why,
++    });
++  };
 +
 +  const confirm = async (message: string, destructive = false) => {
 +    const api = readLocalApi();
@@ -5471,21 +5525,30 @@ index 0000000000..89dfeaefd6
 +  };
 +
 +  /** Archives them, leaving out those still at work, which T3 doesn't archive. */
-+  const archive = async (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-+    if (threads.length === 0 || !mayChange(threads)) return;
++  const archive = async (chosen: ReadonlyArray<EnvironmentThreadShell>) => {
++    if (chosen.length === 0) return;
++    const split = changeable(chosen);
++    const threads = split.threads;
++    if (threads.length === 0) {
++      tellLeftOut("archive", "archived", split);
++      return;
++    }
 +    const idle = threads.filter((thread) => threadRuntimeCanArchive(thread.runtime));
 +    const busy = threads.length - idle.length;
 +    if (idle.length === 0) {
 +      toastManager.add({
 +        type: "error",
-+        title: threads.length === 1 ? "This thread is still working" : "These threads are still working",
++        title:
++          threads.length === 1 ? "This thread is still working" : "These threads are still working",
 +        description: "Stop them first, then archive them.",
 +      });
 +      return;
 +    }
 +    if (confirmThreadArchive) {
 +      const sure = await confirm(
-+        idle.length === 1 ? `Archive thread "${idle[0]!.title}"?` : `Archive ${plural(idle.length)}?`,
++        idle.length === 1
++          ? `Archive thread "${idle[0]!.title}"?`
++          : `Archive ${plural(idle.length)}?`,
 +      );
 +      if (!sure) return;
 +    }
@@ -5498,6 +5561,7 @@ index 0000000000..89dfeaefd6
 +      }
 +    }
 +    if (failures.length) failureToast(`Failed to archive ${plural(failures.length)}`, failures[0]);
++    tellLeftOut("archive", "archived", split);
 +    if (busy > 0) {
 +      toastManager.add({
 +        type: "info",
@@ -5508,22 +5572,35 @@ index 0000000000..89dfeaefd6
 +  };
 +
 +  /** Deletes them, after one confirmation when Settings asks for it. */
-+  const remove = async (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-+    if (threads.length === 0 || !mayChange(threads)) return;
++  const remove = async (chosen: ReadonlyArray<EnvironmentThreadShell>) => {
++    if (chosen.length === 0) return;
++    const split = changeable(chosen);
++    const threads = split.threads;
++    if (threads.length === 0) {
++      tellLeftOut("delete", "deleted", split);
++      return;
++    }
++    // Those left out are named before anything is deleted.
++    const leftOut = split.left ? `${plural(split.left)} stay: ${split.why}` : null;
 +    if (confirmThreadDelete) {
 +      const sure = await confirm(
-+        threads.length === 1
-+          ? [
-+              `Delete thread "${threads[0]!.title}"?`,
-+              "This permanently clears conversation history for this thread.",
-+            ].join("\n")
-+          : [
-+              `Delete ${plural(threads.length)}?`,
-+              "This permanently clears conversation history for these threads.",
-+            ].join("\n"),
++        [
++          ...(threads.length === 1
++            ? [
++                `Delete thread "${threads[0]!.title}"?`,
++                "This permanently clears conversation history for this thread.",
++              ]
++            : [
++                `Delete ${plural(threads.length)}?`,
++                "This permanently clears conversation history for these threads.",
++              ]),
++          ...(leftOut ? [leftOut] : []),
++        ].join("\n"),
 +        true,
 +      );
 +      if (!sure) return;
++    } else {
++      tellLeftOut("delete", "deleted", split);
 +    }
 +    const keys = threads.map(threadKeyOf);
 +    const byKey = new Map(threads.map((thread) => [threadKeyOf(thread), thread]));
@@ -5543,19 +5620,29 @@ index 0000000000..89dfeaefd6
 +    // What's gone leaves the selection; what failed stays chosen, to try again.
 +    removeFromSelection(
 +      threads
-+        .filter((thread) => readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) === null)
++        .filter(
++          (thread) => readThreadShell(scopeThreadRef(thread.environmentId, thread.id)) === null,
++        )
 +        .map(threadKeyOf),
 +    );
 +  };
 +
 +  /** Pins those that aren't, or unpins them all when every one is pinned. */
-+  const togglePin = async (threads: ReadonlyArray<EnvironmentThreadShell>) => {
-+    if (threads.length === 0 || !mayChange(threads)) return;
++  const togglePin = async (chosen: ReadonlyArray<EnvironmentThreadShell>) => {
++    if (chosen.length === 0) return;
++    const split = changeable(chosen);
++    const threads = split.threads;
++    if (threads.length === 0) {
++      tellLeftOut("pin", "pinned", split);
++      return;
++    }
 +    const unpinning = threads.every((thread) => thread.pinnedAt != null);
 +    const targets = unpinning ? threads : threads.filter((thread) => thread.pinnedAt == null);
 +    if (unpinning && confirmThreadUnpin) {
 +      const sure = await confirm(
-+        targets.length === 1 ? `Unpin thread "${targets[0]!.title}"?` : `Unpin ${plural(targets.length)}?`,
++        targets.length === 1
++          ? `Unpin thread "${targets[0]!.title}"?`
++          : `Unpin ${plural(targets.length)}?`,
 +      );
 +      if (!sure) return;
 +    }
@@ -5568,8 +5655,12 @@ index 0000000000..89dfeaefd6
 +      }
 +    }
 +    if (failures.length) {
-+      failureToast(`Failed to ${unpinning ? "unpin" : "pin"} ${plural(failures.length)}`, failures[0]);
++      failureToast(
++        `Failed to ${unpinning ? "unpin" : "pin"} ${plural(failures.length)}`,
++        failures[0],
++      );
 +    }
++    tellLeftOut(unpinning ? "unpin" : "pin", unpinning ? "unpinned" : "pinned", split);
 +  };
 +
 +  return { archive, remove, togglePin };
