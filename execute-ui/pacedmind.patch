@@ -1003,10 +1003,27 @@ index ef999e5bcd..31ac89473c 100644
 +  return isPacedMind ? null : <OutdatedServerUpdateActionButton {...props} />;
 +}
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index e6cdb90d5c..dc81a25e49 100644
+index e6cdb90d5c..c7b487d85d 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -170,6 +170,7 @@ import {
+@@ -9,8 +9,6 @@ import {
+ import { discardComposerDraft } from "../lib/discardComposerDraft";
+ import { requestCustomSnooze } from "./CustomSnoozeDialog";
+ import { useAtomValue } from "@effect/atom-react";
+-import * as Option from "effect/Option";
+-import { Atom } from "effect/reactivity";
+ import * as Schema from "effect/Schema";
+ import {
+   DndContext,
+@@ -151,7 +149,6 @@ import {
+   useServerConfigs,
+   useQuietThreadShells,
+ } from "../state/entities";
+-import { environmentPresentations } from "../state/presentation";
+ import { primaryServerKeybindingsAtom } from "../state/server";
+ import { environmentProjects } from "../state/projects";
+ import { threadEnvironment } from "../state/threads";
+@@ -170,6 +167,7 @@ import {
  import type { SidebarThreadSummary } from "../types";
  import { isScratchProject } from "@t3tools/client-runtime/state/projects";
  import { cn } from "~/lib/utils";
@@ -1014,7 +1031,23 @@ index e6cdb90d5c..dc81a25e49 100644
  import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
  import { ProjectRowActions } from "./ProjectComboboxRow";
  import {
-@@ -269,6 +270,7 @@ import {
+@@ -228,7 +226,10 @@ import {
+   type SnoozePreset,
+ } from "./Sidebar.snooze";
+ import { ProjectFavicon } from "./ProjectFavicon";
+-import { deriveProviderEntriesByEnvironment } from "../providerInstances";
++import {
++  sidebarProviderEntriesAtom,
++  type SidebarProviderEntry,
++} from "./sidebar/sidebarProviderEntries";
+ import { useStableCallback } from "../hooks/useStableCallback";
+ import {
+   resolveSidebarRouteReveal,
+@@ -265,10 +266,10 @@ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+ import {
+   SidebarSearchResultRow,
+   SortableThreadRow,
+-  type SidebarProviderEntry,
    type SidebarSweepAction,
  } from "./sidebar/SidebarThreadRow";
  import { SidebarDraftBlock } from "./sidebar/SidebarDraftBlock";
@@ -1022,7 +1055,63 @@ index e6cdb90d5c..dc81a25e49 100644
  import {
    SidebarProjectFolderHeader,
    sidebarFolderRowId,
-@@ -902,7 +904,12 @@ function readRouteThreadKey(router: AnyRouter): string | null {
+@@ -279,55 +280,6 @@ import {
+   SidebarSectionPlaceholder,
+ } from "./sidebar/SidebarListMarkers";
+ 
+-function sameSidebarProviderEntries(
+-  left: ReadonlyMap<string, SidebarProviderEntry>,
+-  right: ReadonlyMap<string, SidebarProviderEntry>,
+-): boolean {
+-  if (left.size !== right.size) return false;
+-  for (const [instanceId, entry] of right) {
+-    const other = left.get(instanceId);
+-    if (
+-      other === undefined ||
+-      other.driverKind !== entry.driverKind ||
+-      other.enabled !== entry.enabled ||
+-      other.displayName !== entry.displayName ||
+-      other.accentColor !== entry.accentColor ||
+-      other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
+-      other.acpRegistryIconUrl !== entry.acpRegistryIconUrl ||
+-      other.models !== entry.models
+-    ) {
+-      return false;
+-    }
+-  }
+-  return true;
+-}
+-
+-// Resolve providers per environment because default instance ids collide across environments.
+-const sidebarProviderEntriesAtom = Atom.make((get) => {
+-  const providersByEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
+-  const derived = deriveProviderEntriesByEnvironment(
+-    [...get(environmentPresentations.serverConfigsAtom)].map(
+-      ([environmentId, config]) =>
+-        [environmentId, providersByEnvironment.get(environmentId) ?? [], config.settings] as const,
+-    ),
+-  );
+-  const previous = Option.getOrNull(
+-    get.self<ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>>(),
+-  );
+-  const next = new Map<string, ReadonlyMap<string, SidebarProviderEntry>>();
+-  let changed = previous === null || previous.size !== derived.size;
+-  for (const [environmentId, entries] of derived) {
+-    const prior = previous?.get(environmentId);
+-    if (prior !== undefined && sameSidebarProviderEntries(prior, entries)) {
+-      next.set(environmentId, prior);
+-    } else {
+-      next.set(environmentId, entries);
+-      changed = true;
+-    }
+-  }
+-  return !changed && previous !== null ? previous : next;
+-}).pipe(Atom.withLabel("sidebar-provider-entries"));
+-
+ const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
+ const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+ 
+@@ -902,7 +854,12 @@ function readRouteThreadKey(router: AnyRouter): string | null {
    return ref === null ? null : scopedThreadKey(ref);
  }
  
@@ -1036,7 +1125,7 @@ index e6cdb90d5c..dc81a25e49 100644
    const {
      projects,
      serverConfigs,
-@@ -2968,7 +2975,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2968,7 +2925,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          ref={sidebarContentRef}
          className="min-h-full"
          fixedHeader={
@@ -5856,10 +5945,10 @@ index 0000000000..980a41c165
 +}
 diff --git a/apps/web/src/components/sidebar/PacedMindSidebar.tsx b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
 new file mode 100644
-index 0000000000..fa39d75a17
+index 0000000000..f0e01c71fb
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/PacedMindSidebar.tsx
-@@ -0,0 +1,1244 @@
+@@ -0,0 +1,1274 @@
 +// PacedMind: Execute's thread list. One group per area of the plan, as in PacedMind's own sidebar, with the area's
 +// threads under it, pinned ones first, then newest first: no working, settled or snoozed shelves. A thread's menu
 +// (right-click, or its "…") is T3's own (pin, rename, copy, archive, delete…) without what only those shelves and T3's
@@ -5895,6 +5984,7 @@ index 0000000000..fa39d75a17
 +  type ScopedThreadRef,
 +  type ThreadId,
 +} from "@t3tools/contracts";
++import { useAtomValue } from "@effect/atom-react";
 +import { useRouter } from "@tanstack/react-router";
 +import {
 +  ArchiveIcon,
@@ -5927,6 +6017,7 @@ index 0000000000..fa39d75a17
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { threadEnvironment, threadFamilies } from "../../state/threads";
 +import { useOrchestrationCommand } from "../../state/use-orchestration-command";
++import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 +import { toastManager } from "../ui/toast";
 +import { cn } from "~/lib/utils";
 +import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
@@ -5945,6 +6036,7 @@ index 0000000000..fa39d75a17
 +import { Spinner } from "../ui/spinner";
 +import { SidebarChromeFooter, SidebarChromeHeader } from "./SidebarChrome";
 +import { SidebarThreadHeader } from "./SidebarThreadHeader";
++import { sidebarProviderEntriesAtom, type SidebarProviderEntry } from "./sidebarProviderEntries";
 +import { usePendingPairing } from "./PacedMindAddComputer";
 +import { useNetworkPairing } from "./PacedMindNetwork";
 +import {
@@ -6130,6 +6222,7 @@ index 0000000000..fa39d75a17
 +function ThreadRow(props: {
 +  thread: EnvironmentThreadShell;
 +  threadKey: string;
++  provider: SidebarProviderEntry | undefined;
 +  remote: Remote | null;
 +  active: boolean;
 +  selected: boolean;
@@ -6144,6 +6237,7 @@ index 0000000000..fa39d75a17
 +  const {
 +    thread,
 +    threadKey,
++    provider,
 +    remote,
 +    active,
 +    selected,
@@ -6207,6 +6301,7 @@ index 0000000000..fa39d75a17
 +        onClick={onClick}
 +        title={[
 +          thread.title,
++          provider?.displayName,
 +          state?.label,
 +          askedOverMcp(thread) ? ASKED_OVER_MCP : null,
 +          remote ? `Runs on ${remote.label}` : null,
@@ -6232,7 +6327,20 @@ index 0000000000..fa39d75a17
 +            )}
 +          />
 +        ) : null}
++        {provider ? (
++          <span aria-hidden="true" className="inline-flex shrink-0">
++            <ProviderInstanceIcon
++              driverKind={provider.driverKind}
++              displayName={provider.displayName}
++              accentColor={provider.accentColor}
++              acpRegistryAgentId={provider.acpRegistryAgentId}
++              acpRegistryIconUrl={provider.acpRegistryIconUrl}
++              size="compact"
++            />
++          </span>
++        ) : null}
 +        <span className="min-w-0 flex-1 truncate">{thread.title || "New thread"}</span>
++        {provider ? <span className="sr-only">, {provider.displayName}</span> : null}
 +        {selected ? <span className="sr-only">, selected</span> : null}
 +        {state ? <span className="sr-only">, {state.label}</span> : null}
 +        {askedOverMcp(thread) ? (
@@ -6332,6 +6440,7 @@ index 0000000000..fa39d75a17
 +  const here = plan?.here ?? null;
 +  const projects = useProjects();
 +  const threads = useQuietThreadShells();
++  const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
 +  const delegatedUnderParent = useDelegatedUnderParent();
 +  const primaryEnvironmentId = usePrimaryEnvironmentId();
 +  const { environments } = useEnvironments();
@@ -6361,7 +6470,7 @@ index 0000000000..fa39d75a17
 +  const [query, setQuery] = useState("");
 +  const [archived, setArchived] = useState(false);
 +  const localComputer = computers.find(
-+    (computer) => computer.id === here || (here && computer.deviceIds?.includes(here)),
++    (computer) => computer.deviceId === here || (here && computer.deviceIds?.includes(here)),
 +  );
 +  const archivedThreads = useMemo(
 +    () =>
@@ -7026,6 +7135,16 @@ index 0000000000..fa39d75a17
 +                              key={childKey}
 +                              thread={child}
 +                              threadKey={childKey}
++                              provider={
++                                isPacedMindPhone
++                                  ? providerEntries
++                                      .get(child.environmentId)
++                                      ?.get(
++                                        child.runtime?.providerInstanceId ??
++                                          child.modelSelection.instanceId,
++                                      )
++                                  : undefined
++                              }
 +                              remote={remoteOf(child.environmentId)}
 +                              active={childKey === activeKey}
 +                              selected={selectedKeys.has(childKey)}
@@ -7655,6 +7774,41 @@ index e400e03d27..d91b9c1c6f 100644
        </div>
      </div>
    );
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index d901418db8..aa38c712a3 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -116,7 +116,8 @@ import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
+ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
+ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+ import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
+-import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
++import { shouldShowInstanceBadge } from "../../providerInstances";
++import type { SidebarProviderEntry } from "./sidebarProviderEntries";
+ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+ import { InlineButton } from "../ui/button";
+ import { Kbd } from "../ui/kbd";
+@@ -125,20 +126,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+ import { MiddleTruncate } from "../ui/middle-truncate";
+ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
+ 
+-// The fields thread rows show. Provider status pushes refresh `checkedAt`,
+-// status and auth on every provider; leaving those out keeps each
+-// environment's map, and every memoized row, stable across them.
+-export type SidebarProviderEntry = Pick<
+-  ProviderInstanceEntry,
+-  | "instanceId"
+-  | "driverKind"
+-  | "enabled"
+-  | "displayName"
+-  | "accentColor"
+-  | "acpRegistryAgentId"
+-  | "acpRegistryIconUrl"
+-  | "models"
+->;
+ function compactSidebarTimeLabel(label: string): string {
+   if (label === "just now") return "now";
+   return label.endsWith(" ago") ? label.slice(0, -4) : label;
 diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
 index 45fe67e28c..56134c5abb 100644
 --- a/apps/web/src/components/sidebar/mainAppLocation.ts
@@ -7973,6 +8127,83 @@ index 0000000000..30146f8d42
 +    />
 +  );
 +}
+diff --git a/apps/web/src/components/sidebar/sidebarProviderEntries.ts b/apps/web/src/components/sidebar/sidebarProviderEntries.ts
+new file mode 100644
+index 0000000000..394077b558
+--- /dev/null
++++ b/apps/web/src/components/sidebar/sidebarProviderEntries.ts
+@@ -0,0 +1,71 @@
++import * as Option from "effect/Option";
++import { Atom } from "effect/reactivity";
++import {
++  deriveProviderEntriesByEnvironment,
++  type ProviderInstanceEntry,
++} from "../../providerInstances";
++import { environmentPresentations } from "../../state/presentation";
++
++// The fields thread rows show. Provider status pushes refresh `checkedAt`,
++// status and auth on every provider; leaving those out keeps each
++// environment's map, and every memoized row, stable across them.
++export type SidebarProviderEntry = Pick<
++  ProviderInstanceEntry,
++  | "instanceId"
++  | "driverKind"
++  | "enabled"
++  | "displayName"
++  | "accentColor"
++  | "acpRegistryAgentId"
++  | "acpRegistryIconUrl"
++  | "models"
++>;
++
++function sameSidebarProviderEntries(
++  left: ReadonlyMap<string, SidebarProviderEntry>,
++  right: ReadonlyMap<string, SidebarProviderEntry>,
++): boolean {
++  if (left.size !== right.size) return false;
++  for (const [instanceId, entry] of right) {
++    const other = left.get(instanceId);
++    if (
++      other === undefined ||
++      other.driverKind !== entry.driverKind ||
++      other.enabled !== entry.enabled ||
++      other.displayName !== entry.displayName ||
++      other.accentColor !== entry.accentColor ||
++      other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
++      other.acpRegistryIconUrl !== entry.acpRegistryIconUrl ||
++      other.models !== entry.models
++    ) {
++      return false;
++    }
++  }
++  return true;
++}
++
++// Resolve providers per environment because default instance ids collide across environments.
++export const sidebarProviderEntriesAtom = Atom.make((get) => {
++  const providersByEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
++  const derived = deriveProviderEntriesByEnvironment(
++    [...get(environmentPresentations.serverConfigsAtom)].map(
++      ([environmentId, config]) =>
++        [environmentId, providersByEnvironment.get(environmentId) ?? [], config.settings] as const,
++    ),
++  );
++  const previous = Option.getOrNull(
++    get.self<ReadonlyMap<string, ReadonlyMap<string, SidebarProviderEntry>>>(),
++  );
++  const next = new Map<string, ReadonlyMap<string, SidebarProviderEntry>>();
++  let changed = previous === null || previous.size !== derived.size;
++  for (const [environmentId, entries] of derived) {
++    const prior = previous?.get(environmentId);
++    if (prior !== undefined && sameSidebarProviderEntries(prior, entries)) {
++      next.set(environmentId, prior);
++    } else {
++      next.set(environmentId, entries);
++      changed = true;
++    }
++  }
++  return !changed && previous !== null ? previous : next;
++}).pipe(Atom.withLabel("sidebar-provider-entries"));
 diff --git a/apps/web/src/components/ui/standalone-page.tsx b/apps/web/src/components/ui/standalone-page.tsx
 index 0881b84c52..7154844a7c 100644
 --- a/apps/web/src/components/ui/standalone-page.tsx

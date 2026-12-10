@@ -18,6 +18,8 @@ const BASE = "#1e1e21";
 const WAVE = "#c9d5f0";
 /** How long each screen stays before the next. */
 const DWELL = 11000;
+// The shimmer needs about 30 updates per second, even on a high-refresh display.
+const SHIMMER_FRAME_MS = 1000 / 30 - 1;
 
 /** Every colour a dot can take, by index (the canvas looks them up by number). */
 const PALETTE = [COLOR.strong, COLOR.fg, COLOR.dim, COLOR.faint, DARK, COLOR.lineStrong, BASE, COLOR.accent, AGENT_COLOR.claude, AGENT_COLOR.codex, WAVE, COLOR.danger];
@@ -315,9 +317,10 @@ export function DotDisplay({ ref, width, left, total, overdue = 0, inbox = 0, ev
 
   // The clock: each second while the agent's screen shows, else each 15 seconds (and as each screen comes on).
   useEffect(() => {
+    if (!awake) return;
     const timer = setInterval(() => setNow(new Date()), showing === "agent" ? 1000 : 15000);
     return () => clearInterval(timer);
-  }, [showing]);
+  }, [awake, showing]);
 
   function go(next) {
     setNow(new Date());
@@ -376,15 +379,19 @@ export function DotDisplay({ ref, width, left, total, overdue = 0, inbox = 0, ev
   const frames = useFrameCallback((frame) => {
     "worklet";
     const t = frame.timestamp;
-    if (seenGen.get() !== scene.get().gen) {
-      seenGen.set(scene.get().gen);
+    const gen = scene.get().gen;
+    const tapId = tap.get().n;
+    const changedScreen = seenGen.get() !== gen;
+    const tapped = seenTap.get() !== tapId;
+    if (changedScreen) {
+      seenGen.set(gen);
       shownAt.set(t);
     }
-    if (seenTap.get() !== tap.get().n) {
-      seenTap.set(tap.get().n);
+    if (tapped) {
+      seenTap.set(tapId);
       tapAt.set(t);
     }
-    time.set(t);
+    if (changedScreen || tapped || t - time.get() >= SHIMMER_FRAME_MS) time.set(t);
   }, false);
   useEffect(() => {
     frames.setActive(!!start && awake && !reduced);

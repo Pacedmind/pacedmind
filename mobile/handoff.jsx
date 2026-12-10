@@ -3,7 +3,7 @@ import { Animated, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWind
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as SecureStore from "expo-secure-store";
 import { NeedsCode, SignedOut } from "./api";
-import { AGENT, COLOR, ICON, Icon, LABEL, SPRING, Skeleton, animateLayout, haptic, useReducedMotion } from "./theme";
+import { AGENT, AgentIcon, COLOR, ICON, Icon, LABEL, SPRING, Skeleton, animateLayout, haptic, useReducedMotion } from "./theme";
 import { Button, Choice, ChoiceText, Row, SCRIM, SHEET, SheetHead } from "./ui";
 import { useSheet } from "./sheet";
 import { useLock } from "./lock";
@@ -31,15 +31,16 @@ const Context = createContext(null);
  * computer wants one, and resolves with the accepted request. Home's cards fly off between the two, so Execute feels instant.
  */
 export function useExecute(onSignedOut) {
-  const { choose, start } = useContext(Context);
+  const { choose, start, choosing } = useContext(Context);
   return useMemo(() => ({
     choose,
+    choosing,
     start: (task, choice) => start(task, choice, onSignedOut),
     run: async (task) => {
       const choice = await choose(task);
       return choice ? start(task, choice, onSignedOut) : false;
     },
-  }), [choose, start, onSignedOut]);
+  }), [choose, start, choosing, onSignedOut]);
 }
 
 /** Fits a choice to what the computer has: an agent it runs, a model it lists, a thinking level that model has. */
@@ -178,7 +179,7 @@ export function ExecuteProvider({ api, children }) {
     }
   }, [api, askText, note]);
 
-  const value = useMemo(() => ({ choose, start }), [choose, start]);
+  const value = useMemo(() => ({ choose, start, choosing: open }), [choose, start, open]);
   const computer = options?.computers.find((c) => c.id === pick?.deviceId);
   const tools = computer?.agents[pick?.agent];
   const accounts = tools?.accounts ?? [];
@@ -256,8 +257,13 @@ export function ExecuteProvider({ api, children }) {
                 <Part label="Agent">
                   <View style={styles.choices} accessibilityRole="radiogroup">
                     {AGENTS.map((a) => {
-                      const has = computer?.agents[a]?.has;
-                      return <Choice key={a} flex on={a === pick.agent} off={!has} onPress={() => pickAgent(a)} label={`${AGENT[a]}${has ? "" : " · not there"}`} />;
+                      const has = computer.agents[a]?.has;
+                      const on = a === pick.agent;
+                      return <Choice key={a} on={on} off={!has} onPress={() => pickAgent(a)}
+                        label={has ? AGENT[a] : AGENT[a] + ", unavailable on this computer"}>
+                        <AgentIcon agent={a} size={16} color={on ? COLOR.strong : COLOR.mut2} />
+                        <ChoiceText on={on}>{AGENT[a]}</ChoiceText>
+                      </Choice>;
                     })}
                   </View>
                 </Part>
@@ -285,11 +291,11 @@ export function ExecuteProvider({ api, children }) {
                   </View>
                 </Part>}
               </View> : <View style={styles.summary}>
-                <RunRow icon={ICON.computer} label="Computer" value={computer.name}
+                <RunRow icon={<Icon d={ICON.computer} size={17} color={COLOR.mut2} />} label="Computer" value={computer.name}
                   onPress={options.computers.length > 1 ? () => edit("computer") : undefined} />
-                <RunRow icon={ICON.user} label="Agent" value={AGENT[pick.agent]} detail={account?.name}
+                <RunRow icon={<AgentIcon agent={pick.agent} size={17} />} label="Agent" value={AGENT[pick.agent]} detail={account?.name}
                   onPress={() => edit("agent")} />
-                <RunRow icon={ICON.spark} label="Model" value={model?.name ?? pick.model ?? "Default"} detail={pick.effort && thinking(pick.effort)}
+                <RunRow icon={<Icon d={ICON.spark} size={17} color={COLOR.mut2} />} label="Model" value={model?.name ?? pick.model ?? "Default"} detail={pick.effort && thinking(pick.effort)}
                   onPress={() => edit("model")} last />
               </View>}
             </ScrollView>
@@ -312,7 +318,7 @@ function RunRow({ icon, label, value, detail, onPress, last }) {
     <Text numberOfLines={1} style={styles.selectionName}>{value}</Text>
     <Text numberOfLines={1} style={styles.selectionDetail}>{detail}</Text>
   </View> : value;
-  return <Row start={<Icon d={icon} size={17} color={COLOR.mut2} />} title={label} end={end}
+  return <Row start={icon} title={label} end={end}
     chevron={!!onPress} onPress={onPress} label={[label, value, detail].filter(Boolean).join(", ")} last={last} />;
 }
 

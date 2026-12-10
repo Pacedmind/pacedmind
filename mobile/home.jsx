@@ -278,7 +278,7 @@ export function Home({ home: snapshot, error, at, api, onRefresh, onChange, onOp
 
         {home && <View style={styles.display}>
           <DotDisplay ref={display} drag={drag} width={width} left={left} total={total} overdue={overdue} inbox={home.inbox ?? 0} events={home.events} live={live}
-            start={start} awake={awake}
+            start={start} awake={awake && !execute.choosing}
             right={home.sections.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel={view === "cards" ? "Show as a list" : "Show as cards"}
               onPress={() => switchView(view === "cards" ? "list" : "cards")} hitSlop={10} style={({ pressed }) => pressed && styles.headPressed}>
               <DotIcon rows={view === "cards" ? DOT_ICON.list : DOT_ICON.cards} pitch={3} radius={1.05} color={COLOR.mut2} />
