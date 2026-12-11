@@ -13,6 +13,7 @@ declare
   ws uuid; ws2 uuid; team_area uuid; owner_area uuid; member_area uuid; outsider_area uuid; shared_later uuid;
   team_project uuid; owner_project uuid;
   t_member bigint; t_owner bigint; t_owner_private bigint; t_member_private bigint; t_shared_later bigint; t bigint;
+  member_pc uuid := gen_random_uuid(); s_member_pc uuid := gen_random_uuid(); c_member_pc text; member_factor uuid := gen_random_uuid();
   k1 text; k2 text; k3 text;
   invite jsonb; invite_x jsonb; details jsonb; hook jsonb; moved jsonb; copy uuid;
   n integer; v text; ok boolean; version_before bigint;
@@ -332,7 +333,7 @@ begin
   if (select role || joined_via from public.workspace_members where workspace_id = ws and user_id = joiner) <> 'memberdomain' then
     raise exception 'Joined with the wrong role';
   end if;
-  checks := checks + 7;
+  checks := checks + 8;
 
   -- 9. Keys never collide between members, also at the same time in one workspace.
   perform set_config('request.jwt.claims', c_joiner, true); set local role authenticated;
@@ -423,6 +424,14 @@ begin
   checks := checks + 2;
 
   -- 13. Billing: shared rows follow the owners' Cloud, personal rows each account's own.
+  -- The member's computer, which asks the questions of its sessions (a two-factor sign-in of its own), and a personal
+  -- task of the member's with a session on it.
+  insert into auth.sessions (id, user_id, created_at, updated_at, aal, factor_id) values (s_member_pc, member, now(), now(), 'aal2', member_factor);
+  c_member_pc := jsonb_build_object('sub', member, 'role', 'authenticated', 'aal', 'aal2', 'session_id', s_member_pc)::text;
+  insert into public.devices (id, user_id, name, platform, auth_session_id, remote_code) values (member_pc, member, 'Member PC', 'windows', s_member_pc, false);
+  insert into public.tasks (user_id, key, area_id, title, created_at, updated_at)
+    values (member, '', member_area, 'Member personal work', '2026-11-07T10:00:00', '2026-11-07T10:00:00') returning id into t;
+  insert into public.sessions (id, user_id, task_id, agent, status, started_at) values ('eeeeeeeeeeeeeeee', member, t, 'claude', 'running', '2026-11-07T10:00:00');
   update private.billing_switch set enforce = true;
   update public.billing set trial_ends_at = now() - interval '1 day', status = 'none', comped = false where user_id in (owner, member);
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
@@ -430,18 +439,43 @@ begin
     update public.tasks set title = 'While the owner''s Cloud ended' where id = t_member;
     raise exception 'Wrote to a workspace whose owner''s Cloud ended';
   exception when sqlstate 'PT402' then null; end;
+  begin
+    insert into public.session_events (session_id, at, kind, text) values ('cccccccccccccccc', '2026-11-07T10:06:00', 'progress', 'Unpaid');
+    raise exception 'Reported on a shared task whose owner''s Cloud ended';
+  exception when sqlstate 'PT402' then null; end;
   reset role;
   update public.billing set comped = true where user_id = owner;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   update public.tasks set title = 'Owner pays' where id = t_member;
+  -- An agent's work on a shared task is work in the workspace too: its session, the session's events and its questions.
+  insert into public.sessions (id, task_id, agent, device_id, status, started_at) values ('dddddddddddddddd', t_member, 'claude', member_pc, 'running', '2026-11-07T10:05:00');
+  update public.sessions set note = 'Owner pays' where id in ('cccccccccccccccc', 'dddddddddddddddd');
+  insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:06:00', 'progress', 'Owner pays');
+  reset role;
+  -- Only while the computer asks: a verified factor would end the member's one-factor planner sign-in used below.
+  insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+    values (member_factor, member, 'Member PC', 'totp', 'verified', now() - interval '1 day', now(), 'x');
+  perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
+  insert into public.session_asks (session_id, device_id, kind, text, expires_at) values ('dddddddddddddddd', member_pc, 'question', 'Owner pays?', now() + interval '20 minutes');
+  reset role;
+  delete from auth.mfa_factors where id = member_factor;
+  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   begin
     update public.tasks set title = 'Personal, unpaid' where id in (select id from public.tasks where user_id = member and workspace_id is null limit 1);
     insert into public.tasks (key, area_id, title, created_at, updated_at) values ('', member_area, 'Unpaid', '2026-11-07T10:00:00', '2026-11-07T10:00:00');
     raise exception 'A member whose own Cloud ended wrote personal rows';
   exception when sqlstate 'PT402' then null; end;
+  begin
+    insert into public.sessions (id, task_id, agent, status, started_at) values ('ffffffffffffffff', t, 'claude', 'running', '2026-11-07T10:05:00');
+    raise exception 'A member whose own Cloud ended started a session on personal work';
+  exception when sqlstate 'PT402' then null; end;
+  begin
+    insert into public.session_events (session_id, at, kind, text) values ('eeeeeeeeeeeeeeee', '2026-11-07T10:06:00', 'progress', 'Unpaid');
+    raise exception 'A member whose own Cloud ended reported on personal work';
+  exception when sqlstate 'PT402' then null; end;
   reset role;
   update public.billing set comped = true where user_id = member;
-  checks := checks + 3;
+  checks := checks + 8;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
