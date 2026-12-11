@@ -6,5 +6,13 @@
     "signedAt": "2026-11-09T10:47:45Z",
     "pullRequest": 1,
     "comment": "https://github.com/Pacedmind/pacedmind/pull/1#issuecomment-6738127535"
+  },
+  {
+    "login": "jakubkan",
+    "id": 184250046,
+    "cla": 1,
+    "signedAt": "2026-12-11T11:31:21Z",
+    "pullRequest": 3,
+    "comment": "https://github.com/Pacedmind/pacedmind/pull/3#issuecomment-7618999757"
   }
 ]
