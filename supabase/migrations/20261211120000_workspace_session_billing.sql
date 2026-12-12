@@ -1,28 +1,33 @@
--- An agent's work on a shared task follows the workspace owners' Cloud, as the task itself does.
+-- A member's agent work on a shared task may also be written on the workspace owners' Cloud, as the task itself is.
 --
 -- Team workspaces made shared rows writable while one of the workspace's owners' Cloud may write ("the owner pays for
 -- the team", *_team_workspaces.sql), but sessions, their events and their questions kept the statement trigger that
 -- asks only for the caller's own Cloud. So a member without a plan could change a shared task, yet not start, report on
 -- or finish work on it (start_task, report_progress, finish_task refused with PT402), although the owner pays.
 --
--- Sessions, session events and session questions stay personal rows (each account sees only its own); only whose plan
--- lets them be written changes. A session on a shared task follows the workspace's owners, one on a personal task the
--- account's own Cloud, as before. The events of a session and its questions follow their session's task.
+-- Sessions, session events and session questions stay personal rows (each account sees only its own), so the account's
+-- own Cloud still lets it write them. What changes: on a shared task, while the account is still a member of the task's
+-- workspace, one of the workspace's owners' Cloud lets it too. Someone who left or was removed keeps their sessions
+-- (private.member_left) but writes them on their own Cloud again, like any personal row. The events of a session and
+-- its questions follow their session's task.
 
 create function private.require_cloud_task(task bigint) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   ws uuid;
 begin
-  select t.workspace_id into ws from public.tasks t where t.id = task;
-  if ws is null then
-    if not private.cloud_writable() then
-      raise exception 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.'
-        using errcode = 'PT402';
-    end if;
-  elsif not private.workspace_writable(ws) then
-    raise exception 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' using errcode = 'PT402';
+  if private.cloud_writable() then
+    return;
   end if;
+  select t.workspace_id into ws from public.tasks t where t.id = task;
+  if ws is not null and private.is_workspace_member(ws, auth.uid()) then
+    if not private.workspace_writable(ws) then
+      raise exception 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' using errcode = 'PT402';
+    end if;
+    return;
+  end if;
+  raise exception 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.'
+    using errcode = 'PT402';
 end $$;
 
 -- Only statements a session sends itself, as private.require_cloud() and private.require_cloud_row(). A session's task

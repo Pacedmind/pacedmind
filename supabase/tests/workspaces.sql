@@ -333,7 +333,7 @@ begin
   if (select role || joined_via from public.workspace_members where workspace_id = ws and user_id = joiner) <> 'memberdomain' then
     raise exception 'Joined with the wrong role';
   end if;
-  checks := checks + 8;
+  checks := checks + 7;
 
   -- 9. Keys never collide between members, also at the same time in one workspace.
   perform set_config('request.jwt.claims', c_joiner, true); set local role authenticated;
@@ -475,7 +475,15 @@ begin
   exception when sqlstate 'PT402' then null; end;
   reset role;
   update public.billing set comped = true where user_id = member;
-  checks := checks + 8;
+  -- A member who pays keeps writing their own sessions on a shared task when no owner's Cloud may write any more.
+  update public.billing set comped = false where user_id = owner;
+  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
+  insert into public.sessions (id, task_id, agent, status, started_at) values ('9999999999999999', t_member, 'claude', 'running', '2026-11-07T10:07:00');
+  update public.sessions set note = 'Member pays' where id = 'dddddddddddddddd';
+  insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:08:00', 'progress', 'Member pays');
+  reset role;
+  update public.billing set comped = true where user_id = owner;
+  checks := checks + 13;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
@@ -483,6 +491,20 @@ begin
   reset role;
   if (select assignee_id from public.tasks where id = t_owner) is not null then raise exception 'Removed member stays assigned'; end if;
   if exists (select 1 from public.member_webhooks where user_id = member) then raise exception 'Removed member''s webhooks stay'; end if;
+  -- A removed member keeps their sessions on the workspace's tasks, but writes them on their own Cloud again.
+  update public.billing set comped = false where user_id = member;
+  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
+  begin
+    update public.sessions set note = 'After removal' where id = 'cccccccccccccccc';
+    raise exception 'A removed member wrote a session on the workspace''s Cloud';
+  exception when sqlstate 'PT402' then null; end;
+  begin
+    insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:09:00', 'progress', 'After removal');
+    raise exception 'A removed member reported on the workspace''s Cloud';
+  exception when sqlstate 'PT402' then null; end;
+  reset role;
+  update public.billing set comped = true where user_id = member;
+  checks := checks + 2;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   select count(*) into n from public.tasks where workspace_id = ws; if n <> 0 then raise exception 'Removed member still sees shared tasks'; end if;
   update public.tasks set title = 'After removal' where id = t_member;
