@@ -423,15 +423,18 @@ begin
   end if;
   checks := checks + 2;
 
-  -- 13. Billing: shared rows follow the owners' Cloud, personal rows each account's own.
-  -- The member's computer, which asks the questions of its sessions (a two-factor sign-in of its own), and a personal
-  -- task of the member's with a session on it.
+  -- 13. Billing: shared rows follow the owners' Cloud, personal rows each account's own. An agent's work on a shared
+  -- task (its sessions, their events and questions, requests to a computer) is work in the workspace too.
+  -- The member's computer, which asks the questions of its sessions (a two-factor sign-in of its own), a personal task
+  -- of the member's with a session and an event on it, and a session of the owner's on a shared task.
   insert into auth.sessions (id, user_id, created_at, updated_at, aal, factor_id) values (s_member_pc, member, now(), now(), 'aal2', member_factor);
   c_member_pc := jsonb_build_object('sub', member, 'role', 'authenticated', 'aal', 'aal2', 'session_id', s_member_pc)::text;
   insert into public.devices (id, user_id, name, platform, auth_session_id, remote_code) values (member_pc, member, 'Member PC', 'windows', s_member_pc, false);
   insert into public.tasks (user_id, key, area_id, title, created_at, updated_at)
     values (member, '', member_area, 'Member personal work', '2026-11-07T10:00:00', '2026-11-07T10:00:00') returning id into t;
   insert into public.sessions (id, user_id, task_id, agent, status, started_at) values ('eeeeeeeeeeeeeeee', member, t, 'claude', 'running', '2026-11-07T10:00:00');
+  insert into public.session_events (user_id, session_id, at, kind, text) values (member, 'eeeeeeeeeeeeeeee', '2026-11-07T10:01:00', 'progress', 'Paid');
+  insert into public.sessions (id, user_id, task_id, agent, status, started_at) values ('8888888888888888', owner, t_owner, 'claude', 'running', '2026-11-07T10:00:00');
   update private.billing_switch set enforce = true;
   update public.billing set trial_ends_at = now() - interval '1 day', status = 'none', comped = false where user_id in (owner, member);
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
@@ -446,34 +449,23 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm not like 'This team workspace is read-only%' then raise exception 'A member was told: %', sqlerrm; end if;
   end;
+  -- Someone else's session tells nothing: the personal message, before the foreign key refuses it.
+  begin
+    insert into public.session_events (session_id, at, kind, text) values ('8888888888888888', '2026-11-07T10:06:00', 'progress', 'Not mine');
+    raise exception 'Reported on the owner''s session';
+  exception when sqlstate 'PT402' then
+    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Another''s session was refused with: %', sqlerrm; end if;
+  end;
   reset role;
   update public.billing set comped = true where user_id = owner;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   update public.tasks set title = 'Owner pays' where id = t_member;
-  -- An agent's work on a shared task is work in the workspace too: its session, the session's events, its questions and
-  -- requests to the computer it runs on.
   insert into public.sessions (id, task_id, agent, device_id, status, started_at) values ('dddddddddddddddd', t_member, 'claude', member_pc, 'running', '2026-11-07T10:05:00');
   update public.sessions set note = 'Owner pays' where id in ('cccccccccccccccc', 'dddddddddddddddd');
   get diagnostics n = row_count; if n <> 2 then raise exception 'Expected to update 2 sessions, updated %', n; end if;
   insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:06:00', 'progress', 'Owner pays');
   update public.session_events set text = 'Owner pays, still' where session_id = 'dddddddddddddddd';
   get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to update 1 session event, updated %', n; end if;
-  reset role;
-  -- Only while the computer asks: a verified factor would end the member's one-factor planner sign-in used below.
-  insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
-    values (member_factor, member, 'Member PC', 'totp', 'verified', now() - interval '1 day', now(), 'x');
-  perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
-  insert into public.session_asks (session_id, device_id, kind, text, expires_at) values ('dddddddddddddddd', member_pc, 'question', 'Owner pays?', now() + interval '20 minutes');
-  insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t_member, 'claude');
-  begin
-    insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t, 'claude');
-    raise exception 'A member whose own Cloud ended asked for a session on personal work';
-  exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
-  end;
-  reset role;
-  delete from auth.mfa_factors where id = member_factor;
-  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   begin
     update public.tasks set title = 'Personal, unpaid' where id in (select id from public.tasks where user_id = member and workspace_id is null limit 1);
     insert into public.tasks (key, area_id, title, created_at, updated_at) values ('', member_area, 'Unpaid', '2026-11-07T10:00:00', '2026-11-07T10:00:00');
@@ -488,19 +480,65 @@ begin
   begin
     insert into public.session_events (session_id, at, kind, text) values ('eeeeeeeeeeeeeeee', '2026-11-07T10:06:00', 'progress', 'Unpaid');
     raise exception 'A member whose own Cloud ended reported on personal work';
+  exception when sqlstate 'PT402' then
+    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
+  end;
+  begin
+    update public.session_events set text = 'Unpaid' where session_id = 'eeeeeeeeeeeeeeee';
+    raise exception 'A member whose own Cloud ended changed a report on personal work';
   exception when sqlstate 'PT402' then null; end;
   reset role;
+  -- Only while the computer asks: a verified factor would end the member's one-factor planner sign-in used below.
+  insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+    values (member_factor, member, 'Member PC', 'totp', 'verified', now() - interval '1 day', now(), 'x');
+  perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
+  insert into public.session_asks (session_id, device_id, kind, text, expires_at) values ('dddddddddddddddd', member_pc, 'question', 'Owner pays?', now() + interval '20 minutes');
+  insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t_member, 'claude');
+  begin
+    insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t, 'claude');
+    raise exception 'A member whose own Cloud ended asked for a session on personal work';
+  exception when sqlstate 'PT402' then
+    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
+  end;
+  -- A read-only account hears that first, before the request's own checks (here: a computer it doesn't have).
+  begin
+    insert into public.launch_requests (device_id, task_id, agent) values (gen_random_uuid(), t, 'claude');
+    raise exception 'A member whose own Cloud ended asked an unknown computer';
+  exception when sqlstate 'PT402' then null; end;
+  -- A member who pays has no say in a workspace whose owners' Cloud ended: its work stops for everyone, as its tasks do.
+  reset role;
+  delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id = member;
-  -- A member who pays keeps writing their own sessions on a shared task when no owner's Cloud may write any more.
   update public.billing set comped = false where user_id = owner;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
-  insert into public.sessions (id, task_id, agent, status, started_at) values ('9999999999999999', t_member, 'claude', 'running', '2026-11-07T10:07:00');
-  update public.sessions set note = 'Member pays' where id = 'dddddddddddddddd';
-  get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to update 1 session, updated %', n; end if;
-  insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:08:00', 'progress', 'Member pays');
+  begin
+    insert into public.sessions (id, task_id, agent, status, started_at) values ('9999999999999999', t_member, 'claude', 'running', '2026-11-07T10:07:00');
+    raise exception 'A paying member started a session in a read-only workspace';
+  exception when sqlstate 'PT402' then
+    if sqlerrm not like 'This team workspace is read-only%' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
+  begin
+    update public.sessions set note = 'Member pays' where id = 'dddddddddddddddd';
+    raise exception 'A paying member changed a session in a read-only workspace';
+  exception when sqlstate 'PT402' then null; end;
+  begin
+    insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:08:00', 'progress', 'Member pays');
+    raise exception 'A paying member reported in a read-only workspace';
+  exception when sqlstate 'PT402' then null; end;
+  -- Settling what already waits goes on in a read-only workspace: answering the question, deciding the request.
   reset role;
-  update public.billing set comped = true where user_id = owner;
-  checks := checks + 16;
+  update public.billing set comped = false where user_id = member;
+  insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
+    values (member_factor, member, 'Member PC', 'totp', 'verified', now() - interval '1 day', now(), 'x');
+  perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
+  update public.session_asks set status = 'answered', answer = 'Yes' where session_id = 'dddddddddddddddd' and status = 'pending';
+  get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to answer 1 question, answered %', n; end if;
+  update public.launch_requests set status = 'canceled' where task_id = t_member and status = 'pending';
+  get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to settle 1 request, settled %', n; end if;
+  reset role;
+  delete from auth.mfa_factors where id = member_factor;
+  update public.billing set comped = true where user_id in (owner, member);
+  checks := checks + 21;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
@@ -520,7 +558,9 @@ begin
   begin
     insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:09:00', 'progress', 'After removal');
     raise exception 'A removed member reported on the workspace''s Cloud';
-  exception when sqlstate 'PT402' then null; end;
+  exception when sqlstate 'PT402' then
+    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'A removed member was told: %', sqlerrm; end if;
+  end;
   reset role;
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
     values (member_factor, member, 'Member PC', 'totp', 'verified', now() - interval '1 day', now(), 'x');
@@ -528,11 +568,18 @@ begin
   begin
     insert into public.session_asks (session_id, device_id, kind, text, expires_at) values ('dddddddddddddddd', member_pc, 'question', 'After removal?', now() + interval '20 minutes');
     raise exception 'A removed member asked on the workspace''s Cloud';
-  exception when sqlstate 'PT402' then null; end;
+  exception when sqlstate 'PT402' then
+    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'A removed member was told: %', sqlerrm; end if;
+  end;
   reset role;
   delete from auth.mfa_factors where id = member_factor;
+  -- With a plan of their own, they write those sessions again.
   update public.billing set comped = true where user_id = member;
-  checks := checks + 3;
+  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
+  update public.sessions set note = 'After removal, paid' where id = 'cccccccccccccccc';
+  get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to update 1 kept session, updated %', n; end if;
+  reset role;
+  checks := checks + 4;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   select count(*) into n from public.tasks where workspace_id = ws; if n <> 0 then raise exception 'Removed member still sees shared tasks'; end if;
   update public.tasks set title = 'After removal' where id = t_member;
