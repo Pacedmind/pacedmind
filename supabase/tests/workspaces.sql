@@ -535,6 +535,13 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
   end;
+  -- Someone else's task tells nothing here either: PT402 before the reference check.
+  begin
+    insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t_owner_private, 'claude');
+    raise exception 'A member whose own Cloud ended asked for a session on the owner''s personal task';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Another''s task was refused with: %', sqlerrm; end if;
+  end;
   -- A read-only account hears that first, before the request's own checks (here: a computer it doesn't have).
   begin
     insert into public.launch_requests (device_id, task_id, agent) values (gen_random_uuid(), t, 'claude');
@@ -609,6 +616,8 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
   end;
+  -- Stopping the agent still works: it starts nothing.
+  insert into public.launch_requests (device_id, task_id, agent, kind, target_session_id) values (member_pc, t_member, 'claude', 'stop', 'dddddddddddddddd');
   -- Settling what already waits goes on in a read-only workspace, also once the member's own Cloud has ended: answering
   -- the question, deciding the request.
   reset role;
@@ -616,12 +625,12 @@ begin
   perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
   update public.session_asks set status = 'answered', answer = 'Yes' where session_id = 'dddddddddddddddd' and status = 'pending';
   get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to answer 1 question, answered %', n; end if;
-  update public.launch_requests set status = 'canceled' where task_id = t_member and status = 'pending';
+  update public.launch_requests set status = 'canceled' where task_id = t_member and kind = 'start' and status = 'pending';
   get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to settle 1 request, settled %', n; end if;
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 31;
+  checks := checks + 33;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;

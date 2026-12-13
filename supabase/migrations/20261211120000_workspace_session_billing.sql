@@ -14,6 +14,8 @@
 -- - any other task (a personal one, or one of a workspace the account left or was removed from, whose sessions it keeps
 --   by private.member_left): the account's own Cloud, as before.
 -- A session and a request to a computer follow their task; a session's events and questions follow their session's.
+-- Asking a computer to stop a session is never refused for billing: it starts nothing, and an agent must be stoppable
+-- whoever pays.
 
 create function private.require_cloud_task(task bigint) returns void
 language plpgsql security definer set search_path = '' as $$
@@ -42,6 +44,12 @@ create function private.require_cloud_session_row() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   if pg_trigger_depth() = 1 and auth.uid() is not null then
+    if tg_table_name = 'launch_requests' then
+      -- Stopping an agent starts nothing, and must work whoever pays: it's never refused for billing.
+      if new.kind = 'stop' then
+        return new;
+      end if;
+    end if;
     if tg_table_name in ('sessions', 'launch_requests') then
       perform private.require_cloud_task(new.task_id);
       if tg_op = 'UPDATE' and new.task_id is distinct from old.task_id then
@@ -69,7 +77,7 @@ create trigger session_events_0_billing before insert or update on public.sessio
 drop trigger session_asks_require_cloud on public.session_asks;
 create trigger session_asks_0_billing before insert on public.session_asks
   for each row execute function private.require_cloud_session_row();
--- Requests to a computer (start, resume, changes, continue, stop): settling them stays allowed, as before.
+-- Requests to a computer (start, resume, changes, continue; stop isn't checked): settling them stays allowed, as before.
 drop trigger launch_requests_require_cloud on public.launch_requests;
 create trigger launch_requests_0_billing before insert on public.launch_requests
   for each row execute function private.require_cloud_session_row();
