@@ -11,8 +11,8 @@
 -- - a task in a workspace the account is a member of: one of the workspace's owners' Cloud, whatever the account's
 --   own plan, so work on a shared task starts and stops with the task itself and is never written halfway (a session
 --   or its report, but not the task);
--- - any other task (a personal one, or one of a workspace the account left or was removed from, whose sessions it keeps
---   by private.member_left): the account's own Cloud, as before.
+-- - any other task (a personal one, or one of a workspace the account left or was removed from, whose sessions
+--   private.member_left leaves in place): the account's own Cloud, as before.
 -- A session and a request to a computer follow their task; a session's events and questions follow their session's.
 -- Asking a computer to stop a session is never refused for billing: it starts nothing, and an agent must be stoppable
 -- whoever pays.

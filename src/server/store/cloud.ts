@@ -108,7 +108,7 @@ const REFUSALS = new Set(["42501", "23503", "23505", "23514", "22023", "54000", 
  * which says why in words meant for people.
  */
 function failure(error: PostgrestError): Error {
-  return error.code === "PT402" ? new CloudReadOnly(error.message) : REFUSALS.has(error.code) ? new Refused(error.message) : new Error(error.message);
+  return error.code === "PT402" ? new CloudReadOnly(error.message || undefined) : REFUSALS.has(error.code) ? new Refused(error.message) : new Error(error.message);
 }
 
 function many(res: Result<Row[]>): Row[] {

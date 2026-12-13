@@ -616,7 +616,13 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
   end;
-  -- Stopping the agent still works: it starts nothing.
+  -- Going on with it doesn't, but stopping the agent still works: it starts nothing.
+  begin
+    insert into public.launch_requests (device_id, task_id, agent, kind, target_session_id) values (member_pc, t_member, 'claude', 'continue', 'dddddddddddddddd');
+    raise exception 'A paying member asked to go on in a read-only workspace';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
   insert into public.launch_requests (device_id, task_id, agent, kind, target_session_id) values (member_pc, t_member, 'claude', 'stop', 'dddddddddddddddd');
   -- Settling what already waits goes on in a read-only workspace, also once the member's own Cloud has ended: answering
   -- the question, deciding the request.
@@ -630,7 +636,7 @@ begin
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 33;
+  checks := checks + 34;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
