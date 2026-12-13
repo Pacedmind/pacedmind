@@ -80,7 +80,10 @@ export const YEARLY_MONTHS = prices.yearlyMonths;
 export const READ_ONLY_MESSAGE =
   "PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.";
 
-/** A write the database refused because Cloud has ended for the account (SQLSTATE PT402). */
+/**
+ * A write the database refused because Cloud has ended for the account, or for the owners of the team workspace the work
+ * is in (SQLSTATE PT402). The stores pass the database's own sentence on, which says which.
+ */
 export class CloudReadOnly extends Error {
   constructor(message = READ_ONLY_MESSAGE) {
     super(message);
