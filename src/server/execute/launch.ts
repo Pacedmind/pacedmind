@@ -6,6 +6,7 @@ import { dataDir } from "@/server/device";
 import { changesPrompt, kickoffPrompt } from "@/server/launcher";
 import { modelCatalogOf, type ModelCatalog, type ModelSelection } from "@/lib/agent-models";
 import { askedFromOutside } from "@/lib/agent-names";
+import { eachOnItsOwn } from "@/lib/each-on-its-own";
 import { nudgeText } from "@/lib/recovery";
 import { usageLimitsOf, type UsageLimits } from "@/lib/usage-limits";
 import { AGENT_LABEL, MCP_NAME, isLiveSession, type AgentId, type Project, type Session, type Task } from "@/lib/types";
@@ -457,18 +458,18 @@ export async function syncTaskThreads(): Promise<void> {
   if (!engineFollowsThreads()) return;
   const links = readLinks();
   let changed = false;
-  for (const link of links) {
-    if (link.state === "gone" || link.state === "settled") continue;
+  await eachOnItsOwn(links, "following an Execute thread", async (link) => {
+    if (link.state === "gone" || link.state === "settled") return;
     const now = stateOf(link.threadId);
-    if (!now || now.state === link.state) continue;
+    if (!now || now.state === link.state) return;
     // A message just went to the thread: until its run starts the thread is still idle from before. Two minutes at most,
     // in case a run came and went between two looks without T3 saying when it ended.
-    if (link.state === "sent" && now.state === "idle" && (now.endedAt ?? 0) < (link.sentAt ?? 0) && Date.now() - (link.sentAt ?? 0) < 120_000) continue;
+    if (link.state === "sent" && now.state === "idle" && (now.endedAt ?? 0) < (link.sentAt ?? 0) && Date.now() - (link.sentAt ?? 0) < 120_000) return;
     const s = await repo.getSession(link.sessionId);
     if (!s || !isLiveSession(s)) {
       link.state = "settled";
       changed = true;
-      continue;
+      return;
     }
     const before = link.state;
     link.state = now.state;
@@ -484,7 +485,7 @@ export async function syncTaskThreads(): Promise<void> {
           await resumeAfterLimit(link.threadId, String(t.latestRunId), resetAt, `wait-${s.id}-${Date.parse(resetAt)}`);
           link.waitedFor = resetAt;
           await repo.addSessionEvent(s.id, "limit", `${who} paused at the usage limit in Execute, and goes on by itself when it resets (${resetAt})`);
-          continue;
+          return;
         } catch (e) {
           console.error("[organizer] waiting out a usage limit", e);
         }
@@ -500,7 +501,7 @@ export async function syncTaskThreads(): Promise<void> {
           link.state = "sent";
           link.sentAt = sentAt;
           await repo.addSessionEvent(s.id, "working", `${who}'s turn in Execute ended without handing the task back. PacedMind reminded it once to go on`);
-          continue;
+          return;
         } catch (e) {
           console.error("[organizer] reminding a session to go on", e);
         }
@@ -520,6 +521,6 @@ export async function syncTaskThreads(): Promise<void> {
     } else if (now.state === "working" && before && before !== "sent") {
       await repo.addSessionEvent(s.id, "working", `${who} went on in Execute`);
     }
-  }
+  });
   if (changed) writeLinks(links);
 }

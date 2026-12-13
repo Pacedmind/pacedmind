@@ -447,14 +447,14 @@ begin
     insert into public.session_events (session_id, at, kind, text) values ('cccccccccccccccc', '2026-11-07T10:06:00', 'progress', 'Unpaid');
     raise exception 'Reported on a shared task whose owner''s Cloud ended';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'This team workspace is read-only%' then raise exception 'A member was told: %', sqlerrm; end if;
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A member was told: %', sqlerrm; end if;
   end;
   -- Someone else's session tells nothing: the personal message, before the foreign key refuses it.
   begin
     insert into public.session_events (session_id, at, kind, text) values ('8888888888888888', '2026-11-07T10:06:00', 'progress', 'Not mine');
     raise exception 'Reported on the owner''s session';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Another''s session was refused with: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Another''s session was refused with: %', sqlerrm; end if;
   end;
   reset role;
   update public.billing set comped = true where user_id = owner;
@@ -475,18 +475,27 @@ begin
     insert into public.sessions (id, task_id, agent, status, started_at) values ('ffffffffffffffff', t, 'claude', 'running', '2026-11-07T10:05:00');
     raise exception 'A member whose own Cloud ended started a session on personal work';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
   end;
   begin
     insert into public.session_events (session_id, at, kind, text) values ('eeeeeeeeeeeeeeee', '2026-11-07T10:06:00', 'progress', 'Unpaid');
     raise exception 'A member whose own Cloud ended reported on personal work';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
   end;
   begin
     update public.session_events set text = 'Unpaid' where session_id = 'eeeeeeeeeeeeeeee';
     raise exception 'A member whose own Cloud ended changed a report on personal work';
-  exception when sqlstate 'PT402' then null; end;
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
+  end;
+  -- Moving a personal session onto a shared task doesn't let it be written on the owner's Cloud.
+  begin
+    update public.sessions set task_id = t_member, note = 'Moved' where id = 'eeeeeeeeeeeeeeee';
+    raise exception 'A member whose own Cloud ended moved personal work onto the workspace''s Cloud';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Moving personal work was refused with: %', sqlerrm; end if;
+  end;
   reset role;
   -- Only while the computer asks: a verified factor would end the member's one-factor planner sign-in used below.
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
@@ -498,7 +507,7 @@ begin
     insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t, 'claude');
     raise exception 'A member whose own Cloud ended asked for a session on personal work';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
   end;
   -- A read-only account hears that first, before the request's own checks (here: a computer it doesn't have).
   begin
@@ -515,16 +524,27 @@ begin
     insert into public.sessions (id, task_id, agent, status, started_at) values ('9999999999999999', t_member, 'claude', 'running', '2026-11-07T10:07:00');
     raise exception 'A paying member started a session in a read-only workspace';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'This team workspace is read-only%' then raise exception 'A paying member was told: %', sqlerrm; end if;
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
   end;
   begin
     update public.sessions set note = 'Member pays' where id = 'dddddddddddddddd';
     raise exception 'A paying member changed a session in a read-only workspace';
-  exception when sqlstate 'PT402' then null; end;
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
   begin
     insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:08:00', 'progress', 'Member pays');
     raise exception 'A paying member reported in a read-only workspace';
-  exception when sqlstate 'PT402' then null; end;
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
+  -- Moving a shared session onto a personal task doesn't let it be written on the member's own Cloud either.
+  begin
+    update public.sessions set task_id = t, note = 'Moved' where id = 'dddddddddddddddd';
+    raise exception 'A paying member moved work out of a read-only workspace';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
   -- Settling what already waits goes on in a read-only workspace: answering the question, deciding the request.
   reset role;
   update public.billing set comped = false where user_id = member;
@@ -538,7 +558,7 @@ begin
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 21;
+  checks := checks + 23;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
@@ -553,13 +573,13 @@ begin
     update public.sessions set note = 'After removal' where id = 'cccccccccccccccc';
     raise exception 'A removed member wrote a session on the workspace''s Cloud';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'A removed member was told: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'A removed member was told: %', sqlerrm; end if;
   end;
   begin
     insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:09:00', 'progress', 'After removal');
     raise exception 'A removed member reported on the workspace''s Cloud';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'A removed member was told: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'A removed member was told: %', sqlerrm; end if;
   end;
   reset role;
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
@@ -569,7 +589,7 @@ begin
     insert into public.session_asks (session_id, device_id, kind, text, expires_at) values ('dddddddddddddddd', member_pc, 'question', 'After removal?', now() + interval '20 minutes');
     raise exception 'A removed member asked on the workspace''s Cloud';
   exception when sqlstate 'PT402' then
-    if sqlerrm not like 'PacedMind Cloud is read-only%' then raise exception 'A removed member was told: %', sqlerrm; end if;
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'A removed member was told: %', sqlerrm; end if;
   end;
   reset role;
   delete from auth.mfa_factors where id = member_factor;

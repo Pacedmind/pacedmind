@@ -32,19 +32,28 @@ begin
 end $$;
 
 -- Only statements a session sends itself, as private.require_cloud() and private.require_cloud_row(). The triggers are
--- named to run first among the row triggers (name order), so a read-only account gets PT402 before any other check, as
--- it did from the statement triggers. That tells nothing about others' rows: a workspace's message only goes to its
--- members, and events and questions look only at the caller's own sessions; the reference checks and foreign keys
--- refuse anyone else's rows afterwards.
+-- named to run first among the row triggers (name order), so a read-only account gets PT402 before the rows' own
+-- checks (the statement triggers of agents' read-only access still come first). That tells nothing about others' rows:
+-- a workspace's message only goes to its members, and events and questions look only at the caller's own sessions; the
+-- reference checks and foreign keys refuse anyone else's rows afterwards. An update that moves a row to another task
+-- or session needs both the old one's plan and the new one's, so a row can't be written by moving it to where the
+-- writing is allowed.
 create function private.require_cloud_session_row() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   if pg_trigger_depth() = 1 and auth.uid() is not null then
     if tg_table_name in ('sessions', 'launch_requests') then
       perform private.require_cloud_task(new.task_id);
+      if tg_op = 'UPDATE' and new.task_id is distinct from old.task_id then
+        perform private.require_cloud_task(old.task_id);
+      end if;
     else
       perform private.require_cloud_task(
         (select s.task_id from public.sessions s where s.id = new.session_id and s.user_id = auth.uid()));
+      if tg_op = 'UPDATE' and new.session_id is distinct from old.session_id then
+        perform private.require_cloud_task(
+          (select s.task_id from public.sessions s where s.id = old.session_id and s.user_id = auth.uid()));
+      end if;
     end if;
   end if;
   return new;

@@ -9,10 +9,24 @@ import path from "node:path";
 import { attentionOf, attentionWords, checkedIn, toStamp } from "../src/lib/dates";
 import { desktopStartText, runtimeEvent, sessionIssue, startupEvent } from "../src/lib/session-health";
 import { codexObservation, readCodexRuntime } from "../src/server/codex-runtime";
+import { eachOnItsOwn } from "../src/lib/each-on-its-own";
 
 const stamp = (seconds: number) => `2026-09-28T12:00:${String(seconds).padStart(2, "0")}`;
 const event = (kind: string, seconds: number) => ({ kind, text: kind === "resumed" ? "Reopened in a terminal" : "", at: stamp(seconds) });
 const cli = "11111111-1111-4111-a111-111111111111";
+
+test("a background loop goes on past a session whose write is refused", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const done: string[] = [];
+  const refused = Object.assign(new Error("This team workspace is read-only: its owner's PacedMind Cloud has ended."), { code: "PT402" });
+  await eachOnItsOwn(["personal", "shared", "later"], "checking a session", async (id) => {
+    if (id === "shared") throw refused;
+    done.push(id);
+  });
+  assert.deepEqual(done, ["personal", "later"]);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.deepEqual(logged.mock.calls[0].arguments, ["[organizer] checking a session", refused]);
+});
 
 test("capacity, account limits and conversation locks stay distinct", () => {
   assert.equal(sessionIssue("server_overloaded", ""), "capacity");
