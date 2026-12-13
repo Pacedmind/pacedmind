@@ -579,11 +579,27 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
   end;
-  -- Settling what already waits goes on in a read-only workspace: answering the question, deciding the request.
+  -- Nor does the paying member's computer ask, or get asked, for that work.
   reset role;
-  update public.billing set comped = false where user_id = member;
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
     values (member_factor, member, 'Member PC', 'totp', 'verified', now() - interval '1 day', now(), 'x');
+  perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
+  begin
+    insert into public.session_asks (session_id, device_id, kind, text, expires_at) values ('dddddddddddddddd', member_pc, 'question', 'Member pays?', now() + interval '20 minutes');
+    raise exception 'A paying member asked in a read-only workspace';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
+  begin
+    insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t_member, 'claude');
+    raise exception 'A paying member asked for a session in a read-only workspace';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
+  -- Settling what already waits goes on in a read-only workspace, also once the member's own Cloud has ended: answering
+  -- the question, deciding the request.
+  reset role;
+  update public.billing set comped = false where user_id = member;
   perform set_config('request.jwt.claims', c_member_pc, true); set local role authenticated;
   update public.session_asks set status = 'answered', answer = 'Yes' where session_id = 'dddddddddddddddd' and status = 'pending';
   get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to answer 1 question, answered %', n; end if;
@@ -592,7 +608,7 @@ begin
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 27;
+  checks := checks + 29;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;

@@ -6,6 +6,7 @@ import { dataDir } from "@/server/device";
 import { changesPrompt, kickoffPrompt } from "@/server/launcher";
 import { modelCatalogOf, type ModelCatalog, type ModelSelection } from "@/lib/agent-models";
 import { askedFromOutside } from "@/lib/agent-names";
+import { CloudReadOnly } from "@/lib/billing";
 import { eachOnItsOwn } from "@/lib/each-on-its-own";
 import { nudgeText } from "@/lib/recovery";
 import { usageLimitsOf, type UsageLimits } from "@/lib/usage-limits";
@@ -452,13 +453,26 @@ export function threadStateText(sessionId: string): string | null {
  * Keeps the sessions running in threads here current with what their threads do, as session events (which notify you
  * when one needs you, like a terminal session's hooks): a question or permission it waits for, the usage limit, a
  * failure, a turn that ended without handing the task back, and going on after any of those. A thread that's gone ends
- * its session. Each change is said once (the link keeps the last state).
+ * its session. Each change is said once (the link keeps the last state). One the database refuses for billing (the
+ * session's workspace or the account is read-only) is said again next round, without its reminder or resume again.
  */
 export async function syncTaskThreads(): Promise<void> {
   if (!engineFollowsThreads()) return;
   const links = readLinks();
   let changed = false;
   await eachOnItsOwn(links, async (link) => {
+    const said = link.state;
+    try {
+      await followThread(link);
+    } catch (e) {
+      // Refused for billing: say it again next round. Whether it was reminded or resumed (nudged, waitedFor) stays.
+      if (e instanceof CloudReadOnly) link.state = said;
+      throw e;
+    }
+  });
+  if (changed) writeLinks(links);
+
+  async function followThread(link: (typeof links)[number]): Promise<void> {
     if (link.state === "gone" || link.state === "settled") return;
     const now = stateOf(link.threadId);
     if (!now || now.state === link.state) return;
@@ -487,6 +501,7 @@ export async function syncTaskThreads(): Promise<void> {
           await repo.addSessionEvent(s.id, "limit", `${who} paused at the usage limit in Execute, and goes on by itself when it resets (${resetAt})`);
           return;
         } catch (e) {
+          if (e instanceof CloudReadOnly) throw e;
           console.error("[organizer] waiting out a usage limit", e);
         }
       }
@@ -503,6 +518,7 @@ export async function syncTaskThreads(): Promise<void> {
           await repo.addSessionEvent(s.id, "working", `${who}'s turn in Execute ended without handing the task back. PacedMind reminded it once to go on`);
           return;
         } catch (e) {
+          if (e instanceof CloudReadOnly) throw e;
           console.error("[organizer] reminding a session to go on", e);
         }
       }
@@ -521,6 +537,5 @@ export async function syncTaskThreads(): Promise<void> {
     } else if (now.state === "working" && before && before !== "sent") {
       await repo.addSessionEvent(s.id, "working", `${who} went on in Execute`);
     }
-  });
-  if (changed) writeLinks(links);
+  }
 }
