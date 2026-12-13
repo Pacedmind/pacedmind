@@ -509,6 +509,19 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Moving a personal report was refused with: %', sqlerrm; end if;
   end;
+  -- Nor the other way: shared work moved onto personal work is written on the member's own Cloud there.
+  begin
+    update public.sessions set task_id = t, note = 'Moved' where id = 'dddddddddddddddd';
+    raise exception 'A member whose own Cloud ended moved shared work onto personal work';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Moving shared work was refused with: %', sqlerrm; end if;
+  end;
+  begin
+    update public.session_events set session_id = 'eeeeeeeeeeeeeeee' where session_id = 'dddddddddddddddd';
+    raise exception 'A member whose own Cloud ended moved a shared report onto personal work';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Moving a shared report was refused with: %', sqlerrm; end if;
+  end;
   reset role;
   -- Only while the computer asks: a verified factor would end the member's one-factor planner sign-in used below.
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
@@ -608,7 +621,7 @@ begin
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 29;
+  checks := checks + 31;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;

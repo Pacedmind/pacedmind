@@ -454,22 +454,13 @@ export function threadStateText(sessionId: string): string | null {
  * when one needs you, like a terminal session's hooks): a question or permission it waits for, the usage limit, a
  * failure, a turn that ended without handing the task back, and going on after any of those. A thread that's gone ends
  * its session. Each change is said once (the link keeps the last state). One the database refuses for billing (the
- * session's workspace or the account is read-only) is said again next round, without its reminder or resume again.
+ * session's workspace or the account is read-only) isn't said: the thread's next change is.
  */
 export async function syncTaskThreads(): Promise<void> {
   if (!engineFollowsThreads()) return;
   const links = readLinks();
   let changed = false;
-  await eachOnItsOwn(links, async (link) => {
-    const said = link.state;
-    try {
-      await followThread(link);
-    } catch (e) {
-      // Refused for billing: say it again next round. Whether it was reminded or resumed (nudged, waitedFor) stays.
-      if (e instanceof CloudReadOnly) link.state = said;
-      throw e;
-    }
-  });
+  await eachOnItsOwn(links, followThread);
   if (changed) writeLinks(links);
 
   async function followThread(link: (typeof links)[number]): Promise<void> {
