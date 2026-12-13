@@ -23,7 +23,7 @@ export async function checkSessionHealth(now = Date.now()): Promise<boolean> {
   const runtime = readCodexRuntime(sessions.filter((s) => s.agent === "codex" && s.surface === "terminal").map((s) => ({
     id: s.id, cliSessionId: s.cliSessionId, since: startupSince(s.startedAt, histories[s.id] ?? []),
   })));
-  await eachOnItsOwn(sessions, "checking a session", async (before) => {
+  await eachOnItsOwn(sessions, async (before) => {
     const s = await repo.getSession(before.id);
     if (!s || !isLiveSession(s) || s.cliSessionId !== before.cliSessionId) return;
     // Read again after the filesystem scan: a hook or MCP check-in may have arrived meanwhile.

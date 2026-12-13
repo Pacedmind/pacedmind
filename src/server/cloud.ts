@@ -36,7 +36,7 @@ export async function checkCodexCloud(): Promise<boolean> {
     } catch {
       return true;
     }
-    await eachOnItsOwn(running, "checking a Codex cloud session", async (s) => {
+    await eachOnItsOwn(running, async (s) => {
       const t = tasks.find((x) => x.url === s.url || (x.id && s.url?.endsWith(`/${x.id}`)));
       // Still running here, and not something someone else already settled.
       const now = await repo.getSession(s.id);

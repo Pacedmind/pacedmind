@@ -10,22 +10,29 @@ import { attentionOf, attentionWords, checkedIn, toStamp } from "../src/lib/date
 import { desktopStartText, runtimeEvent, sessionIssue, startupEvent } from "../src/lib/session-health";
 import { codexObservation, readCodexRuntime } from "../src/server/codex-runtime";
 import { eachOnItsOwn } from "../src/lib/each-on-its-own";
+import { CloudReadOnly } from "../src/lib/billing";
 
 const stamp = (seconds: number) => `2026-09-28T12:00:${String(seconds).padStart(2, "0")}`;
 const event = (kind: string, seconds: number) => ({ kind, text: kind === "resumed" ? "Reopened in a terminal" : "", at: stamp(seconds) });
 const cli = "11111111-1111-4111-a111-111111111111";
 
-test("a background loop goes on past a session whose write is refused", async (t) => {
-  const logged = t.mock.method(console, "error", () => {});
+test("a background loop goes on past a session whose write is refused for billing, and stops on anything else", async () => {
   const done: string[] = [];
-  const refused = Object.assign(new Error("This team workspace is read-only: its owner's PacedMind Cloud has ended."), { code: "PT402" });
-  await eachOnItsOwn(["personal", "shared", "later"], "checking a session", async (id) => {
-    if (id === "shared") throw refused;
+  await eachOnItsOwn(["personal", "shared", "later"], async (id) => {
+    if (id === "shared") throw new CloudReadOnly("This team workspace is read-only: its owner's PacedMind Cloud has ended.");
     done.push(id);
   });
   assert.deepEqual(done, ["personal", "later"]);
-  assert.equal(logged.mock.callCount(), 1);
-  assert.deepEqual(logged.mock.calls[0].arguments, ["[organizer] checking a session", refused]);
+
+  // A network failure or a sign-out stops the round, as before, so nothing it changed is saved and the next round
+  // tries again.
+  const offline = new Error("fetch failed");
+  done.length = 0;
+  await assert.rejects(eachOnItsOwn(["first", "offline", "after"], async (id) => {
+    if (id === "offline") throw offline;
+    done.push(id);
+  }), offline);
+  assert.deepEqual(done, ["first"]);
 });
 
 test("capacity, account limits and conversation locks stay distinct", () => {

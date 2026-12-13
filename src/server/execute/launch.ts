@@ -458,7 +458,7 @@ export async function syncTaskThreads(): Promise<void> {
   if (!engineFollowsThreads()) return;
   const links = readLinks();
   let changed = false;
-  await eachOnItsOwn(links, "following an Execute thread", async (link) => {
+  await eachOnItsOwn(links, async (link) => {
     if (link.state === "gone" || link.state === "settled") return;
     const now = stateOf(link.threadId);
     if (!now || now.state === link.state) return;
