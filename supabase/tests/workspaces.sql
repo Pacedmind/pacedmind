@@ -456,6 +456,13 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Another''s session was refused with: %', sqlerrm; end if;
   end;
+  -- So does someone else's task: PT402 before the reference check, as for a task that doesn't exist.
+  begin
+    insert into public.sessions (id, task_id, agent, status, started_at) values ('7777777777777777', t_owner_private, 'claude', 'running', '2026-11-07T10:06:00');
+    raise exception 'Started a session on the owner''s personal task';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Another''s task was refused with: %', sqlerrm; end if;
+  end;
   reset role;
   update public.billing set comped = true where user_id = owner;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
@@ -496,6 +503,12 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Moving personal work was refused with: %', sqlerrm; end if;
   end;
+  begin
+    update public.session_events set session_id = 'dddddddddddddddd' where session_id = 'eeeeeeeeeeeeeeee';
+    raise exception 'A member whose own Cloud ended moved a personal report onto the workspace''s Cloud';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Moving a personal report was refused with: %', sqlerrm; end if;
+  end;
   reset role;
   -- Only while the computer asks: a verified factor would end the member's one-factor planner sign-in used below.
   insert into auth.mfa_factors (id, user_id, friendly_name, factor_type, status, created_at, updated_at, secret)
@@ -514,9 +527,24 @@ begin
     insert into public.launch_requests (device_id, task_id, agent) values (gen_random_uuid(), t, 'claude');
     raise exception 'A member whose own Cloud ended asked an unknown computer';
   exception when sqlstate 'PT402' then null; end;
-  -- A member who pays has no say in a workspace whose owners' Cloud ended: its work stops for everyone, as its tasks do.
+  -- Any owner's Cloud will do, and an admin writes like any member: with the first owner's Cloud ended, the joiner,
+  -- made a second owner and still in their trial, keeps the workspace writable for the member made an admin.
   reset role;
   delete from auth.mfa_factors where id = member_factor;
+  perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
+  perform public.set_member_role(ws, joiner, 'owner');
+  perform public.set_member_role(ws, member, 'admin');
+  reset role;
+  update public.billing set comped = false where user_id = owner;
+  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
+  insert into public.session_events (session_id, at, kind, text) values ('dddddddddddddddd', '2026-11-07T10:07:00', 'progress', 'Another owner pays');
+  reset role;
+  update public.billing set comped = true where user_id = owner;
+  perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
+  perform public.set_member_role(ws, joiner, 'member');
+  perform public.set_member_role(ws, member, 'member');
+  -- A member who pays has no say in a workspace whose owners' Cloud ended: its work stops for everyone, as its tasks do.
+  reset role;
   update public.billing set comped = true where user_id = member;
   update public.billing set comped = false where user_id = owner;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
@@ -545,6 +573,12 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
   end;
+  begin
+    update public.session_events set session_id = 'eeeeeeeeeeeeeeee' where session_id = 'dddddddddddddddd';
+    raise exception 'A paying member moved a report out of a read-only workspace';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'This team workspace is read-only: its owner''s PacedMind Cloud has ended.' then raise exception 'A paying member was told: %', sqlerrm; end if;
+  end;
   -- Settling what already waits goes on in a read-only workspace: answering the question, deciding the request.
   reset role;
   update public.billing set comped = false where user_id = member;
@@ -558,7 +592,7 @@ begin
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 23;
+  checks := checks + 27;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;
