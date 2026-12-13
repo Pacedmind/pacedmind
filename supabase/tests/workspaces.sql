@@ -433,6 +433,7 @@ begin
   insert into public.tasks (user_id, key, area_id, title, created_at, updated_at)
     values (member, '', member_area, 'Member personal work', '2026-11-07T10:00:00', '2026-11-07T10:00:00') returning id into t;
   insert into public.sessions (id, user_id, task_id, agent, status, started_at) values ('eeeeeeeeeeeeeeee', member, t, 'claude', 'running', '2026-11-07T10:00:00');
+  insert into public.sessions (id, user_id, task_id, agent, device_id, status, started_at) values ('6666666666666666', member, t, 'claude', member_pc, 'running', '2026-11-07T10:00:00');
   insert into public.session_events (user_id, session_id, at, kind, text) values (member, 'eeeeeeeeeeeeeeee', '2026-11-07T10:01:00', 'progress', 'Paid');
   insert into public.sessions (id, user_id, task_id, agent, status, started_at) values ('8888888888888888', owner, t_owner, 'claude', 'running', '2026-11-07T10:00:00');
   update private.billing_switch set enforce = true;
@@ -535,6 +536,14 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Personal work was refused with: %', sqlerrm; end if;
   end;
+  -- An account whose own Cloud ended can still have its computer stop a personal session, but not go on with it.
+  insert into public.launch_requests (device_id, task_id, agent, kind, target_session_id) values (member_pc, t, 'claude', 'stop', '6666666666666666');
+  begin
+    insert into public.launch_requests (device_id, task_id, agent, kind, target_session_id) values (member_pc, t, 'claude', 'continue', '6666666666666666');
+    raise exception 'A member whose own Cloud ended asked to go on with personal work';
+  exception when sqlstate 'PT402' then
+    if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Going on with personal work was refused with: %', sqlerrm; end if;
+  end;
   -- Someone else's task tells nothing here either: PT402 before the reference check.
   begin
     insert into public.launch_requests (device_id, task_id, agent) values (member_pc, t_owner_private, 'claude');
@@ -636,7 +645,7 @@ begin
   reset role;
   delete from auth.mfa_factors where id = member_factor;
   update public.billing set comped = true where user_id in (owner, member);
-  checks := checks + 34;
+  checks := checks + 36;
 
   -- 14. Leaving and removal: assignments cleared, access gone, the last member takes the workspace with them.
   perform set_config('request.jwt.claims', c_owner, true); set local role authenticated;

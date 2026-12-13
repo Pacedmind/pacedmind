@@ -231,7 +231,14 @@ async function act(a: Approval): Promise<LaunchResult> {
     const session = await repo.getSession(a.continue.sessionId);
     if (!session || session.taskId !== a.taskId) return { ok: false, error: `That session is gone. ${again}` };
     const { continueTaskThread } = await import("./execute/launch");
-    const r = await continueTaskThread(session, a.continue.text);
+    let r: Awaited<ReturnType<typeof continueTaskThread>>;
+    try {
+      r = await continueTaskThread(session, a.continue.text);
+    } catch (e) {
+      // As in handle's control: it reached the thread, and only its session event was refused for billing.
+      if (!(e instanceof CloudReadOnly)) throw e;
+      return { ok: true, session, message: `Done, but not recorded: ${e.message}` };
+    }
     return r.ok ? { ok: true, session, message: r.text } : { ok: false, error: r.error };
   }
   if (a.changes || a.resume) {
