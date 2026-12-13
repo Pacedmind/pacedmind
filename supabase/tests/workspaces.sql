@@ -457,7 +457,7 @@ begin
   exception when sqlstate 'PT402' then
     if sqlerrm <> 'PacedMind Cloud is read-only: subscribe to keep working in it, or move your data to this computer.' then raise exception 'Another''s session was refused with: %', sqlerrm; end if;
   end;
-  -- So does someone else's task: PT402 before the reference check, as for a task that doesn't exist.
+  -- So does someone else's task: PT402 before the reference check, so it can't be told from a task that doesn't exist.
   begin
     insert into public.sessions (id, task_id, agent, status, started_at) values ('7777777777777777', t_owner_private, 'claude', 'running', '2026-11-07T10:06:00');
     raise exception 'Started a session on the owner''s personal task';
@@ -686,7 +686,21 @@ begin
   update public.sessions set note = 'After removal, paid' where id = 'cccccccccccccccc';
   get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to update 1 kept session, updated %', n; end if;
   reset role;
-  checks := checks + 4;
+  -- Their own Cloud decides, not the workspace's: that goes on when the workspace turns read-only.
+  update public.billing set comped = false where user_id = owner;
+  perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
+  update public.sessions set note = 'After removal, workspace read-only' where id = 'cccccccccccccccc';
+  get diagnostics n = row_count; if n <> 1 then raise exception 'Expected to update 1 kept session, updated %', n; end if;
+  reset role;
+  -- Someone outside the workspace with a plan is turned away by the reference check, not told about its billing.
+  perform set_config('request.jwt.claims', c_outsider, true); set local role authenticated;
+  begin
+    insert into public.sessions (id, task_id, agent, status, started_at) values ('5555555555555555', t_owner, 'claude', 'running', '2026-11-07T10:10:00');
+    raise exception 'An outsider started a session on a workspace''s task';
+  exception when foreign_key_violation then null; end;
+  reset role;
+  update public.billing set comped = true where user_id = owner;
+  checks := checks + 6;
   perform set_config('request.jwt.claims', c_member, true); set local role authenticated;
   select count(*) into n from public.tasks where workspace_id = ws; if n <> 0 then raise exception 'Removed member still sees shared tasks'; end if;
   update public.tasks set title = 'After removal' where id = t_member;
