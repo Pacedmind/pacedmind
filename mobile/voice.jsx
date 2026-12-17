@@ -10,7 +10,7 @@ import {
 } from "expo-audio";
 import Reanimated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from "react-native-reanimated";
 import { COLOR, EDGE, GLASS, ICON, Icon, LABEL, haptic, useReducedMotion } from "./theme";
-import { Button, DangerButton, Field, Row, SCRIM, SHEET, SheetHead } from "./ui";
+import { Button, Choice, DangerButton, Field, Row, SCRIM, SHEET, SheetHead } from "./ui";
 import { useLock } from "./lock";
 import { VoiceDots } from "./voice-dots";
 import { VoiceRing } from "./voice-ring";
@@ -41,6 +41,29 @@ export const voiceKey = {
   clear: () => SecureStore.deleteItemAsync(KEY).catch(() => {}),
 };
 const KEY_SHAPE = /^sk-[A-Za-z0-9_-]{16,}$/;
+
+/**
+ * The language you speak in, which OpenAI is told: the phone's own until you choose another (More, Voice notes).
+ * "auto" has OpenAI guess it, which goes wrong on short notes (Polish written down as Russian).
+ */
+const LANGUAGE = "pacedmind.voiceLanguage";
+const LANGUAGES = {
+  cs: "Czech", da: "Danish", de: "German", en: "English", es: "Spanish", fi: "Finnish", fr: "French", it: "Italian", ja: "Japanese", ko: "Korean",
+  nl: "Dutch", no: "Norwegian", pl: "Polish", pt: "Portuguese", ro: "Romanian", sk: "Slovak", sv: "Swedish", tr: "Turkish", uk: "Ukrainian", zh: "Chinese",
+};
+const languageName = (code) => (code === "auto" ? "Detect" : LANGUAGES[code] ?? code.toUpperCase());
+function phoneLanguage() {
+  try {
+    const code = Intl.DateTimeFormat().resolvedOptions().locale.split(/[-_]/)[0].toLowerCase();
+    return /^[a-z]{2,3}$/.test(code) ? code : "en";
+  } catch {
+    return "en";
+  }
+}
+export const voiceLanguage = {
+  get: () => SecureStore.getItemAsync(LANGUAGE).then((value) => (value && /^(auto|[a-z]{2,3})$/.test(value) ? value : phoneLanguage()), () => phoneLanguage()),
+  set: (value) => SecureStore.setItemAsync(LANGUAGE, value).catch(() => {}),
+};
 
 const OPENAI = "https://api.openai.com/v1";
 /** The models to ask, the first one an account has: OpenAI's current one, then the one every account has. */
@@ -111,13 +134,14 @@ async function filePart(file) {
   return [{ name: file.name, type: file.type, bytes: () => new File(at).bytes() }];
 }
 
-/** What was said in the recording, as text. */
-async function transcribe(file, key) {
+/** What was said in the recording, as text; `language` is the one it's in, or "auto". */
+async function transcribe(file, key, language) {
   for (const model of MODELS) {
     const form = new FormData();
     form.append("file", ...(await filePart(file)));
     form.append("model", model);
     form.append("response_format", "json");
+    if (language && language !== "auto") form.append("language", language);
     let answer;
     try {
       answer = await ask("/audio/transcriptions", key, { method: "POST", body: form }, 120000);
@@ -132,13 +156,16 @@ async function transcribe(file, key) {
       if (!text) throw new VoiceError("silent", "Nothing was said in the recording.");
       return text;
     }
-    const code = typeof data?.error?.code === "string" ? data.error.code : "";
+    const code = `${typeof data?.error?.code === "string" ? data.error.code : ""} ${typeof data?.error?.type === "string" ? data.error.type : ""}`;
     if (answer.status === 401) throw new VoiceError("key", "OpenAI didn't accept your key.");
-    if (answer.status === 429) {
-      throw new VoiceError("limit", code === "insufficient_quota" ? "Your OpenAI account has no credit left." : "OpenAI is busy. Try again in a moment.");
+    // OpenAI has had several names for an account that has run out (insufficient_quota, credit_balance_exhausted and more).
+    if (answer.status === 402 || (answer.status === 429 && /quota|credit|billing|balance/.test(code))) {
+      throw new VoiceError("limit", "Your OpenAI account has no credit left. Add some at platform.openai.com, then try again.");
     }
+    if (answer.status === 429) throw new VoiceError("limit", "OpenAI is busy. Try again in a moment.");
     // An account without this model: the next one.
-    if (model !== MODELS.at(-1) && (answer.status === 404 || answer.status === 403 || code === "model_not_found")) continue;
+    if (model !== MODELS.at(-1) && (answer.status === 404 || answer.status === 403 || code.includes("model_not_found"))) continue;
+    console.warn("[voice] OpenAI refused the recording:", answer.status, code.trim().slice(0, 80));
     throw new VoiceError("refused", `OpenAI couldn't write the recording down (${answer.status}).`);
   }
   throw new VoiceError("refused", "OpenAI couldn't write the recording down.");
@@ -207,6 +234,8 @@ function useTake(openaiKey, onText) {
   // The live take: its connection, its sound (kept for the recording it may become), how far it is.
   const live = useRef(null);
   const gone = useRef(false);
+  // The language this take is in, read when it starts.
+  const spoken = useRef("auto");
   const now = useRef({ phase, onText, reduced });
   useEffect(() => { now.current = { phase, onText, reduced }; });
 
@@ -256,6 +285,7 @@ function useTake(openaiKey, onText) {
   const record = useCallback(async () => {
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      spoken.current = await voiceLanguage.get();
       let streaming = false;
       if (stream) {
         const take = { session: null, meter: meter(VOICE), kept: [], ms: 0, second: 0, shown: 0, over: false, text: "", timer: null };
@@ -266,7 +296,7 @@ function useTake(openaiKey, onText) {
             take.timer = null;
             if (!gone.current && !take.over) setHeard(take.text);
           }, 120);
-        });
+        }, spoken.current);
         live.current = take;
         try {
           await stream.start();
@@ -294,7 +324,7 @@ function useTake(openaiKey, onText) {
     setPhase("working");
     setProblem(null);
     try {
-      const text = await transcribe(file.current, openaiKey);
+      const text = await transcribe(file.current, openaiKey, spoken.current);
       forget(file.current.uri);
       file.current = null;
       if (gone.current) return;
@@ -706,6 +736,15 @@ function KeyForm({ saved, onSaved, onCancel, onRemoved }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(null);
+  // The language you speak: the phone's own, English, or OpenAI's guess. Chosen with a tap, kept at once.
+  const [language, setLanguage] = useState(null);
+  useEffect(() => { voiceLanguage.get().then(setLanguage); }, []);
+  const languages = [...new Set([phoneLanguage(), language, "en", "auto"].filter(Boolean))];
+  function speak(code) {
+    haptic.select();
+    setLanguage(code);
+    voiceLanguage.set(code);
+  }
 
   async function save() {
     const key = value.trim();
@@ -743,8 +782,12 @@ function KeyForm({ saved, onSaved, onCancel, onRemoved }) {
         <Text style={[styles.keyHint, problem && styles.keyProblem]} accessibilityLiveRegion="polite">
           {problem ?? "You make one at platform.openai.com, under API keys."}
         </Text>
+        <Text style={styles.languageLabel}>You speak</Text>
+        <View style={styles.languages} accessibilityRole="radiogroup" accessibilityLabel="The language you speak">
+          {languages.map((code) => <Choice key={code} on={language === code} label={languageName(code)} onPress={() => speak(code)} />)}
+        </View>
         <View style={styles.keyButtons}>
-          <Button label="Cancel" onPress={onCancel} style={styles.footButton} />
+          <Button label={saved ? "Close" : "Cancel"} onPress={onCancel} style={styles.footButton} />
           <Button kind="primary" label="Save the key" busy={busy} disabled={!value.trim()} onPress={save} style={styles.footButton} />
         </View>
         {saved && <DangerButton label="Remove the key from this phone" onPress={async () => { await voiceKey.clear(); onRemoved?.(); }} style={styles.remove} />}
@@ -891,6 +934,8 @@ const styles = StyleSheet.create({
   keyField: { marginTop: 20 },
   keyHint: { color: COLOR.dim, fontSize: 13.5, lineHeight: 19, marginTop: 10, marginHorizontal: 4 },
   keyProblem: { color: COLOR.fg2 },
+  languageLabel: { ...LABEL, marginTop: 20, marginHorizontal: 4 },
+  languages: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   keyButtons: { flexDirection: "row", gap: 10, marginTop: 20 },
   remove: { marginTop: 10 },
   rowMeta: { color: COLOR.dim, fontSize: 13, marginTop: 2 },

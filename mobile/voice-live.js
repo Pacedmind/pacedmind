@@ -17,8 +17,11 @@ const WAITING_MAX = 150;
 /** How long the last stretch's final wording may take once you're done. */
 const SETTLE_MS = 10000;
 
-/** Opens the connection for one take. `onText` gets everything heard so far, each time it grows. */
-export function liveSession(key, onText) {
+/**
+ * Opens the connection for one take. `onText` gets everything heard so far, each time it grows; `language` is the one
+ * you speak (two letters), or "auto" to have OpenAI guess it.
+ */
+export function liveSession(key, onText, language) {
   // "connecting" until OpenAI took the settings, then "open"; "broken" once anything was lost, "closed" at the end.
   let state = "connecting";
   let socket = null;
@@ -76,7 +79,13 @@ export function liveSession(key, onText) {
       type: "session.update",
       session: {
         type: "transcription",
-        audio: { input: { format: { type: "audio/pcm", rate: RATE }, transcription: { model: MODEL }, turn_detection: null } },
+        audio: {
+          input: {
+            format: { type: "audio/pcm", rate: RATE },
+            transcription: language && language !== "auto" ? { model: MODEL, language } : { model: MODEL },
+            turn_detection: null,
+          },
+        },
       },
     });
     socket.onmessage = (message) => {
