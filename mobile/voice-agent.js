@@ -1,12 +1,15 @@
 import * as SecureStore from "expo-secure-store";
 import { SCHEMA, sortPrompt, sorted } from "./voice-route.cjs";
+import { SUMMARY_PROMPT, SUMMARY_SCHEMA, summed, worthSumming } from "./voice-summary.cjs";
 import { keyOf } from "./voice-keys.cjs";
 import { jsonOf, sortRequest, textOf } from "./voice-google.cjs";
 import { google } from "./voice-write";
 
 /**
- * A voice note handed on, when you have an agent take them (the switch on the recording screen): a small model of the
- * service your key is from (OpenAI's, or Google's Gemini) says what it is (voice-route.cjs), and a request goes to an agent on the computer this phone is paired with for
+ * What a model makes of a voice note. A note that stays a note gets its summary from a small model of the service
+ * your key is from (OpenAI's, or Google's Gemini: summarize, voice-summary.cjs). And when you have an agent take your
+ * voice notes (the switch on the recording screen), that model first says what the note is (voice-route.cjs), and a
+ * request goes to an agent on the computer this phone is paired with for
  * Agents, as a conversation of its own in Execute there (its Mobile group). The words go to that computer over the
  * same private address the Agents tab opens, with the session that tab has; PacedMind's server isn't part of it.
  */
@@ -27,23 +30,21 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const dayOf = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
 /**
- * What a voice note is: { kind: "note" | "tasks" | "agent", tasks }. Null when the model didn't say (no connection, a
- * key that may only transcribe, an answer that isn't one), which the caller takes as "agent".
+ * Asks the small model of the service `key` is from one question about `text`, with the shape its answer must have:
+ * the answer's JSON as text, or null when there is none (no connection, a key that may only transcribe, a refusal).
  */
-export async function sort(text, key, now = new Date()) {
-  const today = dayOf(now);
-  const question = sortPrompt({ day: today, weekday: WEEKDAYS[now.getDay()], time: `${pad(now.getHours())}:${pad(now.getMinutes())}` });
+async function ask(key, question, schema, name, text, ms = 12000) {
   if (keyOf(key)?.id === "google") {
     try {
-      const answer = await google("/interactions", key, sortRequest(question, SCHEMA, text.slice(0, 6000)), 12000);
-      return answer.ok ? sorted(jsonOf(textOf(await answer.json().catch(() => null))), today) : null;
+      const answer = await google("/interactions", key, sortRequest(question, schema, text.slice(0, 6000)), ms);
+      return answer.ok ? jsonOf(textOf(await answer.json().catch(() => null))) || null : null;
     } catch {
       return null;
     }
   }
   for (const model of SORTERS) {
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), 12000);
+    const timer = setTimeout(() => stop.abort(), ms);
     try {
       // Never the account's cookies: this isn't PacedMind's server.
       const answer = await fetch(`${OPENAI}/chat/completions`, {
@@ -52,11 +53,11 @@ export async function sort(text, key, now = new Date()) {
         body: JSON.stringify({
           model, reasoning_effort: "none",
           messages: [{ role: "system", content: question }, { role: "user", content: text.slice(0, 6000) }],
-          response_format: { type: "json_schema", json_schema: { name: "voice_note", strict: true, schema: SCHEMA } },
+          response_format: { type: "json_schema", json_schema: { name, strict: true, schema } },
         }),
       });
       const data = await answer.json().catch(() => null);
-      if (answer.ok) return sorted(data?.choices?.[0]?.message?.content, today);
+      if (answer.ok) return typeof data?.choices?.[0]?.message?.content === "string" ? data.choices[0].message.content : null;
       const code = typeof data?.error?.code === "string" ? data.error.code : "";
       // An account without this model: the next one.
       if (model !== SORTERS.at(-1) && (answer.status === 404 || code === "model_not_found")) continue;
@@ -68,6 +69,25 @@ export async function sort(text, key, now = new Date()) {
     }
   }
   return null;
+}
+
+/**
+ * What a voice note is: { kind: "note" | "tasks" | "agent", tasks }. Null when the model didn't say (no connection, a
+ * key that may only transcribe, an answer that isn't one), which the caller takes as "agent".
+ */
+export async function sort(text, key, now = new Date()) {
+  const today = dayOf(now);
+  const question = sortPrompt({ day: today, weekday: WEEKDAYS[now.getDay()], time: `${pad(now.getHours())}:${pad(now.getMinutes())}` });
+  return sorted(await ask(key, question, SCHEMA, "voice_note", text), today);
+}
+
+/**
+ * A note's summary by the same model: { title, summary, todos } (voice-summary.cjs), or null when the note is its own
+ * summary or the model didn't say. It never throws: a note without a summary is still the note.
+ */
+export async function summarize(text, key) {
+  if (!key || !worthSumming(text)) return null;
+  return summed(await ask(key, SUMMARY_PROMPT, SUMMARY_SCHEMA, "note_summary", text, 9000));
 }
 
 /** A name for one voice note, so sending it twice starts one conversation. */

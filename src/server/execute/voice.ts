@@ -53,7 +53,7 @@ export function voicePrompt(text: string, note: number | null): string {
     "What to do with it:",
     "- If it asks for something (add or change tasks, plan a day, move an event, look something up, work on a project), do it with PacedMind's tools and whatever else you have on this computer.",
     note
-      ? `- If it's a thought rather than a request: PacedMind keeps these words as note ${note}. Add a short summary to it (update_note with append, never rewriting their words) and create a task for each thing in it that needs doing (create_task with from_note ${note}). Invent nothing.`
+      ? `- If it's a thought rather than a request: PacedMind keeps these words as note ${note}. Unless the note already starts with a summary over their words, add a short one to it (update_note with append, never rewriting their words), and create a task for each thing in it that needs doing (create_task with from_note ${note}). Invent nothing.`
       : "- If it's a thought rather than a request: keep it as a note in PacedMind (create_note) with a short summary under their words, and create a task for each thing in it that needs doing (create_task with from_note). Invent nothing.",
     "- Ask before you delete anything. When a name or a date could mean two things, take the likelier one and say which.",
     "- Finish with one or two sentences on what you did, in the language they spoke: they read it on the phone.",

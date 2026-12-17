@@ -18,7 +18,8 @@ import { liveSession } from "./voice-live";
 import { VoiceError, known, transcribe } from "./voice-write";
 import { WRITERS, keyOf, refusal } from "./voice-keys.cjs";
 import { PEAKS, RATE, VOICE, halved, meter, toRate, wav } from "./voice-pcm.cjs";
-import { hand, sort, voiceAgent, voiceId, voiceThreads } from "./voice-agent";
+import { hand, sort, summarize, voiceAgent, voiceId, voiceThreads } from "./voice-agent";
+import { withSummary } from "./voice-summary.cjs";
 import { pairedComputer } from "./execute";
 
 /**
@@ -31,7 +32,9 @@ import { pairedComputer } from "./execute";
  * sound goes nowhere else; PacedMind's server sees only the text. The key is kept in the phone's secure store, and
  * only the voice files read it.
  *
- * With "Agent" switched on on the recording screen, the text is then sorted and handed on (voice-agent.js).
+ * A note that stays a note is then read by a small model of the same service, which writes its title, a summary and
+ * what it says there is to do over your words (voice-summary.cjs). With "Agent" switched on on the recording screen,
+ * the text is sorted and handed on instead (voice-agent.js).
  *
  * Recording stops when the app leaves the screen (the phone gives the microphone to apps in front only), and what was
  * said until then is written down.
@@ -480,7 +483,7 @@ function Take({ voiceKey: key, api, dots, onClose, onSaved, onThread, onKey }) {
   // What was said, once it's text; what became of it, when there's something to say about that.
   const [said, setSaid] = useState(null);
   const [outcome, setOutcome] = useState(null);
-  // While the text is sorted ("sorting") and handed to an agent ("handing").
+  // While the text is sorted ("sorting"), handed to an agent ("handing") or summed up ("summing").
   const [stage, setStage] = useState(null);
   // Whether voice notes go to an agent, and the computer that would take them (null: this phone isn't paired).
   const [agent, setAgent] = useState({ on: false, computer: null });
@@ -512,15 +515,29 @@ function Take({ voiceKey: key, api, dots, onClose, onSaved, onThread, onKey }) {
     setOutcome(null);
     let note = null;
     let trouble = null;
+    const words = text.slice(0, BODY_MAX);
     try {
-      note = (await api.addNote(text.slice(0, BODY_MAX), true)).note;
+      note = (await api.addNote(words, true)).note;
     } catch (e) {
       trouble = e.status === 404 || e.status === 405 ? "Notes come with the next PacedMind update, so it isn't kept as a note."
         : e.status === 401 ? "Sign in again to keep it as a note." : e.message;
     }
+    // Asked for at once, so it's there by the time the note is known to stay a note.
+    const summary = note ? summarize(words, key) : Promise.resolve(null);
+    /** The note with its summary over the words, when the model gave one; the note as it is otherwise. */
+    const summedUp = async () => {
+      setStage("summing");
+      const body = withSummary(words, await summary, BODY_MAX);
+      if (body === words) return note;
+      try {
+        return (await api.updateNote(note.id, { body })).note;
+      } catch {
+        return note;
+      }
+    };
     const { on, computer } = to.current;
     if (!on || !computer) {
-      if (note) return onSaved(note);
+      if (note) return onSaved(await summedUp());
       haptic.warning();
       return setOutcome({ lines: [trouble], note: null, link: null });
     }
@@ -551,8 +568,9 @@ function Take({ voiceKey: key, api, dots, onClose, onSaved, onThread, onKey }) {
         lines.push(e.message);
       }
     } else if (sorted.kind === "note" && note) {
+      const kept = await summedUp();
       setStage(null);
-      return onSaved(note);
+      return onSaved(kept);
     }
     setStage(null);
     if (trouble) lines.push(trouble);
@@ -603,7 +621,7 @@ function Take({ voiceKey: key, api, dots, onClose, onSaved, onThread, onKey }) {
               <Text style={styles.time} accessibilityLiveRegion="none">{recording ? clock(take.ms) : " "}</Text>
               <Text style={styles.line} accessibilityLiveRegion="polite">
                 {recording ? (left < 60000 ? `${clock(left)} left` : "Listening") : take.phase === "starting" ? " "
-                  : stage === "sorting" ? "Working out what it is…" : stage === "handing" ? `Handing it to ${agent.computer?.name ?? "your computer"}…`
+                  : stage === "summing" ? "Summing it up…" : stage === "sorting" ? "Working out what it is…" : stage === "handing" ? `Handing it to ${agent.computer?.name ?? "your computer"}…`
                     : said ? "Keeping it as a note…" : "Writing it down…"}
               </Text>
               {/* The words so far: the latest lines, the earlier ones leaving at the top. */}

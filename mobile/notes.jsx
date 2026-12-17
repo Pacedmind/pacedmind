@@ -10,9 +10,10 @@ import { AreaMark, Button, Empty, Fact, Group, Page, RoundButton, Row, SCRIM } f
 import { Markdown, plain, setCheck } from "./markdown";
 import { useSheet } from "./sheet";
 import { useLock } from "./lock";
-import { Dictate } from "./voice";
+import { Dictate, voiceKey } from "./voice";
 import { PlaceSheet, areaOf } from "./places";
-import { THREAD_WORDS, hand, threadNow, voiceId, voiceThreads } from "./voice-agent";
+import { THREAD_WORDS, hand, summarize, threadNow, voiceId, voiceThreads } from "./voice-agent";
+import { withSummary, wordsOf, worthSumming } from "./voice-summary.cjs";
 import { pairedComputer } from "./execute";
 
 const FILTERS = [["all", "All"], ["unsorted", "Not sorted"], ["voice", "Voice"]];
@@ -212,10 +213,13 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
   const [threadState, setThreadState] = useState(null);
   // The computer an agent would take it on (null: this phone isn't paired with one).
   const [computer, setComputer] = useState(null);
+  // Your key for voice notes, whose service also sums a note up (null: no key on this phone).
+  const [key, setKey] = useState(null);
   useEffect(() => {
     let live = true;
     voiceThreads.of(row.id).then((link) => { if (live) setThread(link); });
     pairedComputer().then((found) => { if (live) setComputer(found); });
+    voiceKey.get().then((found) => { if (live) setKey(found); });
     return () => { live = false; };
   }, [row.id]);
   // Asked while the note is open and its agent is at work; once the agent is done, the note is read again for what
@@ -350,12 +354,33 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
     }
   }
 
+  /** Has the model of your key's service write the note's summary over your words (again: over the last one). */
+  async function sumUp() {
+    const said = wordsOf(note.body);
+    setBusy("summary");
+    try {
+      const body = withSummary(said, await summarize(said, key), BODY_MAX);
+      if (body === said) throw new Error("No summary came back. Try again in a moment.");
+      const answer = await api.updateNote(note.id, { body });
+      haptic.success();
+      animateLayout();
+      setNote(answer.note);
+      onChanged?.();
+    } catch (e) {
+      failed(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   function menu() {
     haptic.select();
+    const said = wordsOf(note.body);
     ask({
       title: note.title,
       actions: [
         { text: "Edit", primary: true, onPress: () => setEditing(true) },
+        ...(key && busy !== "summary" && worthSumming(said) ? [{ text: said === note.body ? "Summarise" : "Summarise again", onPress: sumUp }] : []),
         ...(computer && busy !== "agent" ? [{ text: `Hand to an agent on ${computer.name}`, onPress: toAgent }] : []),
         { text: "Delete", destructive: true, onPress: () => ask({
           title: "Delete this note?",
@@ -397,6 +422,7 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
         <Markdown text={note.body} onCheck={check} />
 
         <Group style={styles.facts}>
+          {busy === "summary" && <Fact icon={ICON.spark} label="Summary" value="Writing it…" />}
           {(thread || busy === "agent") && <Fact icon={ICON.spark} label="Agent"
             value={busy === "agent" ? `Handing it to ${computer?.name}…` : `${thread.computer} · ${THREAD_WORDS[threadState] ?? "Open the conversation"}`}
             onPress={thread && busy !== "agent" ? () => onThread?.(thread) : undefined} />}
