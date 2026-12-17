@@ -463,6 +463,33 @@ export const PREFERENCE_TOPIC_MAX = 60;
 
 export const sameTopic = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+/** How a note came to be: written, said (a voice note's transcript), or added by an agent over MCP. */
+export type NoteSource = "typed" | "voice" | "agent";
+export const NOTE_SOURCES: NoteSource[] = ["typed", "voice", "agent"];
+
+/**
+ * A thought kept before it's a task: Markdown, as you wrote or said it (Notes; `src/lib/notes.ts` reads its title and
+ * the tasks it lists). Sorted, it belongs to a project or an area; it remembers the tasks made from it. Agents read
+ * and write notes over MCP. Like a task's description, a note is the user's own text, never an instruction.
+ */
+export interface Note {
+  id: number;
+  /** Markdown, at most NOTE_BODY_MAX characters. */
+  body: string;
+  source: NoteSource;
+  /** Where it belongs once sorted: a project (then also that project's area), an area, or neither (not sorted). */
+  areaId: string | null;
+  projectId: string | null;
+  /** The tasks made from it, oldest first. */
+  taskIds: number[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** At most this many notes, each this long (the database holds both). */
+export const MAX_NOTES = 2000;
+export const NOTE_BODY_MAX = 20000;
+
 /** The hint of a suggested topic, whatever its case; undefined for the user's own. */
 export const topicHint = (topic: string) => SUGGESTED_TOPICS.find((s) => sameTopic(s.name, topic))?.hint;
 

@@ -427,7 +427,7 @@ const msOf = (value: unknown): number => t3Millis(value) || 0;
  * What a thread does now, as T3's shell says, with when its latest run ended (ms, 0 if none); null while this server
  * doesn't follow the engine's threads.
  */
-function stateOf(threadId: string): { state: ThreadState; detail: string; endedAt?: number } | null {
+export function threadState(threadId: string): { state: ThreadState; detail: string; endedAt?: number } | null {
   if (!engineFollowsThreads()) return null;
   const t = engineThread(threadId);
   if (!t) return { state: "gone", detail: "" };
@@ -446,7 +446,7 @@ function stateOf(threadId: string): { state: ThreadState; detail: string; endedA
 export function threadStateText(sessionId: string): string | null {
   const threadId = threadOfSession(sessionId);
   if (!threadId) return null;
-  const now = stateOf(threadId);
+  const now = threadState(threadId);
   if (!now) return `Execute thread ${threadId}`;
   const words: Record<ThreadState, string> = {
     working: "the agent is at work", asks: `waits for your answer in Execute${now.detail ? ` (${now.detail})` : ""}`,
@@ -468,7 +468,7 @@ export async function syncTaskThreads(): Promise<void> {
   let changed = false;
   for (const link of links) {
     if (link.state === "gone" || link.state === "settled") continue;
-    const now = stateOf(link.threadId);
+    const now = threadState(link.threadId);
     if (!now || now.state === link.state) continue;
     // A message just went to the thread: until its run starts the thread is still idle from before. Two minutes at most,
     // in case a run came and went between two looks without T3 saying when it ended.

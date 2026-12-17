@@ -114,6 +114,7 @@ Adds a task. Without `project` and `area`, it goes to the Inbox. In a team works
 | `speed` | string | no | The speed for that model, such as `standard` or `fast`. |
 | `on_limit` | `wait` or `tell` | no | When one of its sessions in Execute stops at its agent's usage limit: `wait` goes on by itself once the limit resets; `tell`, the default, only tells the user. See [When a session gets stuck](/mcp/tools/sessions#when-a-session-gets-stuck). |
 | `on_stall` | `nudge` or `tell` | no | When one of its sessions in Execute ends its turn without handing the task back: `nudge` reminds its agent once to go on; `tell`, the default, only tells the user. |
+| `from_note` | number | no | The id of the note the task comes from, from [`list_notes`](/mcp/tools/notes#list_notes): the note then lists the task under **Tasks from this note**. A note that doesn't exist is refused before anything is created (*No note 12. list_notes finds them.*), and a session that PacedMind started can't use it (*A session can't link tasks to the user's notes.*). |
 
 `effort` and `speed` go with a model (*Name the model too: effort and speed go with a model (list_computers lists them).*), and a task that is the user's own takes none (*The task is the user's own (human), so no agent session runs it with a model.*). They're saved as the task's **Model**, **Thinking** and **Speed**. See [Model, thinking and speed](/tasks/quick-add#model-thinking-and-speed).
 

@@ -18,6 +18,7 @@ import {
   CLOUD_ONLY_WORKSPACES, Refused, DEFAULT_SETTINGS, SESSION_URL, SETTING_KEYS, areaPictureOf, byTopic, cleanDoneWhen, cleanPreference, codexEnvProblem, criteriaOf, deriveKey, doneDaysOf,
   expandOccurrences, withDoneDay, linksOf, pictureHash, preferenceOf, renamedKey, repoOf, strings,
   type AskInput, type PreferenceInput, type PreferencePatch, type PushSubscriptionRow, type ReportInput, type SessionFilter, type TaskFilter, type TaskInput,
+  filterNotes, noteOf, type NoteFilter, type NoteInput, type NotePatch,
   type TaskPatch, usageOf, diffOf, agentNameOf,
 } from "./shared";
 import { areaIconOf, type AreaIcon } from "@/lib/area-icons";
@@ -27,11 +28,13 @@ import {
   type InviteInfo, type JoinableWorkspace, type MemberWebhook, type NewInvite, type WebhookEvent, type Workspace, type WorkspaceDetails,
   type WorkspaceMember, type WorkspaceRole, type ProfileAvatar,
   type AgentId, type AgentScopeChoice, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
-  type FolderRequest, type LaunchRequest, type Preference, type Priority, type Project, type Report, type ReportOutcome, type Session,
+  type FolderRequest, type LaunchRequest, type Note, type Preference, type Priority, type Project, type Report, type ReportOutcome, type Session,
   type PushSubscriptionInput, type SessionAsk, type SessionEvent, type SessionStatus, type Settings, type Status, type Subtask, type Surface,
   type Task, type UpdateRequest,
 } from "@/lib/types";
 import { cleanNeeds } from "@/lib/needs";
+import { cleanNote } from "@/lib/notes";
+import { MAX_NOTES } from "@/lib/types";
 
 /*
  * This computer's own data (the free One device plan), in the SQLite file local-db.ts opens. repo.ts uses it
@@ -822,6 +825,68 @@ export async function updatePreference(id: number, patch: PreferencePatch): Prom
 
 export async function deletePreference(id: number): Promise<boolean> {
   return Number(run("DELETE FROM preferences WHERE id = ?", id).changes) > 0;
+}
+
+/* ---------- notes ---------- */
+
+/** The notes a WHERE leaves, each with the tasks made from it. */
+function noteRows(where = "", ...params: Value[]): Note[] {
+  const links = new Map<number, number[]>();
+  for (const l of all("SELECT note_id, task_id FROM note_tasks")) links.set(Number(l.note_id), [...(links.get(Number(l.note_id)) ?? []), Number(l.task_id)]);
+  return all(`SELECT id, body, source, area_id, project_id, created_at, updated_at FROM notes ${where}`, ...params)
+    .flatMap((r) => noteOf(r, links.get(Number(r.id)) ?? []) ?? []);
+}
+
+/** Where a note goes, as its columns: a project and that project's area, an area alone, or nowhere. */
+function notePlace(projectId: string | null | undefined, areaId: string | null | undefined): { project_id: string | null; area_id: string | null } {
+  if (projectId) {
+    const project = get("SELECT id, area_id FROM projects WHERE id = ?", projectId);
+    if (!project) throw new Refused("Unknown project");
+    return { project_id: String(project.id), area_id: String(project.area_id) };
+  }
+  if (areaId && !get("SELECT id FROM areas WHERE id = ?", areaId)) throw new Refused("Unknown area");
+  return { project_id: null, area_id: areaId ?? null };
+}
+
+export async function listNotes(filter: NoteFilter = {}): Promise<Note[]> {
+  return filterNotes(noteRows(), filter);
+}
+
+export async function getNote(id: number): Promise<Note | null> {
+  return Number.isSafeInteger(id) ? noteRows("WHERE id = ?", id)[0] ?? null : null;
+}
+
+export async function addNote(input: NoteInput): Promise<Note> {
+  const body = cleanNote(input.body);
+  if (!body) throw new Refused("Write something first.");
+  if (Number(get("SELECT COUNT(*) AS n FROM notes")!.n) >= MAX_NOTES) throw new Refused(`At most ${MAX_NOTES} notes: delete some first.`);
+  const place = notePlace(input.projectId, input.areaId);
+  const stamp = nowStamp();
+  const r = run("INSERT INTO notes (body, source, area_id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    body, input.source, place.area_id, place.project_id, stamp, stamp);
+  return noteRows("WHERE id = ?", Number(r.lastInsertRowid))[0];
+}
+
+export async function updateNote(id: number, patch: NotePatch): Promise<Note | null> {
+  if (!Number.isSafeInteger(id)) return null;
+  const values: Record<string, Value> = { updated_at: nowStamp() };
+  if (patch.body !== undefined) {
+    values.body = cleanNote(patch.body);
+    if (!values.body) throw new Refused("A note can't be empty: delete it instead.");
+  }
+  if (patch.projectId !== undefined || patch.areaId !== undefined) Object.assign(values, notePlace(patch.projectId, patch.areaId));
+  update("notes", id, values);
+  return noteRows("WHERE id = ?", id)[0] ?? null;
+}
+
+export async function deleteNote(id: number): Promise<boolean> {
+  return Number.isSafeInteger(id) && Number(run("DELETE FROM notes WHERE id = ?", id).changes) > 0;
+}
+
+/** Records that a task was made from a note (once). */
+export async function linkNoteTask(noteId: number, taskId: number): Promise<void> {
+  if (!get("SELECT id FROM notes WHERE id = ?", noteId) || !get("SELECT id FROM tasks WHERE id = ?", taskId)) throw new Refused("Unknown note or task");
+  run("INSERT OR IGNORE INTO note_tasks (note_id, task_id) VALUES (?, ?)", noteId, taskId);
 }
 
 /* ---------- computers and requests: PacedMind Cloud's ---------- */

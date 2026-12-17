@@ -1,0 +1,71 @@
+---
+title: Notes
+description: Notes keep what you wrote or said before it was a task, in Markdown, and turn into tasks when you're ready.
+---
+
+**Notes** is the place for a thought that isn't a task yet: an idea, something to come back to, a list to work through later. Each note is Markdown. Your agents can read your notes, add to them and make tasks from them.
+
+Notes are your own. With a team workspace, nobody else sees them.
+
+## What it shows
+
+* The list on the left has your notes, newest first, under the day they were made: **Today**, **Yesterday**, then the date. Each shows its first line as its title, the start of the rest, the time, how many tasks came of it and where it's sorted.
+* **All**, **Not sorted** and **Voice** choose which notes the list shows. **Not sorted** has the notes in no project or area. The line at the right counts your notes and how many aren't sorted.
+* The note you pick opens on the right. On a phone, the list and the note take turns, with a back button over the note.
+
+Without any, the list says *No notes yet*.
+
+## Write a note
+
+Write in the box at the foot, **Write a note…**, and press `Ctrl` + `Enter` or the arrow button. The box grows as you write.
+
+A note holds up to 20,000 characters, and an account up to 2,000 notes.
+
+## Markdown
+
+A note's text is drawn as Markdown:
+
+| You write | You get |
+| --- | --- |
+| `# Title`, `## Section` | Headings, larger for fewer `#`. |
+| `- item`, `1. item` | Lists, nested by indenting two spaces. |
+| `- [ ] item`, `- [x] item` | A check box. Click it to tick it or clear it. |
+| `**bold**`, `*italic*`, `~~struck~~` | **bold**, *italic*, struck through. |
+| `` `code` `` and a block between ```` ``` ```` lines | Code, as written. |
+| `> quote` | A quote. |
+| A row of `\| cells \|` over a row of `\|---\|` | A table. |
+| `---` | A line across. |
+| `[text](https://…)` or a bare address | A link. Only http and https addresses become links. |
+
+Line breaks stay as you typed them.
+
+## Change, sort and delete
+
+Over the note:
+
+* The pen opens its text for editing. **Save** keeps it (`Ctrl` + `Enter` too), **Cancel** or `Esc` leaves it as it was. A note can't be saved empty.
+* The button with its place (**Not sorted**, or a project's or area's name) sorts it into a project or an area. A project brings its area.
+* The bin deletes it, after asking: *Delete this note?* The tasks made from it stay.
+
+A note sorted into a hidden area or project is put aside with it.
+
+## Make tasks
+
+**Make tasks** turns a note into tasks:
+
+* A note with a list becomes one task for each item that isn't checked off.
+* A note without a list becomes one task, with the note's first line as its title and its text as the description.
+
+The tasks go where the note is sorted (its project, else its area, else the Inbox), with no planned day. The note lists them under **Tasks from this note**, and a click opens one.
+
+Add items later and press **Make tasks** again: only the new ones become tasks. When there's nothing new, it says *Its tasks are made already.*
+
+## Notes and agents
+
+An agent connected over MCP reads notes with `list_notes` and `get_note`, keeps one with `create_note` (the list then says *By an agent*), adds to one or sorts it with `update_note`, and ties the tasks it makes to a note with `create_task` and `from_note`. See the [note tools](/mcp/tools/notes).
+
+Sessions that PacedMind started don't see your notes.
+
+## In the phone app
+
+The phone app has a **Notes** tab with the same notes: cards by day, **Make tasks** on each, and a bar at the foot that writes a new one.

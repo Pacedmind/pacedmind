@@ -58,6 +58,7 @@ import { Button, Dot, Menu, Segmented, Switch, cx, toast, useAction } from "../u
 const TOOL_GROUPS = (tx: Translator): [string, string[]][] => ([
   [tx("Overview"), ["get_overview", "get_settings", "update_settings"]],
   [tx("Preferences"), ["get_preferences", "update_preferences"]],
+  [tx("Notes"), ["list_notes", "get_note", "create_note", "update_note", "delete_note"]],
   [tx("Areas"), ["list_areas", "create_area", "update_area", "delete_area"]],
   [tx("Projects"), ["list_projects", "get_project", "create_project", "update_project", "delete_project", "reorder_tasks"]],
   [tx("Tasks"), ["list_tasks", "get_task", "create_task", "create_tasks", "update_task", "bulk_update_tasks", "connect_tasks", "disconnect_tasks", "delete_task"]],

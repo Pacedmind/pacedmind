@@ -6,7 +6,7 @@ import * as cloud from "./store/cloud";
 import * as local from "./store/local";
 import { hiddenAreaIds, hiddenProjectIds, taskIsVisible } from "@/lib/project-visibility";
 import type { Project, Task } from "@/lib/types";
-import type { SessionFilter, TaskFilter } from "./store/shared";
+import type { NoteFilter, SessionFilter, TaskFilter } from "./store/shared";
 
 /*
  * The app's data: the signed-in account's in PacedMind Cloud (store/cloud.ts), or without an account this
@@ -17,7 +17,7 @@ import type { SessionFilter, TaskFilter } from "./store/shared";
 export {
   CODEX_ENV, DEFAULT_SETTINGS, cleanDeviceName, cleanDoneWhen, codexEnvProblem, repoOf,
   type AskInput, type FolderRequestInput, type LaunchRequestFilter, type LaunchRequestInput, type PushSubscriptionRow, type ReportInput, type SessionFilter,
-  type TaskFilter, type TaskInput, type TaskPatch,
+  type TaskFilter, type TaskInput, type TaskPatch, type NoteFilter, type NoteInput, type NotePatch,
 } from "./store/shared";
 
 type Store = typeof cloud;
@@ -164,6 +164,19 @@ export const listPreferences = via("listPreferences");
 export const addPreference = via("addPreference");
 export const updatePreference = via("updatePreference");
 export const deletePreference = via("deletePreference");
+
+/* ---------- notes (thoughts kept before they're tasks; floating task notes are task-notes.ts) ---------- */
+export const listAllNotes = via("listNotes");
+/** The notes, newest first, without those sorted into hidden areas and projects. */
+export async function listNotes(filter: NoteFilter = {}) {
+  const [notes, hidden] = await Promise.all([listAllNotes(filter), visibility()]);
+  return notes.filter((n) => taskIsVisible(n, hidden.projects, hidden.areas));
+}
+export const getNote = via("getNote");
+export const addNote = via("addNote");
+export const updateNote = via("updateNote");
+export const deleteNote = via("deleteNote");
+export const linkNoteTask = via("linkNoteTask");
 
 /* ---------- computers and requests to start sessions (PacedMind Cloud's) ---------- */
 export const saveDeviceTools = via("saveDeviceTools");

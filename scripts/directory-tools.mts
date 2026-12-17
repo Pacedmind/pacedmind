@@ -34,6 +34,8 @@ const EFFECT: Record<string, string> = {
   list_tasks: "the tasks that match the filters",
   get_task: "one task with its details and the latest report on it",
   get_preferences: "the planning preferences the user saved",
+  list_notes: "the user's notes that match the filters",
+  get_note: "one of the user's notes with the tasks made from it",
   list_events: "calendar events between two dates, including source accounts, with optional account/calendar filters and event details",
   get_agenda: "the day-by-day plan: events, tasks, free time and focus blocks",
   get_settings: "the work hours and the account's MCP address",
@@ -46,6 +48,7 @@ const EFFECT: Record<string, string> = {
   create_project: "adds a new project to an area",
   create_task: "adds one new task",
   create_tasks: "adds several new tasks",
+  create_note: "adds a new note",
   create_event: "adds a calendar event",
   connect_tasks: "adds a dependency between two tasks of the same project",
   report_progress: "adds a progress note to the session the agent works in",
@@ -57,6 +60,7 @@ const EFFECT: Record<string, string> = {
   bulk_update_tasks: "applies one change to several tasks at once",
   reorder_tasks: "replaces the order of a project's tasks",
   update_preferences: "adds, rewrites or removes the user's saved preferences",
+  update_note: "replaces or adds to a note's text, or sorts it into a project or an area",
   update_event: "renames or moves a calendar event, the whole series for a weekly one",
   reschedule_day: "moves everything planned for one day, and optionally its deadlines, to another day",
   update_settings: "replaces the work hours, break and work days",
@@ -68,6 +72,7 @@ const EFFECT: Record<string, string> = {
   delete_project: "deletes a project, keeping its tasks in the area",
   delete_task: "deletes a task with its sub-tasks, sessions and dependencies",
   delete_event: "deletes a calendar event, or every occurrence of a weekly one",
+  delete_note: "deletes one of the user's notes, keeping the tasks made from it",
   start_session: "asks one of the user's computers to start Claude Code or Codex on a task with the model it names, which that computer starts or holds for the user's approval as its own settings say",
   request_changes: "sends the changes the user wants to an agent session on the user's computer, which reopens it or holds it for the user's approval as its own settings say",
   continue_session: "asks the computer an agent session runs on to let it go on (after a usage limit, a stop or a turn that ended early), which that computer does or holds for the user's approval as its own settings say",
@@ -106,7 +111,7 @@ const OUTSIDE: Record<string, string> = {
   set_webhook: "the https address the user gives, which PacedMind's database calls with signed task events from then on",
 };
 // Deletes whose descriptions tell the assistant to ask the user first, and other changes that can't be undone.
-const ASKS_FIRST = new Set(["delete_area", "delete_project", "delete_task", "delete_event", "remove_member", "delete_webhook"]);
+const ASKS_FIRST = new Set(["delete_area", "delete_project", "delete_task", "delete_event", "delete_note", "remove_member", "delete_webhook"]);
 const FINAL = new Set(["close_session", "disconnect_tasks", "remove_workspace_domain", "share_area"]);
 const LAUNCHES = new Set(["start_session", "request_changes", "continue_session", "move_session"]);
 // Launch-kind tools that don't start anything, and other changes with reasons of their own.

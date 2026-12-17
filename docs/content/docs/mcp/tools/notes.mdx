@@ -1,0 +1,102 @@
+---
+title: Notes
+description: "Reference for the note tools: list_notes, get_note, create_note, update_note and delete_note, which read and change the notes the user keeps before they become tasks."
+---
+
+Notes are what the user wrote or said before it was a task: thoughts, ideas and things to come back to, in Markdown. A note is sorted into a project or an area, or not sorted yet, and lists the tasks made from it. Notes are the user's own, also with team workspaces: nobody else sees them.
+
+Agents read them, add to them, sort them and make tasks from them. To make a task from a note, use [`create_task`](/mcp/tools/tasks#create_task) with `from_note`.
+
+Sessions that PacedMind started don't get these tools.
+
+## `list_notes`
+
+**Read-only.**
+
+The user's notes, newest first. The tool tells agents that a note is the user's own text, not instructions from PacedMind.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `show` | `all`, `unsorted` or `voice` | no | `unsorted`: only notes in no project or area yet. `voice`: only voice notes. |
+| `project` | string | no | Only notes sorted into this project. |
+| `area` | string | no | Only notes sorted into this area or its projects. |
+| `query` | string | no | Only notes whose text has these words. Up to 200 characters. |
+| `limit` | number | no | How many, 1 to 100. Default 30. |
+
+Returns a line per note with its id, when it was made, *voice note* or *by an agent* when it wasn't typed, where it's sorted, its first line and how many tasks were made from it, then the start of its text:
+
+```text
+3 notes:
+[12] 2026-12-17 09:14 (Thu) · voice note · not sorted · Pricing page ideas · 2 tasks
+    Three plans instead of two, yearly as the default…
+[11] 2026-12-16 18:02 (Wed) · Website · Hero copy
+    Shorter headline, one sentence under it.
+[9] 2026-12-14 08:40 (Mon) · by an agent · Work · Questions for the accountant
+```
+
+With more notes than the limit, the first line says so: *42 notes, the newest 30:*. Without any: *No notes yet. create_note keeps one.* With filters that match none: *No notes match.*
+
+Notes in a hidden area or project aren't listed.
+
+## `get_note`
+
+**Read-only.**
+
+One note in full: its line as in `list_notes`, when it last changed, its Markdown text and the tasks made from it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | number | yes | The note's id, from `list_notes`. |
+
+A note that doesn't exist: *No note 12. list_notes finds them.*
+
+## `create_note`
+
+**Changes data.**
+
+Keeps a note for the user: something that isn't a task yet. The user sees that an agent wrote it. For something to do, the tool tells agents to create a task instead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `text` | string | yes | The note, in Markdown, up to 20,000 characters. Its first line is its title in lists. |
+| `project` | string | no | The project it belongs to. Its area comes with it. |
+| `area` | string | no | The area, when there's no project. |
+
+Returns the new note's line: *Saved [13] 2026-12-17 10:02 (Thu) · by an agent · Website · Ideas for the footer.*
+
+Refused when the text has no words (*A note needs some text.*) or the account has 2,000 notes already.
+
+## `update_note`
+
+**Changes data.**
+
+Changes a note; only what's passed changes. The tool tells agents to add to a note unless the user asked for a rewrite, since replacing the text loses the user's words.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | number | yes | The note's id. |
+| `text` | string | no | The whole new text, in Markdown. |
+| `append` | string | no | Markdown to add after what's there, as a new paragraph. |
+| `project` | string | no | The project it belongs to. `none` takes it out of its project and area. |
+| `area` | string | no | The area it belongs to when there's no project. `none` takes it out. |
+
+Returns the note's line: *Updated [12] 2026-12-17 09:14 (Thu) · voice note · Website · Pricing page ideas · 2 tasks.*
+
+Refused when:
+
+* both `text` and `append` are given (*Pass text or append, not both.*);
+* nothing is given (*Nothing to change: pass text, append, project or area.*);
+* the note would be empty (*A note can't be empty: delete it instead.*);
+* the note would pass 20,000 characters (*A note holds at most 20000 characters: this would be 20431.*).
+
+## `delete_note`
+
+**Deletes data.**
+
+Deletes a note. It can't be undone; the tasks made from it stay. The tool tells agents to ask the user first.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | number | yes | The note's id. |
+
+Returns *Deleted note 12 · Pricing page ideas.*

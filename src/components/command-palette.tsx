@@ -18,7 +18,7 @@ export interface PaletteTask {
 type Entry = { id: string; label: string; hint?: string; icon: React.ReactNode; run: () => void };
 
 const PAGES = (tx: Translator): [string, string, IconName][] => ([
-  [tx("Today"), "/today", "sun"], [tx("Inbox"), "/inbox", "inbox"], [tx("Upcoming"), "/upcoming", "clock"],
+  [tx("Today"), "/today", "sun"], [tx("Inbox"), "/inbox", "inbox"], [tx("Notes"), "/notes", "note"], [tx("Upcoming"), "/upcoming", "clock"],
   [tx("Calendar"), "/calendar", "calendar"], [tx("Week"), "/calendar/week", "calendar"], [tx("Timeline"), "/timeline", "timeline"],
   [tx("Roadmap"), "/roadmap", "roadmap"], [tx("Sessions"), "/sessions", "terminal"], [tx("Computers"), "/settings/computers", "laptop"],
   [tx("Settings"), "/settings", "settings"],

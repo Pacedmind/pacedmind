@@ -71,6 +71,8 @@ try {
   console.log("area_computer.sql: an area's computer, personal and of the same account, and a computer's homes for areas passed.");
   await db.exec(await read("supabase/tests/shared_task_people.sql"));
   console.log("shared_task_people.sql: creator integrity, avatar choices and team isolation passed.");
+  await db.exec(await read("supabase/tests/notes.sql"));
+  console.log("notes.sql: account isolation, references, links to tasks, agents' notes, read-only agents, leaving a workspace and the limit passed.");
   const { rows } = await db.query("select count(*)::int as accounts from auth.users");
   if (rows[0].accounts !== 0) throw new Error("SQL test fixtures were not rolled back.");
   console.log("Auth HTTP/OAuth integration and hosted security advisors still require a Supabase test stack.");

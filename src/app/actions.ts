@@ -1,8 +1,6 @@
 "use server";
 
 import { refresh } from "next/cache";
-import { Temporal } from "@js-temporal/polyfill";
-import { calendarDetails, detailedOccurrences } from "@/lib/calendar-sync";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import * as repo from "@/server/repo";
@@ -15,7 +13,8 @@ import { checkThisDevice, deviceIdFor, offeredDevice, runsHere, thisDeviceId, to
 import { deviceWithNeeds, missingFrom, needList } from "@/lib/needs";
 import { mcpUrl, plannedFolder, resumeSession, startSession } from "@/server/launcher";
 import {
-  afterTaskDone, changesProblem, closeSession, edgeWouldLoop, finishTask, repeatTask, requestChanges, saveProject,
+  afterTaskDone, changeEvent, changesProblem, closeSession, edgeWouldLoop, finishTask, isStamp, repeatTask, requestChanges, saveProject,
+  type EventChange,
 } from "@/server/ops";
 import { approve, cutOffAgents, deny } from "@/server/requests";
 import { commandProblem, deviceConfig, rotateOwnerToken, setAreaFolder, setProjectServers, updateDevice } from "@/server/device";
@@ -36,6 +35,7 @@ import { confirmWorkEmail, removeWorkEmail, requestWorkEmail } from "@/server/wo
 import { CLOUD_ONLY_WORKSPACES, inviteLink } from "@/server/store/shared";
 import { nextColor } from "@/lib/colors";
 import { guardAction as guard } from "@/server/guard";
+import { tasksFromNote, visibleNote } from "@/server/notes";
 import { computerAccessProblem } from "@/server/computer-access";
 import { answerAsk, askedHere, withdrawHere } from "@/server/asks";
 import { PUSH_ENDPOINT, ensurePushKeys } from "@/server/push";
@@ -44,7 +44,7 @@ import { attachOutsideSession, type AttachInput } from "@/server/attach";
 import { areaIconOf, isAreaIcon } from "@/lib/area-icons";
 import { READ_ONLY_MESSAGE, type BillingPeriod } from "@/lib/billing";
 import { areaPictureProblem } from "@/lib/area-picture";
-import { addDaysStr, dateOnly, dayDiff, fmtDay, parseLocal, timeOf, toDateTimeStr } from "@/lib/dates";
+import { fmtDay } from "@/lib/dates";
 import {
   AGENT_LABEL, CONNECT_CARD_COOKIE, JOIN_PROMPT_COOKIE, LIVE_STATUSES, WEBHOOK_EVENTS, agentOf, deviceOnline, isLiveSession,
   type ProfileAvatarSource, type WebhookEvent, type WorkspaceRole,
@@ -64,6 +64,64 @@ function done<T extends Result = Result>(r: T = { ok: true } as T): T {
 }
 
 const errorOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/* ---------- notes ---------- */
+
+const noteId = (id: unknown) => (typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null);
+
+/** A new note, typed in the Notes view. Answers its id. */
+export async function addNoteAction(body: string): Promise<Result & { id?: number }> {
+  await guard();
+  if (typeof body !== "string" || !body.trim()) return { ok: false, error: "Write something first." };
+  try {
+    const note = await repo.addNote({ body, source: "typed" });
+    return done({ ok: true, id: note.id });
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+}
+
+/** Rewrites a note (`body`) or sorts it: into a project (which brings its area), an area, or (both null) nowhere. */
+export async function updateNoteAction(id: number, patch: { body?: string; projectId?: string | null; areaId?: string | null }): Promise<Result> {
+  await guard();
+  const text = (v: unknown) => v === undefined || v === null || typeof v === "string";
+  if (!noteId(id) || !patch || (patch.body !== undefined && typeof patch.body !== "string") || !text(patch.projectId) || !text(patch.areaId)) {
+    return { ok: false, error: "That note can't be changed like that." };
+  }
+  try {
+    if (!(await visibleNote(id))) return { ok: false, error: "That note isn't there any more." };
+    await repo.updateNote(id, {
+      ...(patch.body !== undefined ? { body: patch.body } : {}),
+      ...(patch.projectId !== undefined || patch.areaId !== undefined ? { projectId: patch.projectId ?? null, areaId: patch.areaId ?? null } : {}),
+    });
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+  return done();
+}
+
+/** Deletes a note; the tasks made from it stay. */
+export async function deleteNoteAction(id: number): Promise<Result> {
+  await guard();
+  try {
+    if (!noteId(id) || !(await visibleNote(id)) || !(await repo.deleteNote(id))) return { ok: false, error: "That note isn't there any more." };
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+  return done();
+}
+
+/** Makes tasks from a note (tasksFromNote): one for each list item that isn't checked off, else one from the whole note. */
+export async function makeNoteTasksAction(id: number): Promise<Result> {
+  await guard();
+  if (!noteId(id)) return { ok: false, error: "That note isn't there any more." };
+  try {
+    await tasksFromNote(id);
+  } catch (e) {
+    return { ok: false, error: errorOf(e) };
+  }
+  return done();
+}
 
 /* ---------- tasks ---------- */
 
@@ -131,52 +189,11 @@ export async function createEventAction(input: { title: string; areaId?: string 
   return done();
 }
 
-/** A real local date and time, "YYYY-MM-DDTHH:mm". */
-const isStamp = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s) && toDateTimeStr(parseLocal(s)) === s;
-
-/**
- * Changes an activity from one of its days: `occurrence` is the start it had there. A weekly activity changes every
- * week. Moved to another day, the whole series moves by as many days and keeps its first week; made one-off, it
- * stays only on the day the change gives it.
- */
-export async function updateEventAction(id: number, occurrence: string, input: { title: string; areaId: string | null; start: string; end: string; weekly: boolean;
-  details?: { description: string; location: string; timeZone: string; allDay: boolean; repeat: "none" | "daily" | "weekly" | "monthly" | "yearly" | "custom" } }) {
+/** Changes an activity from one of its days (changeEvent in ops.ts). */
+export async function updateEventAction(id: number, occurrence: string, input: EventChange) {
   await guard();
-  const e = await repo.getEvent(id);
-  if (!e) return { ok: false, error: "That activity is no longer in the calendar" };
-  const title = typeof input.title === "string" ? input.title.trim() : "";
-  if (!title) return { ok: false, error: "Give the activity a title" };
-  if (title.length > 16000) return { ok: false, error: "The activity title is too long" };
-  const validStamp = input.details ? (stamp: unknown) => {
-    try { return typeof stamp === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(stamp) && Temporal.PlainDateTime.from(stamp).toString({ smallestUnit: "minute" }) === stamp; } catch { return false; }
-  } : isStamp;
-  if (!validStamp(occurrence) || !validStamp(input.start) || !validStamp(input.end)) return { ok: false, error: "That isn't a day and time" };
-  if (!input.details && dateOnly(input.end) !== dateOnly(input.start)) return { ok: false, error: "An activity starts and ends on the same day" };
-  if (input.end <= input.start) return { ok: false, error: "The end has to be after the start" };
-  let { start, end } = input;
-  if (input.details) {
-    const d = input.details;
-    if (!["none", "daily", "weekly", "monthly", "yearly", "custom"].includes(d.repeat)) return { ok: false, error: "Choose how the activity repeats" };
-    try { Temporal.Now.zonedDateTimeISO(d.timeZone); } catch { return { ok: false, error: "Choose a valid time zone" }; }
-    const rules = d.repeat === "custom" ? e.calendar?.recurrence ?? [] : d.repeat === "none" ? [] : [`RRULE:FREQ=${d.repeat.toUpperCase()}`];
-    if ((e.recurrence || e.calendar?.recurrence?.length) && rules.length) {
-      const shift = Temporal.PlainDate.from(occurrence.slice(0, 10)).until(Temporal.PlainDate.from(start.slice(0, 10))).days;
-      const duration = Temporal.PlainDateTime.from(start).until(Temporal.PlainDateTime.from(end));
-      start = Temporal.PlainDateTime.from(`${Temporal.PlainDate.from(e.start.slice(0, 10)).add({ days: shift })}T${start.slice(11)}`).toString({ smallestUnit: "minute" });
-      end = Temporal.PlainDateTime.from(start).add(duration).toString({ smallestUnit: "minute" });
-    }
-    const calendar = calendarDetails({ ...e.calendar, description: d.description, location: d.location, timeZone: d.timeZone, allDay: d.allDay, recurrence: rules });
-    try { detailedOccurrences({ ...e, start, end, calendar }, start.slice(0, 10), start.slice(0, 10)); } catch { return { ok: false, error: "Choose valid dates and recurrence" }; }
-    await repo.updateEvent(id, { title, areaId: input.areaId ?? null, start, end, recurrence: d.repeat === "weekly" ? "weekly" : null, calendar });
-    return done();
-  }
-  if (e.recurrence === "weekly" && input.weekly) {
-    const first = addDaysStr(e.start, dayDiff(occurrence, start));
-    start = `${first}T${timeOf(start)}`;
-    end = `${first}T${timeOf(end)}`;
-  }
-  await repo.updateEvent(id, { title, areaId: input.areaId ?? null, start, end, recurrence: input.weekly ? "weekly" : null });
-  return done();
+  const r = await changeEvent(id, occurrence, input);
+  return r.ok ? done() : r;
 }
 
 /** Marks an activity done, or not done, on one day: `day` is its occurrence's date ("YYYY-MM-DD"). */

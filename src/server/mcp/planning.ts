@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { folderProblem } from "../folders";
 import { preferencesText } from "../preferences";
 import { nextReadyTask } from "../dependencies";
+import { visibleNote } from "../notes";
 import { afterTaskDone, repeatTask, startsAfterWouldLoop } from "../ops";
 import * as repo from "../repo";
 import { MODE } from "../supabase";
@@ -111,6 +112,8 @@ const newTaskFields = {
     .describe("When a session of it in Execute stops at its agent's usage limit: wait (it goes on by itself once the limit resets) or tell (the default: the user is told)"),
   on_stall: z.enum(["nudge", "tell"]).optional()
     .describe("When a session of it in Execute ends its turn without handing the task back: nudge (PacedMind reminds the agent once to go on or hand back) or tell (the default)"),
+  from_note: z.number().int().positive().optional()
+    .describe("The id of the user's note this task comes from (list_notes): the note then lists the task, and the task's panel links back"),
 };
 
 
@@ -135,7 +138,7 @@ type NewTask = {
   title: string; description?: string; done_when?: string[]; needs?: string[]; status?: (typeof STATUS_NAMES)[number]; priority?: (typeof PRIORITY_NAMES)[number];
   due?: string; planned?: string; estimate_minutes?: number; labels?: string[]; subtasks?: string[]; agent?: Doer;
   related_project?: string; repeat?: Repeat; assignee?: string | null; model?: string; effort?: string; speed?: string;
-  on_limit?: "wait" | "tell"; on_stall?: "nudge" | "tell";
+  on_limit?: "wait" | "tell"; on_stall?: "nudge" | "tell"; from_note?: number;
 };
 
 /** The agent a new task's sessions run: its own, else its project's, else Claude Code. */
@@ -148,6 +151,10 @@ async function newTaskAgent(input: NewTask, place: { projectId: string | null })
 /** Creates a task. The caller runs afterTaskDone for tasks created as done. */
 async function createOne(input: NewTask, place: { projectId: string | null; areaId: string | null }): Promise<Task> {
   if (!input.title.trim()) fail("A task needs a title.");
+  if (input.from_note !== undefined) {
+    if (callerSession()) fail("A session can't link tasks to the user's notes.");
+    if (!(await visibleNote(input.from_note))) fail(`No note ${input.from_note}. list_notes finds them.`);
+  }
   const assigneeId = input.assignee === undefined ? null : await assigneeFor(input.assignee, await workspaceOfPlace(place));
   const modelSettings = modelSettingsOf(await newTaskAgent(input, place), input);
   const t = await repo.createTask({
@@ -171,6 +178,7 @@ async function createOne(input: NewTask, place: { projectId: string | null; area
     recovery: recoveryFrom(null, input.on_limit, input.on_stall),
   });
   for (const s of input.subtasks ?? []) if (s.trim()) await repo.addSubtask(t.id, s);
+  if (input.from_note !== undefined) await repo.linkNoteTask(input.from_note, t.id);
   return (await repo.getTask(t.id))!;
 }
 

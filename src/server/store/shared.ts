@@ -4,8 +4,9 @@ import { createHash } from "node:crypto";
 import { addDays } from "date-fns";
 import { areaPictureProblem } from "@/lib/area-picture";
 import { parseLocal, toDateStr } from "@/lib/dates";
+import { cleanNote } from "@/lib/notes";
 import {
-  PREFERENCE_TEXT_MAX, PREFERENCE_TOPIC_MAX, topicOrder,
+  MAX_NOTES, NOTE_SOURCES, PREFERENCE_TEXT_MAX, PREFERENCE_TOPIC_MAX, topicOrder, type Note, type NoteSource,
   type AskKind, type PushSubscriptionInput, type AgentExtras, type AgentLogin, type CalEvent, type Doer, type EventOccurrence, type FolderRequestStatus,
   type FolderTargetKind, type Harness,
   type LaunchRequestKind, type LaunchRequestStatus, type OtherSession, type OtherSessionState, type Preference, type PreferenceSource, type Priority,
@@ -458,6 +459,57 @@ export interface PreferencePatch {
 
 /** In their topics' order, then as they were added. */
 export const byTopic = (a: Preference, b: Preference) => topicOrder(a.topic, b.topic) || a.id - b.id;
+
+/* ---------- notes ---------- */
+
+export interface NoteInput {
+  body: string;
+  source: NoteSource;
+  /** Where it belongs: a project (its area follows), else an area, else nowhere yet. */
+  projectId?: string | null;
+  areaId?: string | null;
+}
+
+export interface NotePatch {
+  body?: string;
+  /** Moves it: a project (its area follows), an area alone (`projectId` null), or both null to unsort it. */
+  projectId?: string | null;
+  areaId?: string | null;
+}
+
+export interface NoteFilter {
+  /** Only notes that belong nowhere yet. */
+  unsorted?: boolean;
+  source?: NoteSource;
+  areaId?: string;
+  projectId?: string;
+  /** Words the note's text holds, whatever their case. */
+  query?: string;
+  limit?: number;
+}
+
+/** A stored note with the tasks made from it, or null when a row isn't one (the account's rows are read as they are). */
+export function noteOf(r: Record<string, unknown>, taskIds: number[]): Note | null {
+  const body = typeof r.body === "string" ? cleanNote(r.body) : "";
+  if (!body) return null;
+  return {
+    id: Number(r.id), body, source: NOTE_SOURCES.find((x) => x === r.source) ?? "typed",
+    areaId: r.area_id == null ? null : String(r.area_id), projectId: r.project_id == null ? null : String(r.project_id),
+    taskIds: [...new Set(taskIds.filter(Number.isFinite))].sort((a, b) => a - b),
+    createdAt: String(r.created_at ?? ""), updatedAt: String(r.updated_at ?? ""),
+  };
+}
+
+/** What a filter leaves of the notes, newest first (the stores read them all, at most MAX_NOTES). */
+export function filterNotes(notes: Note[], filter: NoteFilter = {}): Note[] {
+  const query = filter.query?.trim().toLowerCase();
+  return notes
+    .filter((n) => (!filter.unsorted || (!n.areaId && !n.projectId)) && (!filter.source || n.source === filter.source)
+      && (!filter.areaId || n.areaId === filter.areaId) && (!filter.projectId || n.projectId === filter.projectId)
+      && (!query || n.body.toLowerCase().includes(query)))
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id - a.id))
+    .slice(0, Math.max(1, Math.min(filter.limit ?? MAX_NOTES, MAX_NOTES)));
+}
 
 /**
  * A refusal written for people: the database's own words (a rule it holds, such as who may invite) or a store's. MCP

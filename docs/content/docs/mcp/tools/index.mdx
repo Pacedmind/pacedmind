@@ -1,6 +1,6 @@
 ---
 title: Tool reference
-description: Conventions shared by all 63 tools of PacedMind's MCP server (references, dates, statuses, clearing values, errors) and an index of every tool.
+description: Conventions shared by all 68 tools of PacedMind's MCP server (references, dates, statuses, clearing values, errors) and an index of every tool.
 ---
 
 The pages in this section describe every tool of the `pacedmind` MCP server with its parameters and what it returns. Agents see the same descriptions and parameter schemas in their MCP client; this reference is for the people who use and configure them.
@@ -21,6 +21,7 @@ The pages in this section describe every tool of the `pacedmind` MCP server with
 | Session | Its id, from `list_sessions` | `session: "3f2a9c1b"` |
 | Computer | Its name, whatever its capitals, the start of its name when no other starts the same way, or its id, from `list_computers` | `computer: "Studio Mac"` |
 | Preference | Its id, from `get_preferences` | `remove: [4]` |
+| Note | Its id, from `list_notes` | `id: 12`, `from_note: 12` |
 
 A name that matches several projects or areas returns an error listing them. A computer that doesn't match one returns an error that lists the user's computers, and a team workspace or a member that doesn't match one, an error that lists the user's workspaces or that workspace's members.
 
@@ -72,6 +73,11 @@ Sessions that PacedMind starts get 26 of the tools, marked **Allowed without ask
 | [`update_settings`](/mcp/tools/overview-and-settings#update_settings) | Change the work hours, break and work days. |
 | [`get_preferences`](/mcp/tools/preferences#get_preferences) | How the user likes to work, by topic. |
 | [`update_preferences`](/mcp/tools/preferences#update_preferences) | Add, change or remove preferences the user said or confirmed. |
+| [`list_notes`](/mcp/tools/notes#list_notes) | The user's notes, newest first. |
+| [`get_note`](/mcp/tools/notes#get_note) | One note's text and the tasks made from it. |
+| [`create_note`](/mcp/tools/notes#create_note) | Keep a thought that isn't a task yet. |
+| [`update_note`](/mcp/tools/notes#update_note) | Add to a note, replace its text, or sort it into a project or an area. |
+| [`delete_note`](/mcp/tools/notes#delete_note) | Delete a note; the tasks made from it stay. |
 | [`list_areas`](/mcp/tools/areas-and-projects#list_areas) | Areas with id, key, color, icon and counts. |
 | [`create_area`](/mcp/tools/areas-and-projects#create_area) | Add an area. |
 | [`update_area`](/mcp/tools/areas-and-projects#update_area) | Rename an area, or change its color or icon. |
@@ -135,6 +141,7 @@ Sessions that PacedMind starts get 26 of the tools, marked **Allowed without ask
 
 * **[Overview and settings](/mcp/tools/overview-and-settings)**
 * **[Preferences](/mcp/tools/preferences)**
+* **[Notes](/mcp/tools/notes)**
 * **[Areas and projects](/mcp/tools/areas-and-projects)**
 * **[Tasks](/mcp/tools/tasks)**
 * **[Calendar and agenda](/mcp/tools/calendar)**

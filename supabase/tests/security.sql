@@ -1596,6 +1596,18 @@ begin
     reset role;
   exception when others then out := out || '34e ERROR ' || sqlerrm || E'\n'; end;
 
+  -- 35. notes (their behaviour is checked in notes.sql): RLS and the two-factor policy on both tables, nothing for anon,
+  -- and nothing written but a note's text and place.
+  select count(*) into n from pg_class where oid in ('public.notes'::regclass, 'public.note_tasks'::regclass) and relrowsecurity;
+  out := out || '35 notes tables with RLS=' || n || ' (want 2)' || E'\n';
+  select count(*) into n from pg_policies where schemaname = 'public' and permissive = 'RESTRICTIVE' and tablename in ('notes', 'note_tasks');
+  out := out || '35b notes two-factor policies=' || n || ' (want 2)' || E'\n';
+  select count(*) into n from information_schema.role_table_grants where grantee = 'anon' and table_schema = 'public' and table_name in ('notes', 'note_tasks');
+  out := out || '35c anon grants on notes tables=' || n || ' (want 0)' || E'\n';
+  select count(*) into n from information_schema.column_privileges where grantee = 'authenticated' and privilege_type = 'UPDATE'
+    and table_schema = 'public' and table_name = 'notes' and column_name in ('id', 'user_id', 'source', 'created_at');
+  out := out || '35d a note''s owner, source and first date can be changed=' || n || ' (want 0)' || E'\n';
+
   -- 12. revoking the device ends its session at once
   begin
     perform set_config('request.jwt.claims', claims_aal2_old, true); set local role authenticated;

@@ -22,6 +22,7 @@ import { DevicesButton, NotesButton } from "./sidebar-tools";
 
 const NAV = (tx: Translator, assigned: boolean): { href: string; label: string; icon: IconName; count?: "inbox" | "today" | "sessions" | "assigned" }[] => ([
   { href: "/inbox", label: tx("Inbox"), icon: "inbox", count: "inbox" },
+  { href: "/notes", label: tx("Notes"), icon: "note" },
   { href: "/today", label: tx("Today"), icon: "sun", count: "today" },
   // With a team workspace (or a task assigned to you): what's assigned to you, everywhere.
   ...(assigned ? [{ href: "/assigned", label: tx("Assigned to me"), icon: "user" as IconName, count: "assigned" as const }] : []),

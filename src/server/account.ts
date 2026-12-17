@@ -20,7 +20,8 @@ import { CloudReadOnly } from "@/lib/billing";
 import { PALETTE, renewColor } from "@/lib/colors";
 import { nowStamp, toDateStr, toStamp } from "@/lib/dates";
 import { cleanNeeds } from "@/lib/needs";
-import { MAX_PREFERENCES, repeatOf, type CopyReason, type DataCopy, type DataSummary } from "@/lib/types";
+import { MAX_NOTES, MAX_PREFERENCES, NOTE_SOURCES, repeatOf, type CopyReason, type DataCopy, type DataSummary } from "@/lib/types";
+import { cleanNote } from "@/lib/notes";
 
 /*
  * An account's data as a whole: starting over (after keeping a copy, which can be put back), sample data, moving over this computer's own data (what
@@ -291,6 +292,8 @@ export async function importLegacy(): Promise<{ areas: number; projects: number;
     const attachments = has("attachments") ? all("SELECT * FROM attachments ORDER BY created_at") : [];
     const settings = all("SELECT key, value FROM settings");
     const preferences = has("preferences") ? all("SELECT topic, text, source, updated_at FROM preferences ORDER BY id") : [];
+    const notes = has("notes") ? all("SELECT * FROM notes ORDER BY id") : [];
+    const noteLinks = has("note_tasks") ? all("SELECT note_id, task_id FROM note_tasks") : [];
 
     await clearAccount(db);
     // The local database never checked what it kept: every value is held to what the cloud accepts, so one odd
@@ -534,6 +537,35 @@ export async function importLegacy(): Promise<{ areas: number; projects: number;
       return [{ topic, text, source: p.source === "agent" ? "agent" : "you", updated_at: match(p.updated_at, STAMP) ?? nowStamp() }];
     }).slice(0, room);
     if (joining.length) check(await db.from("preferences").insert(joining));
+
+    // Notes join the account's too (a reset keeps those), with their place and the tasks made from them, except the
+    // ones it has already, up to the most it takes.
+    const sameNote = (body: unknown, at: unknown) => `${String(at)}\n${String(body)}`;
+    const haveNotes = new Set((await everyRow(db, "notes", "id")).map((r) => sameNote(r.body, r.created_at)));
+    const noteRoom = Math.max(0, MAX_NOTES - haveNotes.size);
+    const linkedNotes = new Set(noteLinks.map((l) => Number(l.note_id)));
+    const movingNotes = notes.flatMap((x) => {
+      const body = cleanNote(String(x.body ?? ""));
+      const created = match(x.created_at, STAMP) ?? now;
+      if (!body || haveNotes.has(sameNote(body, created))) return [];
+      haveNotes.add(sameNote(body, created));
+      const project = x.project_id == null ? null : projectId.get(String(x.project_id)) ?? null;
+      return [{
+        old: Number(x.id),
+        row: {
+          body, source: oneOf(x.source, NOTE_SOURCES) ?? "typed", project_id: project, area_id: areaId(x.area_id),
+          created_at: created, updated_at: match(x.updated_at, STAMP) ?? created,
+        },
+      }];
+    }).slice(0, noteRoom);
+    const unlinked = movingNotes.filter((x) => !linkedNotes.has(x.old)).map((x) => x.row);
+    for (let i = 0; i < unlinked.length; i += 500) check(await db.from("notes").insert(unlinked.slice(i, i + 500)));
+    // One at a time where a note has tasks, to know its new id.
+    for (const x of movingNotes.filter((n) => linkedNotes.has(n.old))) {
+      const id = Number((check(await db.from("notes").insert(x.row).select("id").single()) as Row).id);
+      const links = [...new Set(noteLinks.filter((l) => Number(l.note_id) === x.old).flatMap((l) => task(l.task_id) ?? []))];
+      if (links.length) check(await db.from("note_tasks").insert(links.map((task_id) => ({ note_id: id, task_id }))));
+    }
     updateDevice({
       ...(old.terminal === "wt" || old.terminal === "cmd" || old.terminal === "terminal" || old.terminal === "iterm" ? { terminal: old.terminal } : {}),
       ...(typeof old.claudeCommand === "string" && !commandProblem(old.claudeCommand) ? { claudeCommand: old.claudeCommand } : {}),
@@ -573,11 +605,11 @@ export async function moveToThisComputer(): Promise<{ areas: number; projects: n
   await requirePlannerAccess();
   // Only the account's own: team workspaces stay in PacedMind Cloud, and so do sessions on their tasks.
   const own = (rows: Row[]) => rows.filter((r) => r.workspace_id == null);
-  const [areas, projects, tasks, subtasks, events, sessions, sessionEvents, edges, reports, attachments, settings, preferences] = await Promise.all([
+  const [areas, projects, tasks, subtasks, events, sessions, sessionEvents, edges, reports, attachments, settings, preferences, notes, noteLinks] = await Promise.all([
     everyRow(db, "areas", "sort").then(own), everyRow(db, "projects", "sort").then(own), everyRow(db, "tasks", "id").then(own),
     everyRow(db, "subtasks", "id").then(own), everyRow(db, "events", "id"), everyRow(db, "sessions", "started_at"), everyRow(db, "session_events", "id"),
     everyRow(db, "edges", "id").then(own), everyRow(db, "reports", "id").then(own), everyRow(db, "attachments", "created_at").then(own),
-    everyRow(db, "settings", "key"), everyRow(db, "preferences", "id"),
+    everyRow(db, "settings", "key"), everyRow(db, "preferences", "id"), everyRow(db, "notes", "id"), everyRow(db, "note_tasks", "task_id"),
   ]);
 
   const conn = localDb();
@@ -714,6 +746,27 @@ export async function moveToThisComputer(): Promise<{ areas: number; projects: n
       const text = cleanPreference(String(p.text ?? ""));
       const topic = cleanTopic(String(p.topic ?? ""));
       if (topic && text) insPreference.run(topic, text, p.source === "agent" ? "agent" : "you", String(p.updated_at ?? nowStamp()));
+    }
+
+    // The account's notes join this computer's own (which stay: nothing keeps a copy of those), with their place in
+    // what came along (a team workspace's stays in the cloud) and the tasks made from them.
+    const sameNote = (body: unknown, at: unknown) => `${String(at)}\n${String(body)}`;
+    const haveNotes = new Set((conn.prepare("SELECT body, created_at FROM notes").all() as Row[]).map((r) => sameNote(r.body, r.created_at)));
+    const insNote = conn.prepare("INSERT INTO notes (body, source, area_id, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
+    const insNoteTask = conn.prepare("INSERT OR IGNORE INTO note_tasks (note_id, task_id) VALUES (?, ?)");
+    for (const x of notes) {
+      const body = cleanNote(String(x.body ?? ""));
+      const created = String(x.created_at ?? nowStamp());
+      if (!body || haveNotes.has(sameNote(body, created)) || haveNotes.size >= MAX_NOTES) continue;
+      haveNotes.add(sameNote(body, created));
+      const project = x.project_id == null ? null : projectId.get(String(x.project_id)) ?? null;
+      const area = x.area_id == null ? null : areaId.get(String(x.area_id)) ?? null;
+      const source = NOTE_SOURCES.find((v) => v === x.source) ?? "typed";
+      const id = Number(insNote.run(body, source, area, project, created, String(x.updated_at ?? created)).lastInsertRowid);
+      for (const l of noteLinks) {
+        const made = Number(l.note_id) === Number(x.id) ? taskId.get(Number(l.task_id)) : undefined;
+        if (made) insNoteTask.run(id, made);
+      }
     }
     conn.exec("COMMIT");
   } catch (e) {

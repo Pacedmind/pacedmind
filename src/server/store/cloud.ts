@@ -25,7 +25,9 @@ import {
   type AskInput, type FolderRequestFilter, type FolderRequestInput, type LaunchRequestFilter, type LaunchRequestInput, type PreferenceInput,
   type PreferencePatch, type PushSubscriptionRow,
   type ReportInput, type SessionFilter, type TaskFilter, type TaskInput, type TaskPatch, preferenceOf, usageOf, diffOf, Refused, agentNameOf,
+  filterNotes, noteOf, type NoteFilter, type NoteInput, type NotePatch,
 } from "./shared";
+import { cleanNote } from "@/lib/notes";
 import { areaIconOf, type AreaIcon } from "@/lib/area-icons";
 import { CloudReadOnly } from "@/lib/billing";
 import { nowStamp, toDateStr } from "@/lib/dates";
@@ -33,7 +35,7 @@ import {
   NO_AGENT_TOOLS, WEBHOOK_EVENTS, WORKSPACE_ROLES, repeatOf, taskHref,
   AGENT_ACCESS, type AgentAccess, type AgentScopeChoice, type AgentId, type AgentTools, type Area, type AskStatus, type Attachment, type CalEvent, type ConnectedAgent, type Dependency, type Device, type Doer, type EventOccurrence,
   type FolderRequest, type FolderRequestStatus,
-  type LaunchRequest, type LaunchRequestKind, type LaunchRequestStatus, type OtherSession, type Preference, type Priority, type Project,
+  type LaunchRequest, type LaunchRequestKind, type LaunchRequestStatus, type Note, type OtherSession, type Preference, type Priority, type Project,
   type RemoteStart, type Report, type ReportOutcome, type Session, type SessionEvent, type SessionStatus, type Settings, type Status,
   type PushSubscriptionInput, type SessionAsk, type Subtask, type Surface, type Task, type UpdateRequest, type UpdateStatus,
   type InviteInfo, type JoinableWorkspace, type MemberWebhook, type NewInvite, type WebhookEvent, type Workspace, type WorkspaceDetails,
@@ -987,6 +989,71 @@ export async function updatePreference(id: number, patch: PreferencePatch): Prom
 export async function deletePreference(id: number): Promise<boolean> {
   const db = await accountDb();
   return many(await db.from("preferences").delete().eq("id", id).select("id")).length > 0;
+}
+
+/* ---------- notes ---------- */
+
+const NOTE_COLS = "id, body, source, area_id, project_id, created_at, updated_at, note_tasks(task_id)";
+const toNote = (r: Row) => noteOf(r, Array.isArray(r.note_tasks) ? (r.note_tasks as Row[]).map((l) => Number(l.task_id)) : []);
+
+/** Where a note goes, as its columns: a project and that project's area, an area alone, or nowhere. */
+async function notePlace(projectId: string | null | undefined, areaId: string | null | undefined): Promise<{ project_id: string | null; area_id: string | null }> {
+  if (projectId) {
+    const project = await getProject(projectId);
+    if (!project) throw new Refused("Unknown project");
+    return { project_id: project.id, area_id: project.areaId };
+  }
+  if (areaId && !isUuid(areaId)) throw new Refused("Unknown area");
+  return { project_id: null, area_id: areaId ?? null };
+}
+
+export async function listNotes(filter: NoteFilter = {}): Promise<Note[]> {
+  if ((filter.areaId && !isUuid(filter.areaId)) || (filter.projectId && !isUuid(filter.projectId))) return [];
+  const db = await accountDb();
+  const rows = await all((from, to) => db.from("notes").select(NOTE_COLS).order("id", { ascending: false }).range(from, to));
+  return filterNotes(rows.flatMap((r) => toNote(r) ?? []), filter);
+}
+
+export async function getNote(id: number): Promise<Note | null> {
+  if (!Number.isSafeInteger(id)) return null;
+  const db = await accountDb();
+  const r = one(await db.from("notes").select(NOTE_COLS).eq("id", id).maybeSingle());
+  return r ? toNote(r) : null;
+}
+
+export async function addNote(input: NoteInput): Promise<Note> {
+  const body = cleanNote(input.body);
+  if (!body) throw new Refused("Write something first.");
+  const place = await notePlace(input.projectId, input.areaId);
+  const stamp = nowStamp();
+  const db = await accountDb();
+  const r = one(await db.from("notes").insert({ body, source: input.source, ...place, created_at: stamp, updated_at: stamp }).select(NOTE_COLS).single());
+  return toNote(r!)!;
+}
+
+export async function updateNote(id: number, patch: NotePatch): Promise<Note | null> {
+  if (!Number.isSafeInteger(id)) return null;
+  const values: Row = { updated_at: nowStamp() };
+  if (patch.body !== undefined) {
+    values.body = cleanNote(patch.body);
+    if (!values.body) throw new Refused("A note can't be empty: delete it instead.");
+  }
+  if (patch.projectId !== undefined || patch.areaId !== undefined) Object.assign(values, await notePlace(patch.projectId, patch.areaId));
+  const db = await accountDb();
+  const r = one(await db.from("notes").update(values).eq("id", id).select(NOTE_COLS).maybeSingle());
+  return r ? toNote(r) : null;
+}
+
+export async function deleteNote(id: number): Promise<boolean> {
+  if (!Number.isSafeInteger(id)) return false;
+  const db = await accountDb();
+  return many(await db.from("notes").delete().eq("id", id).select("id")).length > 0;
+}
+
+/** Records that a task was made from a note (once; the database checks both are the account's to link). */
+export async function linkNoteTask(noteId: number, taskId: number): Promise<void> {
+  const db = await accountDb();
+  check(await db.from("note_tasks").upsert({ note_id: noteId, task_id: taskId }, { onConflict: "note_id,task_id", ignoreDuplicates: true }));
 }
 
 /* ---------- computers and requests to start sessions ---------- */

@@ -14,6 +14,7 @@ import { pictureHash } from "@/server/store/shared";
 import { engineStatus, enginePort, ensureEngine, issuePairingCode, onEngineChange, pairedClients, t3Millis } from "./engine";
 import { accountExecuteLinks, executeAreas, executeComputers, executeLinks } from "./plan";
 import { executeUiBuilt, executeUiDir, executeUiFile, executeUiPage } from "./ui";
+import { startVoiceThread, voiceThread, VOICE_ID, VOICE_TEXT_MAX } from "./voice";
 
 /**
  * Execute on your other computers (Settings → General → Execute): they connect to this computer's T3 the way T3's
@@ -31,8 +32,8 @@ import { executeUiBuilt, executeUiDir, executeUiFile, executeUiPage } from "./ui
  * own cookie as T3's web app does (`phonePage`). Its files come from /execute-app/, as in the desktop window, and
  * nothing else is read from this computer's disk. T3's own paths (its API, OAuth, WebSocket and MCP) and every
  * request that isn't a read go to T3 as they came; T3's own web app never goes out (while the fork isn't built
- * here, everything goes to T3). The one thing PacedMind adds is the plan's areas for the thread list (`PLAN_PATH`),
- * only to a request T3 says is signed in.
+ * here, everything goes to T3). What PacedMind adds is the plan's areas for the thread list (`PLAN_PATH`) and a voice
+ * note's thread (`VOICE_PATH`, voice.ts), only to a request T3 says is signed in.
  */
 
 interface Share {
@@ -105,6 +106,10 @@ const isT3Path = (pathname: string) => T3_PATHS.some((p) => pathname === p || pa
 export const PLAN_PATH = "/pacedmind/plan";
 /** An area's own picture for the thread list: `/pacedmind/areas/<id>/picture?v=<its hash>`. */
 const AREA_PICTURE = /^\/pacedmind\/areas\/([A-Za-z0-9-]{1,100})\/picture$/;
+/** Where the phone app hands a voice note to an agent here (POST), and asks how far its thread is (GET `/<thread>`). */
+export const VOICE_PATH = "/pacedmind/voice";
+const VOICE_THREAD = /^\/pacedmind\/voice\/([A-Za-z0-9-]{1,100})$/;
+const VOICE_BODY_MAX = 4 * VOICE_TEXT_MAX + 2_000;
 const FORK_PREFIX = "/execute-app/";
 
 // Headers about one hop, which each side sets for itself.
@@ -282,6 +287,78 @@ async function areaPicture(req: http.IncomingMessage, res: http.ServerResponse, 
   res.end(req.method === "HEAD" ? undefined : data);
 }
 
+/** A small JSON body, or null when it's too long or isn't JSON. */
+function readJson(req: http.IncomingMessage, limit: number): Promise<unknown> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        resolve(null);
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on("error", () => resolve(null));
+  });
+}
+
+// Voice notes a minute, from every device together: each starts an agent.
+const VOICE_PER_MINUTE = 6;
+const voiceTimes: number[] = [];
+
+/**
+ * A voice note from the phone app, started as a thread here (voice.ts). Only for a request T3 says is signed in, which
+ * could start the same thread in Execute's page; the header and the JSON type keep a page in a browser elsewhere
+ * from sending one with that browser's session (such a request needs a preflight, which nothing here answers).
+ */
+async function phoneVoice(req: http.IncomingMessage, res: http.ServerResponse, port: number) {
+  const json = (status: number, body: unknown) => {
+    res.writeHead(status, { ...HARDENING, "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://${req.headers.host}`) return json(403, { error: "Not from this page." });
+  if (req.headers["x-pacedmind-voice"] !== "1" || !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
+    return json(400, { error: "Not a voice note." });
+  }
+  if (!(await signedIn(req, port))) return json(401, { error: "Pair this device first." });
+  const body = await readJson(req, VOICE_BODY_MAX) as { id?: unknown; text?: unknown; note?: unknown; agent?: unknown } | null;
+  const text = typeof body?.text === "string" ? body.text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim() : "";
+  if (!body || typeof body.id !== "string" || !VOICE_ID.test(body.id) || !text || text.length > VOICE_TEXT_MAX) {
+    return json(400, { error: "That voice note can't be read." });
+  }
+  const now = Date.now();
+  while (voiceTimes.length && now - voiceTimes[0] > 60_000) voiceTimes.shift();
+  if (voiceTimes.length >= VOICE_PER_MINUTE) return json(429, { error: "Too many voice notes at once. Try again in a minute." });
+  voiceTimes.push(now);
+  const note = typeof body.note === "number" && Number.isSafeInteger(body.note) && body.note > 0 ? body.note : null;
+  const agent = body.agent === "claude" || body.agent === "codex" ? body.agent : null;
+  const started = await startVoiceThread({ id: body.id, text, note, agent });
+  if (!started.ok) return json(started.status, { error: started.error });
+  json(200, { threadId: started.threadId, environmentId: started.environmentId, title: started.title, agent: started.agent });
+}
+
+/** How far a voice note's thread is, for the phone's note: signed-in requests only, and only the Mobile group's threads. */
+async function phoneVoiceState(req: http.IncomingMessage, res: http.ServerResponse, port: number, threadId: string) {
+  const json = (status: number, body: unknown) => {
+    res.writeHead(status, { ...HARDENING, "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(req.method === "HEAD" ? undefined : JSON.stringify(body));
+  };
+  const origin = req.headers.origin;
+  if (origin && origin !== `http://${req.headers.host}`) return json(403, { error: "Not from this page." });
+  if (!(await signedIn(req, port))) return json(401, { error: "Pair this device first." });
+  const thread = voiceThread(threadId);
+  json(thread ? 200 : 503, thread ?? { error: "Execute's engine isn't running on that computer yet." });
+}
+
 function serve(req: http.IncomingMessage, res: http.ServerResponse) {
   const port = enginePort();
   if (!port) {
@@ -298,6 +375,9 @@ function serve(req: http.IncomingMessage, res: http.ServerResponse) {
   if (read && pathname === PLAN_PATH) return void phonePlan(req, res, port);
   const picture = read ? AREA_PICTURE.exec(pathname) : null;
   if (picture) return void areaPicture(req, res, port, picture[1]);
+  if (req.method === "POST" && pathname === VOICE_PATH) return void phoneVoice(req, res, port);
+  const spoken = read ? VOICE_THREAD.exec(pathname) : null;
+  if (spoken) return void phoneVoiceState(req, res, port, spoken[1]);
   const root = executeUiDir();
   if (!read || isT3Path(pathname) || !executeUiBuilt(root)) return forward(req, res, port);
   // Everything else is the fork's, never T3's own web app: its page for the app's routes (/, /pair, a thread's

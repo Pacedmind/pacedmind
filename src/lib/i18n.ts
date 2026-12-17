@@ -14,6 +14,7 @@ export type Translator = ((message: string, values?: readonly unknown[]) => stri
 const countForms = {
   activity: ["aktywność", "aktywności", "aktywności"],
   task: ["zadanie", "zadania", "zadań"],
+  note: ["notatka", "notatki", "notatek"],
   project: ["projekt", "projekty", "projektów"],
   area: ["obszar", "obszary", "obszarów"],
   session: ["sesja", "sesje", "sesji"],

@@ -16,6 +16,7 @@
     "test:models": "node --conditions=react-server --import tsx --test tests/agent-models.test.ts",
     "test:notes": "node --import tsx --test tests/task-windows.test.mjs tests/task-notes.test.ts",
     "test:notes:desktop": "node scripts/test-task-notes-desktop.mjs",
+    "test:user-notes": "node --conditions=react-server --import tsx --test tests/user-notes.test.ts",
     "dev": "next dev -p 4320 -H 127.0.0.1",
     "build": "next build",
     "desktop": "node scripts/build-desktop.mjs",

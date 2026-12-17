@@ -11,11 +11,12 @@ import { projectColor } from "@/lib/colors";
 import { attentionOf, attentionWords, dateOnly, eventLine, isNeutralEvent, parseLocal, timeOf, todayStr } from "@/lib/dates";
 import {
   AGENT_LABEL, LIVE_STATUSES, agentOf, deviceOnline, isLiveSession, taskHref,
-  type AgentId, type Area, type Device, type Doer, type Priority, type Project, type Repeat, type Session, type Task,
+  type AgentId, type Area, type Device, type Doer, type EventOccurrence, type Priority, type Project, type Repeat, type Session, type Task,
 } from "@/lib/types";
 import { parseQuickAdd } from "@/lib/parse";
-import { saveProject } from "./ops";
+import { changeEvent, isStamp, saveProject } from "./ops";
 import { EXECUTE_ACCOUNT_ID, modelSelectionOf, type ModelSelection } from "@/lib/agent-models";
+import { AREA_ICON_PATHS } from "@/components/area-icon-paths";
 
 /**
  * The mobile app's native screens (mobile/): a few small JSON answers instead of the planner's pages. The phone's
@@ -23,6 +24,12 @@ import { EXECUTE_ACCOUNT_ID, modelSelectionOf, type ModelSelection } from "@/lib
  * carry them from the platform's cookie store; nothing here takes or returns a token. Reads and writes go through
  * the same store, row level security and guardAction() as the planner's own.
  */
+
+/**
+ * An area's mark for the phone, as AreaMark draws it in the planner: its icon as one path in a 24 × 24 box (drawn in
+ * the area's colour), or its own picture's hash (the picture is /api/areas/<id>/picture); both null means its dot.
+ */
+const markOf = (a: Area) => ({ icon: a.icon ? AREA_ICON_PATHS[a.icon] ?? null : null, picture: a.picture });
 
 /** A task as the phone shows it: no description, sub-tasks or agent settings. */
 export interface MobileTask {
@@ -119,7 +126,7 @@ export async function mobileHome(marks: [string, number][] = []) {
       { id: "due", title: "Due today", tasks: view(due) },
       { id: "planned", title: "Planned for today", tasks: view(planned) },
     ].filter((s) => s.tasks.length),
-    events: schedule.map((e) => ({ id: `${e.eventId}-${e.start}`, title: e.title, start: e.start, end: e.end, done: e.done })),
+    events: schedule.map(mobileEvent),
     asks,
     // Running sessions that wait for you in their terminal (an ask above says it better where there is one).
     attention: live.flatMap((s) => {
@@ -173,8 +180,7 @@ export async function mobileList(which: string) {
     const day = plusDays(today, i);
     const list = tasks.filter((t) => isOpen(t) && ((t.dueDate && dateOnly(t.dueDate) === day) || t.plannedDate === day))
       .sort((a, b) => (a.plannedTime ?? a.dueDate ?? "").localeCompare(b.plannedTime ?? b.dueDate ?? "") || (a.priority || 5) - (b.priority || 5));
-    const events = schedule.filter((e) => e.start.slice(0, 10) === day)
-      .map((e) => ({ id: `${e.eventId}-${e.start}`, title: e.title, start: e.start, end: e.end, done: e.done }));
+    const events = schedule.filter((e) => e.start.slice(0, 10) === day).map(mobileEvent);
     if (list.length || events.length) sections.push({ id: day, title: day, tasks: list.map((t) => mobileTask(t, byProject, areas)), events });
   }
   return { id: "upcoming", title: "Upcoming", sections };
@@ -268,6 +274,70 @@ export async function mobileTaskDetail(id: number) {
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** An occurrence whose day and time the phone leaves to the planner: all day, or kept in another time zone or over several days. */
+const eventFixed = (e: EventOccurrence) => !!e.calendar?.allDay
+  || (e.originalStart !== undefined && e.originalStart !== e.start) || (e.originalEnd !== undefined && e.originalEnd !== e.end);
+
+/**
+ * An activity on one of its days, for the phone: what it shows, and what a change to it names (`eventId`, and
+ * `occurrence`: the start it has there in the calendar's own terms). `repeats`: a change or a delete is for every
+ * time it comes. `fixed`: the phone changes its title only (eventFixed).
+ */
+function mobileEvent(e: EventOccurrence) {
+  return {
+    id: `${e.eventId}-${e.start}`, title: e.title, start: e.start, end: e.end, done: e.done,
+    eventId: e.eventId, occurrence: e.originalStart ?? e.start, repeats: e.weekly || !!e.series, fixed: eventFixed(e),
+  };
+}
+
+/** The occurrence of an activity that starts at `occurrence` (its own terms), among the ones you see; null when it's gone. */
+async function occurrenceOf(eventId: number, occurrence: string) {
+  if (!Number.isSafeInteger(eventId) || eventId < 1 || !isStamp(occurrence)) return null;
+  const day = occurrence.slice(0, 10);
+  // A day either side: one kept in another time zone can show on the day before or after its own.
+  return (await repo.occurrences(plusDays(day, -1), plusDays(day, 1))).find((o) => o.eventId === eventId && (o.originalStart ?? o.start) === occurrence) ?? null;
+}
+
+/**
+ * Changes an activity from the phone, from one of its days: its title, and for one that isn't `fixed` its start and
+ * end ("YYYY-MM-DDTHH:mm", the same day). Everything else it has stays (its area, how it repeats, its calendar's
+ * details), and the change goes through changeEvent as the planner's editor's does, so a weekly one changes every
+ * week. Null when it's gone.
+ */
+export async function mobileEventChange(eventId: number, occurrence: string, change: { title?: string; start?: string; end?: string }) {
+  const found = await occurrenceOf(eventId, occurrence);
+  if (!found) return null;
+  const moves = change.start !== undefined || change.end !== undefined;
+  if (moves && eventFixed(found)) return { ok: false, error: "Change this one's day and time in the planner." };
+  const c = found.calendar;
+  const rules = c?.recurrence ?? (found.weekly ? ["RRULE:FREQ=WEEKLY"] : []);
+  const simple = rules.length === 1 ? /^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)$/.exec(rules[0]) : null;
+  const repeat = rules.length === 0 ? "none" as const : simple ? simple[1].toLowerCase() as "daily" | "weekly" | "monthly" | "yearly" : "custom" as const;
+  return changeEvent(eventId, occurrence, {
+    title: change.title ?? found.title, areaId: found.areaId,
+    start: change.start ?? found.originalStart ?? found.start, end: change.end ?? found.originalEnd ?? found.end, weekly: found.weekly,
+    ...(c ? { details: { description: c.description ?? "", location: c.location ?? "", timeZone: c.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, allDay: !!c.allDay, repeat } } : {}),
+  });
+}
+
+/** Deletes an activity from the phone: all of it, every time it comes, as the planner's editor does. Null when it's gone. */
+export async function mobileEventDelete(eventId: number, occurrence: string) {
+  if (!(await occurrenceOf(eventId, occurrence))) return null;
+  await repo.deleteEvent(eventId);
+  return { ok: true };
+}
+
+/**
+ * Deletes a project from the phone, as the planner does: its tasks stay, in its area (`kept` says how many). Null
+ * when it's gone or put aside.
+ */
+export async function mobileDeleteProject(id: string) {
+  if (!id || id.length > 100 || !(await repo.listProjects()).some((p) => p.id === id)) return null;
+  const kept = (await repo.listTasks({ projectId: id })).length;
+  await repo.deleteProject(id);
+  return { ok: true, kept };
+}
+
 /**
  * Calendar on the phone: `count` days from `from` ("YYYY-MM-DD"), each with its calendar and the tasks planned or due
  * then (open ones, and those done that day), days without either included, for a week strip and a day's agenda.
@@ -285,8 +355,7 @@ export async function mobileDays(from: string, count: number) {
       .sort((a, b) => Number(a.status === "done") - Number(b.status === "done")
         || (a.plannedTime ?? timeOf(a.dueDate ?? "") ?? "99").localeCompare(b.plannedTime ?? timeOf(b.dueDate ?? "") ?? "99")
         || (a.priority || 5) - (b.priority || 5));
-    const events = schedule.filter((e) => e.start.slice(0, 10) === day)
-      .map((e) => ({ id: `${e.eventId}-${e.start}`, title: e.title, start: e.start, end: e.end, done: e.done }));
+    const events = schedule.filter((e) => e.start.slice(0, 10) === day).map(mobileEvent);
     days.push({ date: day, tasks: list.map((t) => mobileTask(t, byProject, areas)), events });
   }
   return { from, today: todayStr(), days };
@@ -424,7 +493,7 @@ export async function mobileProjects() {
   return {
     count: projects.length,
     areas: [...areas].sort(bySort).map((a) => ({
-      id: a.id, name: a.name, color: a.color,
+      id: a.id, name: a.name, color: a.color, ...markOf(a),
       // Its open to-dos (in the area, in no project), and their planner page.
       todos: tasks.filter((t) => t.areaId === a.id && !t.projectId && isOpen(t)).length,
       todosHref: `/area/${encodeURIComponent(a.id)}/todos`,
@@ -451,7 +520,7 @@ export async function mobileProject(id: string) {
   const area = areas.find((a) => a.id === project.areaId);
   return {
     id: project.id, name: project.name, color: projectColor(project, areas),
-    area: area ? { id: area.id, name: area.name, color: area.color } : null,
+    area: area ? { id: area.id, name: area.name, color: area.color, ...markOf(area) } : null,
     start: project.startDate, target: project.targetDate,
     // Who does its tasks unless a task says otherwise.
     agent: project.agent,
@@ -575,7 +644,7 @@ export async function mobileNewTaskOptions() {
   for (const t of tasks) if (isOpen(t)) for (const l of t.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
   return {
     areas: [...areas].sort(bySort).map((a) => ({
-      id: a.id, name: a.name, color: a.color,
+      id: a.id, name: a.name, color: a.color, ...markOf(a),
       projects: projects.filter((p) => p.areaId === a.id).sort(bySort).map(project),
     })),
     // Projects in no area.
