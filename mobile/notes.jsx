@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Animated, BackHandler, Easing, KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
 import { COLOR, COMPOSER_H, EDGE, HAIRLINE, HEAD_H, ICON, Icon, LABEL, SURFACE, Skeleton, TAB_H, animateLayout, haptic, useReducedMotion } from "./theme";
 import { AreaMark, Button, Empty, Fact, Group, Page, RoundButton, Row, SCRIM } from "./ui";
-import { Markdown, plain, setCheck } from "./markdown";
+import { Markdown, setCheck } from "./markdown";
+import { cardOf } from "./note-card.cjs";
 import { useSheet } from "./sheet";
 import { useLock } from "./lock";
 import { Dictate, voiceKey } from "./voice";
 import { PlaceSheet, areaOf } from "./places";
-import { THREAD_WORDS, hand, summarize, threadNow, voiceId, voiceThreads } from "./voice-agent";
+import { THREAD_WORDS, handTo, summarize, threadNow, voiceId, voiceThreads } from "./voice-agent";
 import { withSummary, wordsOf, worthSumming } from "./voice-summary.cjs";
 import { pairedComputer } from "./execute";
 
@@ -45,19 +47,17 @@ const count = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
 
 /**
  * Notes as a tab (GET /api/mobile/notes, src/server/notes.ts): what you wrote or said before it was a task, newest
- * first, by day. Each note is a card with its first lines; **Make tasks** turns it into tasks (one for each open list
- * item, else one from the whole note), which the card then lists. A tap opens the note. The bar at the foot writes
+ * first, by day. Each note is a card of one height with its title and the start of its text; a tap opens the note
+ * out of its card (`onOpenNote(note, where the card is)`), where **Make tasks** is. The bar at the foot writes
  * a new one (`controls.write`, App.jsx). Opens on the phone's last copy; a PacedMind from before notes says so.
  */
-export function NotesTab({ origin, api, onOpenNote, onOpenTask, onSignedOut, onChanged, controls: controlsRef, reload = 0 }) {
+export function NotesTab({ origin, api, onOpenNote, onSignedOut, controls: controlsRef, reload = 0 }) {
   const [notes, setNotes] = useState(() => cached(origin, "notes")?.data ?? null);
   const [error, setError] = useState(null);
   const [missing, setMissing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("all");
-  const [making, setMaking] = useState(null);
   const [writing, setWriting] = useState(false);
-  const { note: say } = useSheet();
 
   const keep = useCallback((update) => setNotes((current) => {
     const next = update(current ?? []);
@@ -84,27 +84,6 @@ export function NotesTab({ origin, api, onOpenNote, onOpenTask, onSignedOut, onC
     setRefreshing(true);
     await refresh();
     setRefreshing(false);
-  }
-
-  async function make(note) {
-    if (making) return;
-    haptic.select();
-    setMaking(note.id);
-    try {
-      const answer = await api.noteTasks(note.id);
-      animateLayout();
-      keep((all) => all.map((n) => (n.id === answer.note.id ? answer.note : n)));
-      haptic.success();
-      onChanged?.();
-    } catch (e) {
-      if (e instanceof SignedOut) onSignedOut?.();
-      else {
-        haptic.warning();
-        say(e.message);
-      }
-    } finally {
-      setMaking(null);
-    }
   }
 
   async function add(text, voice) {
@@ -152,7 +131,7 @@ export function NotesTab({ origin, api, onOpenNote, onOpenTask, onSignedOut, onC
             {days.map((day) => (
               <View key={day.label} style={styles.day}>
                 <Text style={[LABEL, styles.dayLabel]}>{day.label}</Text>
-                {day.notes.map((n) => <NoteCard key={n.id} note={n} making={making === n.id} onOpen={() => onOpenNote(n)} onMake={() => make(n)} onOpenTask={onOpenTask} />)}
+                {day.notes.map((n) => <NoteCard key={n.id} note={n} onOpen={(from) => onOpenNote(n, from)} />)}
               </View>
             ))}
             {notes && !shown.length && (filter === "all"
@@ -167,36 +146,59 @@ export function NotesTab({ origin, api, onOpenNote, onOpenTask, onSignedOut, onC
   );
 }
 
-/** A note as a card: its first lines, when it was made and how, and what became of it. */
-function NoteCard({ note, making, onOpen, onMake, onOpenTask }) {
+/** Every card's height, and how much of its foot the text fades out over. */
+const CARD_H = 176;
+const CARD_FOOT = 40;
+const CARD_FADE = 50;
+
+/**
+ * A note as a card, every one the same height: its title, under it the start of what follows (note-card.cjs: text,
+ * list items, boxes as boxes) fading out towards the foot, and at the foot when it was made, where it's sorted and
+ * how many tasks came of it. A tap opens the note, growing out of the card (`onOpen` gets where the card is).
+ */
+function NoteCard({ note, onOpen }) {
+  const card = useMemo(() => cardOf(note.body), [note.body]);
+  const box = useRef(null);
   const made = note.tasks.length;
-  const about = [note.createdAt.slice(11, 16), note.source === "agent" ? SOURCE.agent : null, made ? null : note.place].filter(Boolean).join(" · ");
+  const about = [note.createdAt.slice(11, 16), note.source === "agent" ? SOURCE.agent : null, note.place].filter(Boolean).join(" · ");
+  const open = () => {
+    const node = box.current;
+    if (!node?.measureInWindow) return onOpen(null);
+    node.measureInWindow((x, y, width, height) => onOpen(width > 0 && height > 0 ? { x, y, width, height } : null));
+  };
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={note.title} accessibilityHint="Opens the note." onPress={onOpen}
+    <Pressable ref={box} accessibilityRole="button" accessibilityLabel={note.title} accessibilityHint="Opens the note." onPress={open}
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-      <Text numberOfLines={7} style={styles.cardText}>{plain(note.body)}</Text>
+      <Text numberOfLines={card.rows.length ? 1 : 4} style={styles.cardTitle}>{card.title || "Empty note"}</Text>
+      <View style={styles.cardBody} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+        {card.rows.map((row, i) => (row.kind === "check" || row.kind === "item"
+          ? <View key={i} style={styles.cardItem}>
+            {row.kind === "check"
+              ? <View style={[styles.cardBox, row.checked && styles.cardBoxOn]}>{row.checked && <Icon d={ICON.check} size={10} width={2.8} color={SURFACE.backgroundColor} />}</View>
+              : <View style={styles.cardDot} />}
+            <Text numberOfLines={1} style={[styles.cardLine, styles.cardItemText, row.checked && styles.doneText]}>{row.text}</Text>
+          </View>
+          : <Text key={i} numberOfLines={row.kind === "head" ? 1 : 3} style={[styles.cardLine, row.kind === "head" && styles.cardHead]}>{row.text}</Text>))}
+      </View>
+      {/* The text leaves softly over the foot instead of being cut. */}
+      <View pointerEvents="none" style={styles.cardFade}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id="noteFade" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={SURFACE.backgroundColor} stopOpacity="0" />
+              <Stop offset="0.85" stopColor={SURFACE.backgroundColor} stopOpacity="1" />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#noteFade)" />
+        </Svg>
+      </View>
       <View style={styles.cardFoot}>
         <View style={styles.cardAbout}>
           {note.source === "voice" && <Icon d={ICON.mic} size={13} width={1.8} color={COLOR.dim} />}
           <Text numberOfLines={1} style={styles.cardAboutText}>{about}</Text>
         </View>
-        {made ? <Text numberOfLines={1} style={styles.cardMade}>{[count(made), note.place].filter(Boolean).join(" · ")}</Text>
-          : <Pressable accessibilityRole="button" accessibilityLabel="Make tasks from this note" accessibilityState={{ busy: making }} disabled={making} onPress={onMake}
-            hitSlop={8} style={({ pressed }) => [styles.make, pressed && styles.pressed]}>
-            {making && <ActivityIndicator size="small" color={COLOR.fg2} style={styles.makeBusy} />}
-            <Text style={styles.makeText}>{making ? "Making…" : "Make tasks"}</Text>
-          </Pressable>}
+        {made > 0 && <Text numberOfLines={1} style={styles.cardMade}>{count(made)}</Text>}
       </View>
-      {made > 0 && <View style={styles.cardTasks}>
-        {note.tasks.slice(0, 4).map((t) => (
-          <Pressable key={t.id} accessibilityRole="button" accessibilityLabel={t.title} onPress={() => onOpenTask(t)}
-            style={({ pressed }) => [styles.cardTask, pressed && styles.pressed]}>
-            <View style={[styles.ring, t.done && styles.ringDone]} />
-            <Text numberOfLines={1} style={[styles.cardTaskText, t.done && styles.doneText]}>{t.title}</Text>
-          </Pressable>
-        ))}
-        {made > 4 && <Text style={styles.cardMore}>{`${made - 4} more`}</Text>}
-      </View>}
     </Pressable>
   );
 }
@@ -211,8 +213,11 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
   // The agent's conversation about this note, when it has one (kept on this phone), and how far it is there.
   const [thread, setThread] = useState(null);
   const [threadState, setThreadState] = useState(null);
-  // The computer an agent would take it on (null: this phone isn't paired with one).
+  // The computer Agents is paired with (null: none), and the account's computers: an agent on any of them that
+  // shares its Execute can take the note. `handing` says how far that is.
   const [computer, setComputer] = useState(null);
+  const [computers, setComputers] = useState(() => cached(origin, "computers")?.data ?? null);
+  const [handing, setHanding] = useState(null);
   // Your key for voice notes, whose service also sums a note up (null: no key on this phone).
   const [key, setKey] = useState(null);
   useEffect(() => {
@@ -220,8 +225,15 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
     voiceThreads.of(row.id).then((link) => { if (live) setThread(link); });
     pairedComputer().then((found) => { if (live) setComputer(found); });
     voiceKey.get().then((found) => { if (live) setKey(found); });
+    api.computers().then(({ computers: next }) => {
+      if (!live) return;
+      setComputers(next);
+      cache(origin, "computers", next);
+    }, () => {
+      // Offline, or no account: the paired computer alone.
+    });
     return () => { live = false; };
-  }, [row.id]);
+  }, [api, origin, row.id]);
   // Asked while the note is open and its agent is at work; once the agent is done, the note is read again for what
   // it added.
   useEffect(() => {
@@ -251,7 +263,7 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
   const [sorting, setSorting] = useState(false);
   // Your areas and projects, for the mark next to Where and its sheet: the phone's last copy first.
   const [places, setPlaces] = useState(() => cached(origin, "places")?.data ?? null);
-  const { ask, note: say } = useSheet();
+  const { ask, note: say, askText } = useSheet();
 
   const failed = useCallback((e) => {
     if (e instanceof SignedOut) onSignedOut?.();
@@ -337,12 +349,39 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
     setSorting(true);
   }
 
-  /** Hands the note to an agent on the paired computer, as a voice note's is. */
-  async function toAgent() {
+  /** The computers whose agent could take this note: your account's that share their Execute, the one Agents uses first. */
+  function agentComputers() {
+    const list = (computers ?? []).filter((c) => c.takes !== "off" && Array.isArray(c.origins) && c.origins.length).map((c) => {
+      const here = !!computer && (c.id === computer.id || c.origins.includes(computer.origin));
+      return { id: c.id, name: c.name, origins: c.origins, online: !!c.online, here, ...(here ? { origin: computer.origin } : {}) };
+    }).sort((a, b) => Number(b.here) - Number(a.here) || Number(b.online) - Number(a.online));
+    // Paired with a code, or a list that isn't in yet: the paired computer still takes it.
+    return computer && !list.some((c) => c.here) ? [{ name: computer.name, origin: computer.origin, online: true, here: true }, ...list] : list;
+  }
+
+  /**
+   * Hands the note to an agent on `target` (one of agentComputers), as a voice note's is. A computer the phone has
+   * no session with is asked through your account first, which may want a two-factor code or your yes there.
+   */
+  async function toAgent(target) {
     setBusy("agent");
+    setHanding(`Handing it to ${target.name}…`);
     try {
-      const started = await hand(computer, { id: voiceId(), text: note.body, note: note.id });
-      const link = { ...started, note: note.id, origin: computer.origin, computer: computer.name, at: Date.now() };
+      const started = await handTo(target, { id: voiceId(), text: note.body, note: note.id }, {
+        api,
+        askCode: (problem) => askText({
+          title: problem ? "That code didn't work" : "Your two-factor code",
+          message: problem ?? `${target.name} asks for a current code from your authenticator app before it lets your phone in.`,
+          input: { placeholder: "6-digit code", keyboardType: "number-pad", maxLength: 6 },
+          confirm: "Ask",
+        }),
+        onState: (text) => {
+          setHanding(text);
+          if (text.startsWith("Allow it on")) say(`PacedMind on ${target.name} shows your phone's request: allow it there.`);
+        },
+      });
+      if (!started) return;
+      const link = { ...started, note: note.id, at: Date.now() };
       await voiceThreads.add(link);
       haptic.success();
       animateLayout();
@@ -351,6 +390,7 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
       failed(e);
     } finally {
       setBusy(null);
+      setHanding(null);
     }
   }
 
@@ -376,12 +416,18 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
   function menu() {
     haptic.select();
     const said = wordsOf(note.body);
+    const targets = busy === "agent" ? [] : agentComputers();
     ask({
       title: note.title,
       actions: [
         { text: "Edit", primary: true, onPress: () => setEditing(true) },
         ...(key && busy !== "summary" && worthSumming(said) ? [{ text: said === note.body ? "Summarise" : "Summarise again", onPress: sumUp }] : []),
-        ...(computer && busy !== "agent" ? [{ text: `Hand to an agent on ${computer.name}`, onPress: toAgent }] : []),
+        ...(targets.length === 1 ? [{ text: `Hand to an agent on ${targets[0].name}`, onPress: () => toAgent(targets[0]) }] : []),
+        ...(targets.length > 1 ? [{ text: "Hand to an agent…", onPress: () => ask({
+          title: "On which computer?",
+          message: "Its agent reads the note, sums it up and makes its tasks.",
+          actions: targets.map((c) => ({ text: c.online ? c.name : `${c.name} · offline`, onPress: () => toAgent(c) })),
+        }) }] : []),
         { text: "Delete", destructive: true, onPress: () => ask({
           title: "Delete this note?",
           message: note.tasks.length ? "The tasks made from it stay." : "It can't be undone.",
@@ -424,7 +470,7 @@ export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThre
         <Group style={styles.facts}>
           {busy === "summary" && <Fact icon={ICON.spark} label="Summary" value="Writing it…" />}
           {(thread || busy === "agent") && <Fact icon={ICON.spark} label="Agent"
-            value={busy === "agent" ? `Handing it to ${computer?.name}…` : `${thread.computer} · ${THREAD_WORDS[threadState] ?? "Open the conversation"}`}
+            value={busy === "agent" ? handing ?? "Handing it over…" : `${thread.computer} · ${THREAD_WORDS[threadState] ?? "Open the conversation"}`}
             onPress={thread && busy !== "agent" ? () => onThread?.(thread) : undefined} />}
           <Fact icon={ICON.box} label="Where" value={note.place ?? "Not sorted"} onPress={sort} last
             mark={area ? <AreaMark area={area} origin={origin} size={22} /> : note.place ? <AreaMark area={{ name: note.place, color: note.color }} size={22} /> : null} />
@@ -537,21 +583,23 @@ const styles = StyleSheet.create({
   stale: { color: COLOR.dim, fontSize: 13, marginTop: 12 },
   day: { marginTop: 24 },
   dayLabel: { marginBottom: 2 },
-  card: { ...SURFACE, paddingHorizontal: 17, paddingTop: 15, paddingBottom: 11, marginTop: 10 },
-  cardPressed: { backgroundColor: "#232325" },
-  loading: { gap: 10, paddingBottom: 18, marginTop: 14 },
-  cardText: { color: COLOR.fg, fontSize: 15.5, lineHeight: 22 },
-  cardFoot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32, marginTop: 9 },
+  card: { ...SURFACE, height: CARD_H, paddingHorizontal: 17, paddingTop: 15, paddingBottom: CARD_FOOT, marginTop: 10, overflow: "hidden" },
+  cardPressed: { opacity: 0.9, transform: [{ scale: 0.985 }] },
+  loading: { gap: 10, marginTop: 14 },
+  cardTitle: { color: COLOR.strong, fontSize: 16.5, lineHeight: 22, fontWeight: "600" },
+  cardBody: { flex: 1, overflow: "hidden", marginTop: 7, gap: 5 },
+  cardLine: { color: COLOR.mut, fontSize: 14.5, lineHeight: 20 },
+  cardHead: { color: COLOR.fg2, fontWeight: "500" },
+  cardItem: { flexDirection: "row", alignItems: "center", gap: 9 },
+  cardItemText: { flex: 1 },
+  cardBox: { width: 15, height: 15, borderRadius: 4.5, borderWidth: 1.5, borderColor: COLOR.mut2, alignItems: "center", justifyContent: "center" },
+  cardBoxOn: { backgroundColor: COLOR.mut2 },
+  cardDot: { width: 5, height: 5, borderRadius: 2.5, marginHorizontal: 5, backgroundColor: COLOR.dim },
+  cardFade: { position: "absolute", left: 0, right: 0, bottom: CARD_FOOT - 6, height: CARD_FADE },
+  cardFoot: { position: "absolute", left: 17, right: 17, bottom: 0, height: CARD_FOOT, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
   cardAbout: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
   cardAboutText: { color: COLOR.dim, fontSize: 13, flexShrink: 1 },
-  cardMade: { color: COLOR.mut, fontSize: 13, flexShrink: 1 },
-  make: { height: 30, borderRadius: 15, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,0.08)" },
-  makeBusy: { marginRight: 7, transform: [{ scale: 0.7 }] },
-  makeText: { color: COLOR.fg2, fontSize: 13, fontWeight: "500" },
-  cardTasks: { marginTop: 8, paddingTop: 4, borderTopWidth: 1, borderTopColor: HAIRLINE },
-  cardTask: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 7 },
-  cardTaskText: { color: COLOR.fg2, fontSize: 14.5, flex: 1 },
-  cardMore: { color: COLOR.dim, fontSize: 13, paddingVertical: 5, marginLeft: 24 },
+  cardMade: { color: COLOR.mut2, fontSize: 13 },
   doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
   ring: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: COLOR.mut2 },
   ringRow: { width: 20, height: 20, borderRadius: 10 },

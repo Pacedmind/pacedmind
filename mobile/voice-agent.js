@@ -4,6 +4,7 @@ import { SUMMARY_PROMPT, SUMMARY_SCHEMA, summed, worthSumming } from "./voice-su
 import { keyOf } from "./voice-keys.cjs";
 import { jsonOf, sortRequest, textOf } from "./voice-google.cjs";
 import { google } from "./voice-write";
+import { askComputer, knownComputers, reachable, reaches, signInThere } from "./pair";
 
 /**
  * What a model makes of a voice note. A note that stays a note gets its summary from a small model of the service
@@ -121,6 +122,45 @@ export async function hand(computer, { id, text, note }) {
   // Its own sentence when it has one; a computer whose PacedMind is older passes this on to T3, which knows nothing of it.
   throw new Error(answer.status !== 404 && answer.status !== 405 && typeof data?.error === "string" && data.error
     ? data.error : `${computer.name} needs the next PacedMind update before it takes voice notes.`);
+}
+
+/**
+ * Hands the words to an agent on any of your computers. `computer` is one from the account's list ({ id, name,
+ * origins }, with `origin` when it's the one Agents is paired with) or the paired one alone ({ origin, name }, paired
+ * with a code). Where the phone has no session with it, or the computer forgot the phone, the computer is asked
+ * through your account first, as picking it in Agents would (pair.js): `api` is the phone's API, `askCode(problem)`
+ * asks you for a two-factor code, and `onState(text)` says how far it is in a few words ("Allow it on …" while the
+ * computer asks you there). Answers the conversation with where it
+ * runs ({ ..., origin, computer, computerId }), or null when you gave no code.
+ */
+export async function handTo(computer, payload, { api, askCode, onState = () => {} } = {}) {
+  const listed = Array.isArray(computer.origins) ? computer.origins : [];
+  const known = computer.id ? (await knownComputers.all())[computer.id] : null;
+  // Where the phone has a session, if it's still one of the computer's addresses and the phone gets through to it.
+  let origin = computer.origin ?? (known && (!listed.length || listed.includes(known.origin)) ? known.origin : null);
+  if (origin && listed.length > 1 && !(await reaches(origin))) origin = null;
+  if (!origin && listed.length) origin = await reachable(listed);
+  const there = (thread, at) => ({ ...thread, origin: at, computer: computer.name, computerId: computer.id ?? null });
+  if (origin) {
+    onState(`Handing it to ${computer.name}…`);
+    try {
+      return there(await hand({ origin, name: computer.name }, payload), origin);
+    } catch (e) {
+      if (!e.pair || !computer.id || !api) throw e;
+    }
+  }
+  if (!computer.id || !api) throw new Error(`${computer.name} doesn't know this phone. Open Agents to pair with it.`);
+  onState(`Asking ${computer.name}…`);
+  const found = await askComputer(api, computer, {
+    askCode,
+    onState: (state, request) => onState(state === "opening" ? `Connecting to ${computer.name}…`
+      : request?.asks ? `Allow it on ${computer.name}…` : `Asking ${computer.name}…`),
+  });
+  if (!found) return null;
+  if (!(await signInThere(found.origin, found.code))) throw new Error(`${computer.name} didn't let this phone in. Try again, or pick it in Agents.`);
+  await knownComputers.add(computer.id, found.origin, computer.name);
+  onState(`Handing it to ${computer.name}…`);
+  return there(await hand({ origin: found.origin, name: computer.name }, payload), found.origin);
 }
 
 /** The conversations voice notes started, the newest last: which note, where, when. Kept on the phone only. */

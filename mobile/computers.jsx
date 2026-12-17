@@ -1,34 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
-import { getRandomBytes } from "expo-crypto";
-import { NeedsCode, SignedOut, cache, cached } from "./api";
-import { pairKey, unseal } from "./pairing-crypto.cjs";
-import { pairUrl, sealedPairing } from "./navigation.cjs";
+import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SignedOut, cache, cached } from "./api";
+import { pairUrl } from "./navigation.cjs";
+import { askComputer, knownComputers } from "./pair";
 import { COLOR, EDGE, ICON, INSET, Icon, SUBTITLE, SURFACE, TYPE, animateLayout, haptic } from "./theme";
 import { LoadingGroup } from "./tasks";
 import { Button, Empty, Group, PageHead, Row } from "./ui";
 import { useSheet } from "./sheet";
 
-const POLL_MS = 1500;
-const WAIT_MS = 10 * 60_000;
 const SYSTEM = { windows: "Windows", macos: "Mac", linux: "Linux" };
-
-/** What the phone calls itself where the computer asks you: its model. */
-const phoneName = () => String(Platform.constants?.Model ?? (Platform.OS === "ios" ? "iPhone" : "Android phone")).slice(0, 60);
-
-/** Whether the phone gets through to an origin within a couple of seconds (any answer will do). */
-async function reaches(origin) {
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), 2500);
-  try {
-    await fetch(`${origin}/`, { method: "GET", signal: abort.signal, credentials: "omit" });
-    return true;
-  } catch {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /** A computer's line under its name: whether you can use its agents from here, and if not, what to change there. */
 function status(c) {
@@ -98,69 +78,35 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
       note(`Turn on Execute on your other computers on ${computer.name}: Settings → General.`);
       return;
     }
-    let stop = false;
-    let requestId = null;
+    const control = { stop: false, requestId: null };
     cancelled.current = () => {
-      stop = true;
-      if (requestId) api.withdrawPair(requestId).catch(() => {});
+      control.stop = true;
+      if (control.requestId) api.withdrawPair(control.requestId).catch(() => {});
     };
     show({ computer, state: "asking" });
     try {
-      const key = pairKey(getRandomBytes(32));
-      let code = null;
-      let request = null;
-      while (!request) {
-        try {
-          request = await api.askToPair({ deviceId: computer.id, publicKey: key.publicKey, code, name: phoneName() });
-        } catch (e) {
-          if (!(e instanceof NeedsCode)) throw e;
-          code = await askText({
-            title: code ? "That code didn't work" : "Your two-factor code",
-            message: code ? e.message : `${computer.name} asks for a current code from your authenticator app before it lets your phone in.`,
-            input: { placeholder: "6-digit code", keyboardType: "number-pad", maxLength: 6 },
-            confirm: "Ask",
-          });
-          if (!code || stop) {
-            show(null);
-            return;
-          }
-        }
-      }
-      requestId = request.id;
-      show({ computer, state: "waiting", asks: request.asks, id: request.id });
-      const until = Date.now() + WAIT_MS;
-      let answer = { state: "waiting" };
-      while (!stop && answer.state === "waiting" && Date.now() < until) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-        if (stop) return;
-        answer = await api.pairState(request.id).catch((e) => (e instanceof SignedOut ? { state: "gone", note: e.message } : { state: "waiting" }));
-      }
-      if (stop) return;
-      requestId = null;
-      if (answer.state !== "sent") {
-        const why = answer.note ?? (answer.state === "refused" ? `${computer.name} refused.` : `${computer.name} didn't answer in time.`);
-        show({ computer, state: "failed", note: why });
-        return;
-      }
-      let found;
-      try {
-        found = sealedPairing(unseal(request.id, key.privateKey, answer.sealed));
-      } catch {
-        found = null;
-      }
+      const found = await askComputer(api, computer, {
+        control,
+        askCode: (problem) => askText({
+          title: problem ? "That code didn't work" : "Your two-factor code",
+          message: problem ?? `${computer.name} asks for a current code from your authenticator app before it lets your phone in.`,
+          input: { placeholder: "6-digit code", keyboardType: "number-pad", maxLength: 6 },
+          confirm: "Ask",
+        }),
+        onState: (state, request) => show(state === "waiting" ? { computer, state, asks: request.asks, id: request.id } : { computer, state }),
+      });
       if (!found) {
-        show({ computer, state: "failed", note: `${computer.name}'s answer couldn't be opened here. Ask again.` });
+        // No code given; a request taken back has cleared the screen itself.
+        if (!control.stop) show(null);
         return;
       }
-      show({ computer, state: "opening" });
-      const ok = await Promise.all(found.origins.map(reaches));
-      const at = found.origins[ok.indexOf(true)] ?? found.origins[0];
       haptic.success();
       cancelled.current = null;
       show(null);
-      onPaired(at, pairUrl(at, found.code), computer.name, computer.id);
+      knownComputers.add(computer.id, found.origin, computer.name);
+      onPaired(found.origin, pairUrl(found.origin, found.code), computer.name, computer.id);
     } catch (e) {
-      if (!stop) show({ computer, state: "failed", note: e.message });
+      if (!control.stop) show({ computer, state: "failed", note: e.message });
     }
   }
 

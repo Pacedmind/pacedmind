@@ -129,7 +129,7 @@ function Companion() {
   const { ask } = useSheet();
   const { clear: clearTaskChanges, revision } = useTaskChanges();
   const homeRead = useRef(0);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [fade] = useState(() => new Animated.Value(1));
   const [opening, setOpening] = useState(true);
@@ -279,9 +279,10 @@ function Companion() {
    * Opens a page over what's there: a task (`task`, a row from a list) or one of the planner's pages by path, as the
    * phone's own screen where it has one, unless `kind` says otherwise ("web": the planner's page itself).
    */
-  function open(path, title, task, kind = task ? "task" : nativeKind(path)) {
+  function open(path, title, task, kind = task ? "task" : nativeKind(path), from = null) {
     const progress = new Animated.Value(reduced ? 1 : 0);
-    const entry = { key: `${Date.now()}`, kind, url: `${origin}${path}`, path, title, task, progress };
+    // `from` is where on the screen the page comes out of (a note's card): it grows from there instead of sliding in.
+    const entry = { key: `${Date.now()}`, kind, url: `${origin}${path}`, path, title, task, progress, from: reduced ? null : from };
     setStack((s) => [...s, entry]);
     if (!reduced) Animated.spring(progress, { toValue: 1, ...SPRING }).start();
   }
@@ -375,7 +376,7 @@ function Companion() {
   const floats = tab === "home" || tab === "notes" || tab === "more" || pinned.some((p) => p.id === tab && nativeKind(p.path) !== "web");
   // A voice note's conversation with an agent, in Agents on the computer it runs on.
   function openConversation(link) {
-    if (!execute.current.openThread?.(link.origin, link.environmentId, link.threadId)) return false;
+    if (!execute.current.openThread?.(link.origin, link.environmentId, link.threadId, link.computer, link.computerId)) return false;
     setStack([]);
     select("agents");
     return true;
@@ -392,8 +393,20 @@ function Companion() {
   const shown = (id) => [styles.content, tab !== id && styles.hidden, {
     opacity: fade, transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }],
   }];
-  // The page under the one at `i` moves back and darkens as it slides in.
-  const behind = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, -width * BEHIND] });
+  // The page under the one at `i` moves back and darkens as it slides in; under one that grows out of a card it stays.
+  const behind = (i) => (stack[i].from ? 0 : stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, -width * BEHIND] }));
+  // A page that grows out of a card: from the card's place and width to the whole screen, there at once.
+  const grown = (entry) => {
+    const small = Math.min(1, entry.from.width / width);
+    return {
+      opacity: entry.progress.interpolate({ inputRange: [0, 0.28], outputRange: [0, 1], extrapolate: "clamp" }),
+      transform: [
+        { translateX: entry.progress.interpolate({ inputRange: [0, 1], outputRange: [entry.from.x - ((1 - small) * width) / 2, 0] }) },
+        { translateY: entry.progress.interpolate({ inputRange: [0, 1], outputRange: [entry.from.y - ((1 - small) * height) / 2, 0] }) },
+        { scale: entry.progress.interpolate({ inputRange: [0, 1], outputRange: [small, 1] }) },
+      ],
+    };
+  };
   const shade = (i) => stack[i].progress.interpolate({ inputRange: [0, 1], outputRange: [0, 0.5] });
   const openWeb = (path, name) => open(path, name, null, "web");
   const screen = (kind, { title, url, path, key, task, active, reload = 0, onClose }) => {
@@ -441,8 +454,8 @@ function Companion() {
                 }} />
             </Animated.View>
             {opened.has("notes") && <Animated.View style={shown("notes")}>
-              <NotesTab origin={origin} api={api} controls={notesControls} reload={(reloads.notes ?? 0) + notesChanged} onSignedOut={signOut} onChanged={refresh}
-                onOpenNote={(n) => open(`/notes/${n.id}`, "Note", n, "note")} onOpenTask={openTask} />
+              <NotesTab origin={origin} api={api} controls={notesControls} reload={(reloads.notes ?? 0) + notesChanged} onSignedOut={signOut}
+                onOpenNote={(n, from) => open(`/notes/${n.id}`, "Note", n, "note", from)} />
               <Scrims bottom={SCRIM_WITH_BAR} />
             </Animated.View>}
             {opened.has("agents") && <Animated.View style={[shown("agents"), styles.aboveTabs]}>
@@ -521,9 +534,11 @@ function Companion() {
         {stack.map((entry, i) => {
           const top = i === stack.length - 1;
           const x = entry.progress.interpolate({ inputRange: [0, 1], outputRange: [width, 0] });
+          const move = entry.from ? grown(entry) : { transform: [{ translateX: x }] };
           return (
             <Animated.View key={entry.key} pointerEvents={top && !entry.closing ? "auto" : "none"}
-              style={[StyleSheet.absoluteFill, styles.page, { paddingTop: insets.top, transform: [{ translateX: top ? x : Animated.add(x, behind(i + 1)) }] }]}>
+              style={[StyleSheet.absoluteFill, styles.page, { paddingTop: insets.top }, move,
+                !top && { transform: [...move.transform, { translateX: behind(i + 1) }] }]}>
               {screen(entry.kind, { ...entry, active: top, onClose: closePage })}
               {!top && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade(i + 1) }]} />}
             </Animated.View>

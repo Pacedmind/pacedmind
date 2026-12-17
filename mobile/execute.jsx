@@ -16,13 +16,14 @@ const EXECUTE_KEY = "pacedmind.execute.origin";
 const NAME_KEY = "pacedmind.execute.name";
 /** That computer's id in the account, to ask it again when it forgot this phone (paired with a code: none). */
 const ID_KEY = "pacedmind.execute.computer";
-/** The computer this phone is paired with for Agents ({ origin, name }), or null: where a voice note's agent runs. */
+/** The computer this phone is paired with for Agents ({ origin, name, id }), or null: where a voice note's agent runs. */
 export async function pairedComputer() {
-  const [saved, name] = await Promise.all([
+  const [saved, name, id] = await Promise.all([
     SecureStore.getItemAsync(EXECUTE_KEY).catch(() => null), SecureStore.getItemAsync(NAME_KEY).catch(() => null),
+    SecureStore.getItemAsync(ID_KEY).catch(() => null),
   ]);
   const origin = saved ? executeOrigin(saved) : null;
-  return origin ? { origin, name: name || new URL(origin).hostname } : null;
+  return origin ? { origin, name: name || new URL(origin).hostname, id: id || null } : null;
 }
 
 /** A conversation's ids as T3 makes them, before one goes into an address. */
@@ -173,18 +174,23 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
         view.current?.goBack();
         return true;
       },
-      ...(paired ? {
-        reload, switchComputer, forget, host: name ?? new URL(paired).hostname,
-        // One conversation on the paired computer (a voice note's), when it's still the computer it was started on.
-        openThread: (at, environmentId, threadId) => {
-          if (at !== paired || !THREAD_PART.test(environmentId) || !THREAD_PART.test(threadId)) return false;
-          setFailed(false);
-          setChoosing(false);
-          setStart(`${paired}/${environmentId}/${threadId}`);
-          setNavigation((value) => value + 1);
+      // One conversation (a note's or a voice note's) on the computer it runs on. On another computer than the one
+      // Agents shows, Agents goes over to it: the phone has its session from when the note was handed there, and a
+      // computer that forgot it since is asked again as any is.
+      openThread: (at, environmentId, threadId, computer, id) => {
+        const there = executeOrigin(at);
+        if (!there || !THREAD_PART.test(environmentId) || !THREAD_PART.test(threadId)) return false;
+        if (there !== paired) {
+          pairWith(there, `${there}/${environmentId}/${threadId}`, computer || null, id || null);
           return true;
-        },
-      } : {}),
+        }
+        setFailed(false);
+        setChoosing(false);
+        setStart(`${paired}/${environmentId}/${threadId}`);
+        setNavigation((value) => value + 1);
+        return true;
+      },
+      ...(paired ? { reload, switchComputer, forget, host: name ?? new URL(paired).hostname } : {}),
     };
   });
 
