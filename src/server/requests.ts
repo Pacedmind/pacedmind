@@ -17,6 +17,7 @@ import { changesProblem, requestChanges } from "./ops";
 import { attachedConversations } from "./attach";
 import { scanOtherSessions } from "./other-sessions";
 import { MODE, authState, supabase } from "./supabase";
+import { CloudReadOnly } from "@/lib/billing";
 import { agentNameOf, cleanDeviceName, Refused } from "./store/shared";
 import {
   AGENT_LABEL, SURFACE_LABEL, agentOf,
@@ -231,7 +232,14 @@ async function act(a: Approval): Promise<LaunchResult> {
     const session = await repo.getSession(a.continue.sessionId);
     if (!session || session.taskId !== a.taskId) return { ok: false, error: `That session is gone. ${again}` };
     const { continueTaskThread } = await import("./execute/launch");
-    const r = await continueTaskThread(session, a.continue.text);
+    let r: Awaited<ReturnType<typeof continueTaskThread>>;
+    try {
+      r = await continueTaskThread(session, a.continue.text);
+    } catch (e) {
+      // As in handle's control: it reached the thread, and only its session event was refused for billing.
+      if (!(e instanceof CloudReadOnly)) throw e;
+      return { ok: true, session, message: `Done, but not recorded: ${e.message}` };
+    }
     return r.ok ? { ok: true, session, message: r.text } : { ok: false, error: r.error };
   }
   if (a.changes || a.resume) {
@@ -452,7 +460,15 @@ async function handle(r: LaunchRequest, settings: { remoteStart: RemoteStart; re
   if (r.kind === "stop" || r.kind === "continue") {
     const { continueTaskThread, stopTaskThread } = await import("./execute/launch");
     const control = async (p: ReturnType<typeof stopTaskThread>) => {
-      const res = await p;
+      let res: Awaited<typeof p>;
+      try {
+        res = await p;
+      } catch (e) {
+        // It reached the thread, and only its session event was refused for billing (the session's workspace or the
+        // account is read-only): the request is still done, so it isn't left waiting, or done again after a restart.
+        if (!(e instanceof CloudReadOnly)) throw e;
+        return settle("launched", { sessionId: session.id, note: `Done, but not recorded: ${e.message}`.slice(0, 500) });
+      }
       return settle(res.ok ? "launched" : "failed", { sessionId: session.id, note: res.ok ? res.text : res.error });
     };
     if (r.kind === "stop") return control(stopTaskThread(session));

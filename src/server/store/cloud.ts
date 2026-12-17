@@ -105,11 +105,12 @@ const n = (v: unknown) => (v == null ? null : Number(v));
 const REFUSALS = new Set(["42501", "23503", "23505", "23514", "22023", "54000", "P0002", "PT403"]);
 
 /**
- * What a failed query throws: CloudReadOnly when the database refused a write because the account's Cloud has ended,
- * Refused for one of its rules, which says why in words meant for people.
+ * What a failed query throws: CloudReadOnly when the database refused a write because the account's Cloud, or the
+ * workspace's owners', has ended (with the database's own sentence, which says which), Refused for one of its rules,
+ * which says why in words meant for people.
  */
 function failure(error: PostgrestError): Error {
-  return error.code === "PT402" ? new CloudReadOnly() : REFUSALS.has(error.code) ? new Refused(error.message) : new Error(error.message);
+  return error.code === "PT402" ? new CloudReadOnly(error.message || undefined) : REFUSALS.has(error.code) ? new Refused(error.message) : new Error(error.message);
 }
 
 function many(res: Result<Row[]>): Row[] {

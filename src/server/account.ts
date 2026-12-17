@@ -31,7 +31,7 @@ import { cleanNote } from "@/lib/notes";
 type Row = Record<string, unknown>;
 
 function check<T>(res: { data: T; error: PostgrestError | null }): T {
-  if (res.error) throw res.error.code === "PT402" ? new CloudReadOnly() : new Error(res.error.message);
+  if (res.error) throw res.error.code === "PT402" ? new CloudReadOnly(res.error.message || undefined) : new Error(res.error.message);
   return res.data;
 }
 

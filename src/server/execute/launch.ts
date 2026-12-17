@@ -6,6 +6,8 @@ import { dataDir } from "@/server/device";
 import { changesPrompt, kickoffPrompt } from "@/server/launcher";
 import { modelCatalogOf, type ModelCatalog, type ModelSelection } from "@/lib/agent-models";
 import { askedFromOutside } from "@/lib/agent-names";
+import { CloudReadOnly } from "@/lib/billing";
+import { eachOnItsOwn } from "@/lib/each-on-its-own";
 import { nudgeText } from "@/lib/recovery";
 import { usageLimitsOf, type UsageLimits } from "@/lib/usage-limits";
 import { AGENT_LABEL, MCP_NAME, isLiveSession, type AgentId, type Project, type Session, type Task } from "@/lib/types";
@@ -460,24 +462,28 @@ export function threadStateText(sessionId: string): string | null {
  * Keeps the sessions running in threads here current with what their threads do, as session events (which notify you
  * when one needs you, like a terminal session's hooks): a question or permission it waits for, the usage limit, a
  * failure, a turn that ended without handing the task back, and going on after any of those. A thread that's gone ends
- * its session. Each change is said once (the link keeps the last state).
+ * its session. Each change is said once (the link keeps the last state). One the database refuses for billing (the
+ * session's workspace or the account is read-only) isn't said: the thread's next change is.
  */
 export async function syncTaskThreads(): Promise<void> {
   if (!engineFollowsThreads()) return;
   const links = readLinks();
   let changed = false;
-  for (const link of links) {
-    if (link.state === "gone" || link.state === "settled") continue;
+  await eachOnItsOwn(links, followThread);
+  if (changed) writeLinks(links);
+
+  async function followThread(link: (typeof links)[number]): Promise<void> {
+    if (link.state === "gone" || link.state === "settled") return;
     const now = threadState(link.threadId);
-    if (!now || now.state === link.state) continue;
+    if (!now || now.state === link.state) return;
     // A message just went to the thread: until its run starts the thread is still idle from before. Two minutes at most,
     // in case a run came and went between two looks without T3 saying when it ended.
-    if (link.state === "sent" && now.state === "idle" && (now.endedAt ?? 0) < (link.sentAt ?? 0) && Date.now() - (link.sentAt ?? 0) < 120_000) continue;
+    if (link.state === "sent" && now.state === "idle" && (now.endedAt ?? 0) < (link.sentAt ?? 0) && Date.now() - (link.sentAt ?? 0) < 120_000) return;
     const s = await repo.getSession(link.sessionId);
     if (!s || !isLiveSession(s)) {
       link.state = "settled";
       changed = true;
-      continue;
+      return;
     }
     const before = link.state;
     link.state = now.state;
@@ -493,8 +499,9 @@ export async function syncTaskThreads(): Promise<void> {
           await resumeAfterLimit(link.threadId, String(t.latestRunId), resetAt, `wait-${s.id}-${Date.parse(resetAt)}`);
           link.waitedFor = resetAt;
           await repo.addSessionEvent(s.id, "limit", `${who} paused at the usage limit in Execute, and goes on by itself when it resets (${resetAt})`);
-          continue;
+          return;
         } catch (e) {
+          if (e instanceof CloudReadOnly) throw e;
           console.error("[organizer] waiting out a usage limit", e);
         }
       }
@@ -509,8 +516,9 @@ export async function syncTaskThreads(): Promise<void> {
           link.state = "sent";
           link.sentAt = sentAt;
           await repo.addSessionEvent(s.id, "working", `${who}'s turn in Execute ended without handing the task back. PacedMind reminded it once to go on`);
-          continue;
+          return;
         } catch (e) {
+          if (e instanceof CloudReadOnly) throw e;
           console.error("[organizer] reminding a session to go on", e);
         }
       }
@@ -530,5 +538,4 @@ export async function syncTaskThreads(): Promise<void> {
       await repo.addSessionEvent(s.id, "working", `${who} went on in Execute`);
     }
   }
-  if (changed) writeLinks(links);
 }

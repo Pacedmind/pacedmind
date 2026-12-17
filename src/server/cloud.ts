@@ -4,6 +4,7 @@ import { finishTask } from "./ops";
 import * as repo from "./repo";
 import { runCommand } from "./shell";
 import { nowStamp } from "@/lib/dates";
+import { eachOnItsOwn } from "@/lib/each-on-its-own";
 
 /*
  * Cloud sessions can't reach PacedMind on this computer. Codex cloud can be asked, though: `codex cloud list --json`
@@ -35,11 +36,11 @@ export async function checkCodexCloud(): Promise<boolean> {
     } catch {
       return true;
     }
-    for (const s of running) {
+    await eachOnItsOwn(running, async (s) => {
       const t = tasks.find((x) => x.url === s.url || (x.id && s.url?.endsWith(`/${x.id}`)));
       // Still running here, and not something someone else already settled.
       const now = await repo.getSession(s.id);
-      if (!t || now?.status !== "running") continue;
+      if (!t || now?.status !== "running") return;
       if (t.status === "ready" || t.status === "applied") {
         const d = t.summary;
         const size = d?.files_changed ? `, +${d.lines_added ?? 0} −${d.lines_removed ?? 0} in ${d.files_changed} file${d.files_changed > 1 ? "s" : ""}` : "";
@@ -48,7 +49,7 @@ export async function checkCodexCloud(): Promise<boolean> {
         await repo.updateSession(s.id, { status: "closed", endedAt: nowStamp(), note: "Codex cloud couldn't finish it" });
         await repo.addSessionEvent(s.id, "closed", "Codex cloud couldn't finish it");
       }
-    }
+    });
     return true;
   } finally {
     busy = false;

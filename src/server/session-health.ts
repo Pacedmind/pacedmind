@@ -5,6 +5,7 @@ import { MODE } from "./supabase";
 import { readCodexRuntime } from "./codex-runtime";
 import { desktopStartText, runtimeEvent, startupEvent, startupSince } from "@/lib/session-health";
 import { attentionOf, checkedIn } from "@/lib/dates";
+import { eachOnItsOwn } from "@/lib/each-on-its-own";
 import { isLiveSession, LIVE_STATUSES } from "@/lib/types";
 
 /**
@@ -22,17 +23,17 @@ export async function checkSessionHealth(now = Date.now()): Promise<boolean> {
   const runtime = readCodexRuntime(sessions.filter((s) => s.agent === "codex" && s.surface === "terminal").map((s) => ({
     id: s.id, cliSessionId: s.cliSessionId, since: startupSince(s.startedAt, histories[s.id] ?? []),
   })));
-  for (const before of sessions) {
+  await eachOnItsOwn(sessions, async (before) => {
     const s = await repo.getSession(before.id);
-    if (!s || !isLiveSession(s) || s.cliSessionId !== before.cliSessionId) continue;
+    if (!s || !isLiveSession(s) || s.cliSessionId !== before.cliSessionId) return;
     // Read again after the filesystem scan: a hook or MCP check-in may have arrived meanwhile.
     const events = await repo.sessionEvents(s.id);
-    if (startupSince(s.startedAt, events) !== startupSince(before.startedAt, histories[s.id] ?? [])) continue;
+    if (startupSince(s.startedAt, events) !== startupSince(before.startedAt, histories[s.id] ?? [])) return;
     if (s.surface === "desktop") {
       if (s.status === "starting" && !checkedIn(events) && !attentionOf(events) && !events.some((e) => e.kind === "send_prompt")) {
         await repo.addSessionEvent(s.id, "send_prompt", desktopStartText(s.agent));
       }
-      continue;
+      return;
     }
     const found = runtime.get(s.id);
     if (found?.cli && !s.cliSessionId) await repo.updateSession(s.id, { cliSessionId: found.cli });
@@ -40,6 +41,6 @@ export async function checkSessionHealth(now = Date.now()): Promise<boolean> {
     const justStartedTurn = found?.observation?.kind === "working" && now - found.observation.at < 90_000;
     const event = observed ?? (justStartedTurn ? null : startupEvent(s.agent, s.startedAt, events, now));
     if (event) await repo.addSessionEvent(s.id, event.kind, event.text);
-  }
+  });
   return true;
 }
