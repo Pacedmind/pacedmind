@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
-import { SignedOut } from "./api";
-import { AGENT, COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SkeletonRows, TAB_H, TITLE, TYPE, animateLayout, haptic } from "./theme";
-import { Empty, Fact, Group, PageHead, RoundButton, Row, Track } from "./ui";
+import { SignedOut, cache, cached } from "./api";
+import { AGENT, COLOR, ICON, INSET, Icon, SURFACE, SkeletonRows, TITLE, TYPE, animateLayout, haptic } from "./theme";
+import { AreaMark, Empty, Fact, Group, Page, RoundButton, Row, Stats, Track } from "./ui";
 import { TaskRow, shortDate } from "./tasks";
 import { useSheet } from "./sheet";
 import { useTaskChanges } from "./task-changes";
-import { Dot, PageFrame, Stats, useNow, usePageData, usePull } from "./sessions";
+import { PageFrame, useNow, usePageData, usePull } from "./sessions";
 
 const DAY = 86_400_000;
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -42,21 +42,25 @@ const leftOf = (p) => p.open ?? Math.max(0, p.total - p.done);
 /** Whether a project's target has passed with work left: the one thing drawn in muted red. */
 const lateOf = (p, today) => !!p.target && p.target.slice(0, 10) < today && leftOf(p) > 0;
 
-// A section's name in LABEL's look, on a line with a colour dot before it.
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- the label's own indent gives way to the dot column
-const { marginBottom: LABEL_GAP, marginLeft: _side, ...LABEL_TEXT } = LABEL;
-
-/** An area's name over its projects, as a Group's label is drawn, with the area's colour dot before it. */
-function AreaLabel({ area, shut, onToggle }) {
+/**
+ * An area's name over its projects, with its mark before it: a tap on the name opens the area, the arrow at its end
+ * folds its projects away.
+ */
+function AreaLabel({ area, origin, shut, onToggle, onOpen }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: !shut }}
-      accessibilityLabel={`${area.name}, ${shut ? "show" : "hide"} its projects`} onPress={onToggle} hitSlop={6}
-      style={({ pressed }) => [styles.areaLabel, pressed && styles.pressed]}>
-      <View style={styles.areaDotBox}><View style={[styles.areaDot, { backgroundColor: area.color ?? COLOR.faint }]} /></View>
-      <Text numberOfLines={1} style={[LABEL_TEXT, styles.flex]}>{area.name}</Text>
-      {area.projects.length > 0 && <Text style={LABEL_TEXT}>{area.projects.length}</Text>}
-      <View style={[styles.fold, !shut && styles.foldOpen]}><Icon d={ICON.chevron} size={14} color={COLOR.dim} /></View>
-    </Pressable>
+    <View style={styles.areaLabel}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Open ${area.name}`} onPress={onOpen} hitSlop={4}
+        style={({ pressed }) => [styles.areaName, pressed && styles.pressed]}>
+        <AreaMark area={area} origin={origin} size={26} />
+        <Text numberOfLines={1} style={styles.areaText}>{area.name}</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: !shut }}
+        accessibilityLabel={`${area.name}, ${shut ? "show" : "hide"} its projects`} onPress={onToggle} hitSlop={10}
+        style={({ pressed }) => [styles.foldButton, pressed && styles.pressed]}>
+        {shut && area.projects.length > 0 ? <Text style={styles.foldCount}>{area.projects.length}</Text> : null}
+        <View style={!shut && styles.foldOpen}><Icon d={ICON.chevron} size={15} width={2} color={COLOR.mut2} /></View>
+      </Pressable>
+    </View>
   );
 }
 
@@ -95,18 +99,12 @@ function ProjectRow({ p, today, last, onPress }) {
   const count = p.total ? `${p.done} of ${p.total}` : "No tasks yet";
   const lands = p.target ? (late ? `Late since ${shortDate(p.target)}` : `Lands ${shortDate(p.target)}`) : null;
   return (
-    <Row last={last} label={[p.name, count, lands].filter(Boolean).join(", ")} onPress={onPress}>
-      <View style={styles.project}>
-        <View style={styles.projectDot}><Dot color={p.color} /></View>
-        <View style={styles.flex}>
-          <Text style={styles.projectName}>{p.name}</Text>
-          <Track done={p.done} total={p.total} color={p.color ?? COLOR.fg} style={styles.projectTrack} />
-          <View style={styles.projectMeta}>
-            <Text style={styles.meta}>{count}</Text>
-            {lands ? <Text style={[styles.meta, late && styles.danger]}>{lands}</Text> : null}
-          </View>
-        </View>
-      </View>
+    <Row last={last} label={[p.name, count, lands].filter(Boolean).join(", ")} onPress={onPress} chevron>
+      <Text style={styles.projectName}>{p.name}</Text>
+      <Text numberOfLines={1} style={styles.meta}>
+        {count}{lands ? <Text style={late ? styles.danger : null}>{` · ${lands}`}</Text> : null}
+      </Text>
+      {p.total > 0 ? <Track done={p.done} total={p.total} color={p.color ?? COLOR.fg} style={styles.projectTrack} /> : null}
     </Row>
   );
 }
@@ -133,32 +131,127 @@ export function ProjectsScreen({ origin, api, url, title = "Projects", onOpen, o
         const month = all.filter((p) => p.target && p.target.slice(0, 7) === today.slice(0, 7)).length;
         const late = all.filter((p) => lateOf(p, today)).length;
         return (
-          <ScrollView contentContainerStyle={styles.scroll} refreshControl={refreshControl}>
-            {/* Opened from More: the way back over the title; as a tab, the title alone. */}
-            <PageHead title={title} subtitle={data && !data.count ? "No projects yet" : null} onBack={onClose}>
-              {data?.count ? <Stats items={[
-                { value: data.count, label: data.count === 1 ? "project" : "projects" },
-                { value: month, label: month === 1 ? "lands this month" : "land this month" },
-                late > 0 && { value: late, label: "late", tone: "danger" },
-              ]} /> : null}
-              {error && data ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
-            </PageHead>
+          <Page title={title} onBack={onClose} refreshControl={refreshControl}>
+            {error && data ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
+            {data?.count ? <Stats items={[
+              { value: data.count, label: data.count === 1 ? "project" : "projects" },
+              { value: month, label: month === 1 ? "lands this month" : "land this month" },
+              late > 0 && { value: late, label: "late", tone: "danger" },
+            ]} /> : null}
             {!data && error ? <Empty title="Couldn't load your projects" text={error} action="Try again" onAction={page.refresh} /> : null}
             {!data && !error ? <View style={styles.loading}><SkeletonRows rows={6} /></View> : null}
             {areas.map((a) => (
               <View key={a.id}>
-                <AreaLabel area={a} shut={shut.has(a.id)} onToggle={() => toggleShut(a.id)} />
+                <AreaLabel area={a} origin={origin} shut={shut.has(a.id)} onToggle={() => toggleShut(a.id)} onOpen={() => onOpen(areaPath(a.id), a.name)} />
                 {shut.has(a.id) ? <View style={styles.shutGap} /> : <Group>
                   {a.projects.map((p, i) => <ProjectRow key={p.id} p={p} today={today} last={i === a.projects.length - 1 && !a.todos}
                     onPress={() => onOpen(p.href, p.name)} />)}
-                  {a.todos > 0 && <Row last label={`${a.name} to-dos`} title="To-dos" meta={`${a.todos} open`} chevron
-                    start={<Icon d={ICON.list} size={18} color={COLOR.mut2} />} onPress={() => onOpen(a.todosHref, `${a.name} to-dos`)} />}
+                  {a.todos > 0 && <Row last label={`${a.name} to-dos`} title="To-dos" end={String(a.todos)} chevron
+                    onPress={() => onOpen(a.todosHref, `${a.name} to-dos`)} />}
                 </Group>}
               </View>
             ))}
             {data && !areas.length
               ? <Empty title="No projects yet" text="Make one in the planner, or ask an agent to plan one with you." /> : null}
-          </ScrollView>
+          </Page>
+        );
+      }}
+    </PageFrame>
+  );
+}
+
+/** An area's page, which the phone opens as its own screen. */
+export const areaPath = (id) => `/area/${encodeURIComponent(id)}`;
+
+/**
+ * One area as the phone's own page: its mark and name, then its projects (how far along, when each lands) and its
+ * open to-dos (the tasks in it that are in no project), which you check off here. From the Projects answer the phone
+ * keeps (mobileProjects) and the area's to-dos (mobileAreaTodos). The button at the top hides the area or opens its
+ * page in the planner.
+ */
+export function AreaScreen({ id, origin, api, url, title, onOpen, onOpenWeb, onClose, onSignedOut, active = true, reload = 0 }) {
+  const load = useCallback(() => api.projects(), [api]);
+  const page = usePageData({ origin, name: "projects", load, onSignedOut, reload });
+  const name = `todos-${id}`;
+  const [todos, setTodos] = useState(() => cached(origin, name)?.data ?? null);
+  const { note, ask } = useSheet();
+  const { changes, stage } = useTaskChanges();
+  const now = useNow(active);
+  const today = dayOf(now);
+  const web = onOpenWeb ?? ((path, label) => onOpen(path, label));
+
+  const readTodos = useCallback(() => api.todos(id).then((next) => {
+    setTodos(next);
+    cache(origin, name, next);
+  }, (e) => {
+    if (e instanceof SignedOut) onSignedOut?.();
+  }), [api, id, origin, name, onSignedOut]);
+  useEffect(() => { readTodos(); }, [readTodos, reload]);
+  const { refresh } = page;
+  const refreshControl = usePull(useCallback(() => Promise.all([refresh(), readTodos()]), [refresh, readTodos]));
+
+  function menu(area) {
+    haptic.hold();
+    ask({
+      title: area.name,
+      actions: [
+        { text: "Hide area", destructive: true, onPress: () => hide(area) },
+        { text: "Open in the planner", onPress: () => web(areaPath(area.id), area.name) },
+      ],
+    });
+  }
+
+  async function hide(area) {
+    try {
+      await api.hide("area", area.id, true);
+      haptic.success();
+      note(`${area.name} is hidden. Settings → Hidden areas and projects brings it back.`);
+      onClose?.();
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut?.();
+      else note(e.status === 404 || e.status === 405 ? "Hiding an area comes with the next PacedMind update." : `Couldn't hide it. ${e.message}`);
+    }
+  }
+
+  function toggle(task) {
+    stage(task.id, "done", () => setTodos((current) => current && {
+      ...current, sections: current.sections.map((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== task.id) })),
+    }), onSignedOut);
+  }
+
+  return (
+    <PageFrame page={page} origin={origin} url={url} title={title} onClose={onClose} active={active} reload={reload}>
+      {() => {
+        const { data, error } = page;
+        const area = data?.areas.find((a) => a.id === id);
+        const open = (todos?.sections ?? []).flatMap((s) => s.tasks).filter((t) => !t.done && changes.get(t.id)?.kind !== "done");
+        const left = area ? area.projects.reduce((n, p) => n + leftOf(p), 0) + open.length : 0;
+        return (
+          <Page title="Area" onBack={onClose} backLabel="Close the area" refreshControl={refreshControl}
+            right={area ? <RoundButton icon={ICON.more} label="More" size={46} onPress={() => menu(area)} /> : null}>
+            <View style={styles.areaHead}>
+              {area ? <AreaMark area={area} origin={origin} size={46} /> : null}
+              <View style={styles.flex}>
+                <Text accessibilityRole="header" style={TITLE}>{area?.name ?? title}</Text>
+                {area ? <Text style={styles.headMeta}>{left ? `${plural(left, "task", "tasks")} open` : "Nothing open"}</Text> : null}
+              </View>
+            </View>
+            {error && data ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
+            {data && !area ? <Empty title="This area isn't here anymore" text="It was deleted, or put aside in Settings → Hidden areas and projects."
+              action="Back" onAction={onClose} /> : null}
+            {!data && error ? <Empty title="Couldn't load the area" text={error} action="Try again" onAction={page.refresh} /> : null}
+            {!data && !error ? <View style={styles.loading}><SkeletonRows rows={5} /></View> : null}
+            {area && area.projects.length > 0 && <Group label="Projects" count={area.projects.length}>
+              {area.projects.map((p, i) => <ProjectRow key={p.id} p={p} today={today} last={i === area.projects.length - 1}
+                onPress={() => onOpen(p.href, p.name)} />)}
+            </Group>}
+            {area && open.length > 0 && <Group label="To-dos" count={open.length}>
+              {open.map((t, i) => <TaskRow key={t.id} task={{ ...t, project: null, color: null }} last={i === open.length - 1}
+                onToggle={() => toggle(t)} onOpen={() => onOpen(t.href, t.key, t)} />)}
+            </Group>}
+            {area && !area.projects.length && todos && !open.length
+              ? <Empty title="Nothing here yet" text="Add a task and put it in this area, or make a project in the planner." /> : null}
+          </Page>
         );
       }}
     </PageFrame>
@@ -268,8 +361,8 @@ function stepPath(times, base, from, to, x, y) {
 /**
  * The lines of a project's chart (react-native-svg), what happened and what is ahead. All
  * its tasks as a dim step line, those done in the project's colour up to now, and from now the
- * forecast at the recent pace, dashed, until it reaches them all (flat, at rest, without a pace). The target is a thin navy
- * upright with its name over it, today a thin navy line; the dates run under them.
+ * forecast at the recent pace, dashed, until it reaches them all (flat, at rest, without a pace). The target is a thin white
+ * upright with its name over it, today a thin white line; the dates run under them.
  */
 function Plot({ b, width, color, now }) {
   const bottom = PLOT_H - FOOT;
@@ -300,14 +393,14 @@ function Plot({ b, width, color, now }) {
       {/* All its tasks, dim. */}
       <Path d={stepPath(b.created, b.createdBase, b.x0, now, x, y)} stroke={COLOR.faint} strokeWidth={1.5} fill="none" strokeLinejoin="round" />
       <Path d={`M${xNow} ${yTotal}H${xEnd}`} stroke={COLOR.line2} strokeWidth={1.5} fill="none" />
-      {/* The target, a thin navy upright with its name over it. */}
+      {/* The target, a thin white upright with its name over it. */}
       {xTarget != null && <>
         <Line x1={xTarget} y1={TOP - 6} x2={xTarget} y2={bottom} stroke={COLOR.accent} strokeWidth={1} opacity={0.8} />
         <SvgText x={labelX(xTarget)} y={12} fill={COLOR.accent} fontSize={11.5} fontWeight="500" textAnchor={anchor(xTarget)}>
           {`Target ${dateOf(b.target, now)}`}
         </SvgText>
       </>}
-      {/* Today: a thin navy line. */}
+      {/* Today: a thin white line. */}
       <Line x1={xNow} y1={TOP - 6} x2={xNow} y2={bottom} stroke={COLOR.accent} strokeWidth={1} opacity={0.7} />
       {/* Done: solid in the project's colour up to now; the forecast dashed from there. */}
       <Path d={stepPath(b.done, b.doneBase, b.x0, now, x, y)} stroke={color} strokeWidth={2} fill="none" strokeLinejoin="round" strokeLinecap="round" />
@@ -322,13 +415,14 @@ function Plot({ b, width, color, now }) {
   );
 }
 
-/** A project's chart on a surface, with its verdict under it: on track, how late, or no pace yet. */
+/** A project's progress on a card: what's left, its chart, and the verdict under it (on track, how late, or no pace yet). */
 function BurnChart({ p, now }) {
   const [width, setWidth] = useState(0);
   const b = useMemo(() => burnOf(p, now), [p, now]);
   const verdict = verdictOf(b, now);
   return (
     <View style={styles.chart}>
+      <Left p={p} />
       <View style={styles.plot} onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}
         accessible accessibilityLabel={`${p.done} of ${p.total} done. ${verdict.text}.`}>
         {width > 0 && <Plot b={b} width={width} color={p.color ?? COLOR.fg} now={now} />}
@@ -341,7 +435,7 @@ function BurnChart({ p, now }) {
   );
 }
 
-/** What's left, as a big thin number: "8 left of 20"; when it's all done, how many. */
+/** What's left, as a number and its words: "8 left of 20"; when it's all done, how many. */
 function Left({ p }) {
   const left = leftOf(p);
   return (
@@ -355,7 +449,7 @@ function Left({ p }) {
 /**
  * One project as the phone's own page (src/server/mobile.ts mobileProject): its full name and area; what's left in a
  * big number; its chart (with `burn`, from the next web deploy: what's done solid, the forecast dashed, the target and
- * today in navy, and the verdict), else a Track; its facts (area, start, target, who does it, done); then its open
+ * today in white, and the verdict), else a Track; its facts (area, start, target, who does it, done); then its open
  * tasks in the roadmap's order, and the tasks about it kept in its area's to-dos. A task opens as the task screen; the
  * button at the top opens the project in the planner.
  */
@@ -380,10 +474,27 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
     ask({
       title: p.name,
       actions: [
-        { text: "Hide project", destructive: true, onPress: () => hide(p) },
+        { text: "Hide project", onPress: () => hide(p) },
+        { text: "Delete project", destructive: true, onPress: () => ask({
+          title: `Delete ${p.name}?`,
+          message: p.total ? "Its tasks stay, in its area. It can't be undone." : "It can't be undone.",
+          actions: [{ text: "Delete", destructive: true, onPress: () => remove(p) }],
+        }) },
         { text: "Open in the planner", onPress: () => web(p.href ?? url.slice(origin.length), p.name) },
       ],
     });
+  }
+
+  async function remove(p) {
+    try {
+      const { kept } = await api.deleteProject(p.id);
+      haptic.success();
+      note(kept ? `Deleted ${p.name}. Its ${kept === 1 ? "task stays" : `${kept} tasks stay`} in ${p.area?.name ?? "the area"}.` : `Deleted ${p.name}.`);
+      onClose?.();
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut?.();
+      else note(e.status === 404 || e.status === 405 ? "Deleting a project comes with the next PacedMind update." : `Couldn't delete it. ${e.message}`);
+    }
   }
 
   async function hide(p) {
@@ -425,33 +536,36 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
         const tasks = p ? open(p.tasks) : [];
         const related = p ? open(p.related) : [];
         return (
-          <ScrollView contentContainerStyle={styles.scroll} refreshControl={refreshControl}>
+          <Page title="Project" onBack={onClose} backLabel="Close the project" refreshControl={refreshControl}
+            right={p ? <RoundButton icon={ICON.more} label="More" size={46} onPress={() => menu(p)} /> : null}>
             {/* Its name in full, wrapping as long as it is, and its area under it. */}
-            <PageHead onBack={onClose} backLabel="Close the project"
-              right={p ? <RoundButton icon={ICON.more} label="More" onPress={() => menu(p)} /> : null}>
+            <View style={styles.head}>
               <Text accessibilityRole="header" style={TITLE}>{p?.name ?? title}</Text>
-              {p?.area ? <View style={styles.areaLine}>
-                <Dot color={p.area.color} />
-                <Text style={styles.areaName}>{p.area.name}</Text>
-              </View> : null}
+              {p?.area ? <Pressable accessibilityRole="button" accessibilityLabel={`Open ${p.area.name}`} hitSlop={6}
+                onPress={() => onOpen(areaPath(p.area.id), p.area.name)} style={({ pressed }) => [styles.areaLine, pressed && styles.pressed]}>
+                <AreaMark area={p.area} origin={origin} size={22} />
+                <Text style={styles.headMeta}>{p.area.name}</Text>
+              </Pressable> : null}
               {error && p ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
-            </PageHead>
+            </View>
             {gone ? <Empty title="This project isn't here anymore" text="It was deleted, or put aside in Settings → Hidden areas and projects."
               action="Back" onAction={onClose} /> : null}
             {!p && !gone && error ? <Empty title="Couldn't load the project" text={error} action="Try again" onAction={page.refresh} /> : null}
             {!p && !gone && !error ? <View style={styles.loading}><SkeletonRows rows={6} /></View> : null}
 
-            {p && p.total > 0 && <Left p={p} />}
             {p && p.total > 0 && (p.burn
               ? <BurnChart p={p} now={now} />
-              : <Track done={p.done} total={p.total} color={p.color ?? COLOR.fg} style={styles.track} />)}
+              : <View style={styles.chart}>
+                <Left p={p} />
+                <Track done={p.done} total={p.total} color={p.color ?? COLOR.fg} />
+              </View>)}
             {p && <Group>{facts(p)}</Group>}
 
             {p && tasks.length > 0 && <Group label="Open" count={tasks.length}>{rows(tasks)}</Group>}
             {p && !tasks.length ? <Empty title={p.total ? "Nothing open" : "No tasks yet"}
               text={p.total ? `Every task in ${p.name} is done.` : "Add them in the planner, or ask an agent to plan the project with you."} /> : null}
             {p && related.length > 0 && <Group label="Related" count={related.length}>{rows(related)}</Group>}
-          </ScrollView>
+          </Page>
         );
       }}
     </PageFrame>
@@ -459,37 +573,36 @@ export function ProjectScreen({ id, origin, api, url, title, onOpen, onOpenWeb, 
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
   stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
-  loading: { paddingVertical: 4 },
+  loading: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 4 },
   flex: { flex: 1 },
   danger: { color: COLOR.danger },
   dimText: { color: COLOR.mut },
-  meta: { color: COLOR.dim, fontSize: TYPE.meta, lineHeight: 18 },
-  // The area's dot in the column of its projects' dots, its name over theirs.
-  areaLabel: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: LABEL_GAP },
-  areaDotBox: { width: 22, alignItems: "center" },
+  meta: { color: COLOR.mut2, fontSize: TYPE.meta, lineHeight: 18 },
+  // An area's mark and name over its card of projects; the arrow at the line's end folds them away.
+  areaLabel: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 10, marginLeft: 4, marginRight: 6 },
+  areaName: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 },
+  areaText: { color: COLOR.strong, fontSize: 16, fontWeight: "600", flexShrink: 1 },
+  foldButton: { flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingLeft: 8 },
+  foldCount: { color: COLOR.mut2, fontSize: 13, fontVariant: ["tabular-nums"] },
   // Folded: the chevron points along the line; open, down at the projects.
-  fold: { width: 22, alignItems: "center" },
   foldOpen: { transform: [{ rotate: "90deg" }] },
-  shutGap: { height: 18 },
+  shutGap: { height: 14 },
   pressed: { opacity: 0.6 },
-  areaDot: { width: 7, height: 7, borderRadius: 4 },
-  // A project's row: its dot in the column where a row's start sits, its name, Track and counts beside it.
-  project: { flexDirection: "row", gap: 14 },
-  projectDot: { width: 22, height: 21, alignItems: "center", justifyContent: "center" },
-  projectName: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 21 },
-  projectTrack: { marginTop: 10 },
-  projectMeta: { flexDirection: "row", justifyContent: "space-between", gap: 12, marginTop: 6 },
-  areaLine: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 6 },
-  areaName: { ...SUBTITLE, marginTop: 0, flexShrink: 1 },
-  // What's left: a big thin number and its words on its baseline.
-  left: { flexDirection: "row", alignItems: "baseline", gap: 10, marginBottom: 16 },
-  leftValue: { color: COLOR.strong, fontSize: 64, lineHeight: 70, fontWeight: "200", letterSpacing: -2, fontVariant: ["tabular-nums"] },
-  leftUnit: { color: COLOR.mut, fontSize: 17, fontWeight: "300" },
-  track: { marginBottom: 28 },
-  chart: { ...SURFACE, paddingHorizontal: INSET, paddingTop: 16, paddingBottom: 18, marginBottom: 28 },
+  // A project's row: its name, what's done and when it lands, and how far along as a line in its colour.
+  projectName: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 21, fontWeight: "500" },
+  projectTrack: { marginTop: 8, marginBottom: 2 },
+  // A thing's own name at the top of its page, and the line under it.
+  head: { marginBottom: 22, marginHorizontal: 4 },
+  headMeta: { color: COLOR.mut2, fontSize: 15, flexShrink: 1 },
+  areaLine: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8, alignSelf: "flex-start" },
+  areaHead: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 22, marginHorizontal: 4 },
+  // What's left: a number and its words on its baseline, at the top of the progress card.
+  left: { flexDirection: "row", alignItems: "baseline", gap: 8, marginBottom: 14 },
+  leftValue: { color: COLOR.strong, fontSize: 30, lineHeight: 34, fontWeight: "600", letterSpacing: -0.6, fontVariant: ["tabular-nums"] },
+  leftUnit: { color: COLOR.mut2, fontSize: 15 },
+  chart: { ...SURFACE, paddingHorizontal: INSET, paddingTop: 16, paddingBottom: 18, marginBottom: 24 },
   plot: { height: PLOT_H },
-  verdict: { marginTop: 12, paddingTop: 14, gap: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: COLOR.line2 },
-  verdictText: { color: COLOR.fg, fontSize: 17, lineHeight: 23, fontWeight: "400" },
+  verdict: { marginTop: 12, paddingTop: 14, gap: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.09)" },
+  verdictText: { color: COLOR.fg, fontSize: 16, lineHeight: 22, fontWeight: "500" },
 });

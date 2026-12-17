@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View, useWindowDimensions } from "react-native";
-import { COLOR, EDGE, ICON, INSET, Icon, SURFACE, TAB_H, TYPE } from "./theme";
-import { Group, PageHead, Row } from "./ui";
+import { COLOR, EDGE, FRONT, HAIRLINE, HEAD_H, ICON, Icon, TAB_H, TYPE } from "./theme";
+import { Group, Row } from "./ui";
 import { useLock } from "./lock";
+import { VoiceKeyRow } from "./voice";
 
 /**
  * The planner's pages, as tiles. Up to two can be pinned to the tab bar. No Sessions (Execute is the agents' place,
@@ -18,16 +19,20 @@ export const PAGES = [
 ];
 export const MAX_PINS = 2;
 
-const GAP = 12;
+const GAP = 14;
 
-/** Every page as a tile, two to a row; Inbox counts what's in it. */
-export function More({ inbox, pins, onOpen, onHold }) {
+/**
+ * Every page as a tile, two to a row: its name over its icon, and Inbox counts what's in it. Under them, what this
+ * phone decides for itself: whether Home shows today in dots (`hero`, `onHero`), and the app lock. The tab's name
+ * floats at the top with the app's round buttons (App.jsx).
+ */
+export function More({ inbox, pins, onOpen, onHold, hero, onHero }) {
   const { width } = useWindowDimensions();
   const tile = (width - EDGE * 2 - GAP) / 2;
   const counts = { inbox };
+  const lock = useLock();
   return (
     <ScrollView contentContainerStyle={styles.scroll}>
-      <PageHead title="More" />
       <View style={styles.grid}>
         {PAGES.map((p) => {
           const pinned = pins.includes(p.id);
@@ -36,13 +41,13 @@ export function More({ inbox, pins, onOpen, onHold }) {
             <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={p.label}
               accessibilityHint={pinned ? "Pinned to the tab bar. Hold to unpin." : "Hold to pin it to the tab bar."}
               onPress={() => onOpen(p.path, p.label)} onLongPress={() => onHold(p)}
-              android_ripple={{ color: COLOR.sel }} style={({ pressed }) => [styles.tile, { width: tile }, pressed && styles.pressed]}>
-              <View style={styles.tileTop}>
-                <Icon d={p.icon} color={COLOR.fg2} />
+              android_ripple={{ color: "rgba(255,255,255,0.06)" }} style={({ pressed }) => [styles.tile, { width: tile }, pressed && styles.pressed]}>
+              <View style={styles.tileLine}>
+                <Text numberOfLines={1} style={styles.label}>{p.label}</Text>
                 {pinned && <Icon d={ICON.pin} size={15} color={COLOR.dim} />}
               </View>
-              <View style={styles.tileBottom}>
-                <Text numberOfLines={1} style={styles.label}>{p.label}</Text>
+              <View style={styles.tileLine}>
+                <Icon d={p.icon} color={COLOR.mut} />
                 {count > 0 && <Text style={styles.count}>{count}</Text>}
               </View>
             </Pressable>
@@ -50,8 +55,29 @@ export function More({ inbox, pins, onOpen, onHold }) {
         })}
       </View>
       <Text style={styles.hint}>Hold a tile to pin it to the tab bar.</Text>
-      <LockRow />
+      <Group style={styles.phone}>
+        <SwitchRow icon={ICON.grid} title="Today in dots" meta="Home shows the dot display instead of the date." on={hero === "dots"}
+          onPress={() => onHero(hero === "dots" ? "text" : "dots")} />
+        <VoiceKeyRow last={!lock.available && !lock.on} />
+        <LockRow />
+      </Group>
     </ScrollView>
+  );
+}
+
+/** A row that is a switch: the whole row takes the tap, the switch only shows the state. */
+function SwitchRow({ icon, title, meta, on, busy, onPress, last }) {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityLabel={title} accessibilityState={{ checked: on, busy: !!busy }}
+      onPress={onPress} android_ripple={{ color: COLOR.sel }} style={({ pressed }) => pressed && styles.rowPressed}>
+      <Row last={last} title={title} start={<Icon d={icon} color={COLOR.fg2} />}
+        end={<View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+          <Switch value={on} trackColor={{ false: COLOR.lineStrong, true: COLOR.mut2 }} thumbColor={on ? COLOR.ink : COLOR.mut}
+            ios_backgroundColor={COLOR.lineStrong} />
+        </View>}>
+        <Text style={styles.rowMeta}>{meta}</Text>
+      </Row>
+    </Pressable>
   );
 }
 
@@ -71,35 +97,20 @@ function LockRow() {
     setBusy(false);
   }
 
-  return (
-    <Group style={styles.lock}>
-      {/* The whole row is the switch: a Row inside it for the look, the press and its state here. */}
-      <Pressable accessibilityRole="switch" accessibilityLabel={way.label} accessibilityState={{ checked: on, busy }}
-        onPress={flip} android_ripple={{ color: COLOR.sel }} style={({ pressed }) => pressed && styles.pressed}>
-        <Row last title={way.label} start={<Icon d={ICON.lock} color={COLOR.fg2} />}
-          end={/* Shows the state only: the row takes the tap. */
-            <View pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-              <Switch value={on} trackColor={{ false: COLOR.lineStrong, true: COLOR.mut2 }} thumbColor={on ? COLOR.ink : COLOR.mut}
-                ios_backgroundColor={COLOR.lineStrong} />
-            </View>}>
-          <Text style={styles.lockMeta}>PacedMind asks for it when you open the app.</Text>
-        </Row>
-      </Pressable>
-    </Group>
-  );
+  return <SwitchRow last icon={ICON.lock} title={way.label} meta="PacedMind asks for it when you open the app." on={on} busy={busy} onPress={flip} />;
 }
 
 const styles = StyleSheet.create({
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
+  scroll: { paddingHorizontal: EDGE, paddingTop: HEAD_H + 12, paddingBottom: TAB_H + 40 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
-  // A tile is a surface as a Group is, its name in a row's type.
-  tile: { ...SURFACE, height: 116, padding: INSET, justifyContent: "space-between", overflow: "hidden" },
-  pressed: { backgroundColor: COLOR.sel },
-  tileTop: { flexDirection: "row", justifyContent: "space-between" },
-  tileBottom: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: 8 },
-  label: { color: COLOR.fg, fontSize: TYPE.row, flexShrink: 1 },
-  count: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
+  // A tile is the surface in front: its name over its icon.
+  tile: { height: 104, borderRadius: 28, backgroundColor: FRONT, borderWidth: 1, borderColor: HAIRLINE, paddingVertical: 16, paddingHorizontal: 18, justifyContent: "space-between", overflow: "hidden" },
+  pressed: { opacity: 0.75 },
+  rowPressed: { backgroundColor: COLOR.sel },
+  tileLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  label: { color: COLOR.strong, fontSize: 17, fontWeight: "500", flexShrink: 1 },
+  count: { color: COLOR.mut, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
   hint: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 12, marginLeft: 2 },
-  lock: { marginTop: 28 },
-  lockMeta: { color: COLOR.dim, fontSize: TYPE.meta, lineHeight: 18 },
+  phone: { marginTop: 28 },
+  rowMeta: { color: COLOR.dim, fontSize: TYPE.meta, lineHeight: 18 },
 });

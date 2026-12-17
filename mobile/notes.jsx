@@ -1,0 +1,567 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator, Animated, BackHandler, Easing, KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View,
+  useWindowDimensions,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SignedOut, cache, cached } from "./api";
+import { COLOR, COMPOSER_H, EDGE, HAIRLINE, HEAD_H, ICON, Icon, LABEL, SURFACE, Skeleton, TAB_H, animateLayout, haptic, useReducedMotion } from "./theme";
+import { Button, Choice, ChoiceText, Empty, Fact, Group, Page, RoundButton, Row, SCRIM } from "./ui";
+import { Markdown, plain, setCheck } from "./markdown";
+import { useSheet } from "./sheet";
+import { useLock } from "./lock";
+import { Dictate } from "./voice";
+import { THREAD_WORDS, hand, threadNow, voiceId, voiceThreads } from "./voice-agent";
+import { pairedComputer } from "./execute";
+
+const FILTERS = [["all", "All"], ["unsorted", "Not sorted"], ["voice", "Voice"]];
+const BODY_MAX = 20000;
+const SOURCE = { voice: "Voice note", agent: "By an agent" };
+
+/** What you were writing when its box closed: a new note's text (`new`) and each note's unsaved edit, until saved. */
+const drafts = new Map();
+/** Forgets them: another account signs in. */
+export const forgetDrafts = () => drafts.clear();
+
+/** A local "YYYY-MM-DDTHH:mm:ss" as a date. */
+function dateOf(stamp) {
+  const [y, m, d] = stamp.slice(0, 10).split("-").map(Number);
+  const [h = 0, min = 0] = stamp.slice(11, 16).split(":").map(Number);
+  return new Date(y, m - 1, d, h, min);
+}
+
+/** A note's day as a heading: Today, Yesterday, then "Monday 14 Dec" (with its year once it isn't this one). */
+function dayLabel(stamp, today) {
+  const day = dateOf(stamp);
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(day.getFullYear(), day.getMonth(), day.getDate())) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", ...(day.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }) });
+}
+
+const count = (n) => `${n} ${n === 1 ? "task" : "tasks"}`;
+
+/**
+ * Notes as a tab (GET /api/mobile/notes, src/server/notes.ts): what you wrote or said before it was a task, newest
+ * first, by day. Each note is a card with its first lines; **Make tasks** turns it into tasks (one for each open list
+ * item, else one from the whole note), which the card then lists. A tap opens the note. The bar at the foot writes
+ * a new one (`controls.write`, App.jsx). Opens on the phone's last copy; a PacedMind from before notes says so.
+ */
+export function NotesTab({ origin, api, onOpenNote, onOpenTask, onSignedOut, onChanged, controls: controlsRef, reload = 0 }) {
+  const [notes, setNotes] = useState(() => cached(origin, "notes")?.data ?? null);
+  const [error, setError] = useState(null);
+  const [missing, setMissing] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const [making, setMaking] = useState(null);
+  const [writing, setWriting] = useState(false);
+  const { note: say } = useSheet();
+
+  const keep = useCallback((update) => setNotes((current) => {
+    const next = update(current ?? []);
+    cache(origin, "notes", next);
+    return next;
+  }), [origin]);
+
+  const refresh = useCallback(() => api.notes().then((answer) => {
+    keep(() => answer.notes);
+    setError(null);
+    setMissing(false);
+  }, (e) => {
+    if (e instanceof SignedOut) onSignedOut?.();
+    else if (e.status === 404 || e.status === 405) setMissing(true);
+    else setError(e.message);
+  }), [api, keep, onSignedOut]);
+
+  useEffect(() => { refresh(); }, [refresh, reload]);
+  useEffect(() => {
+    controlsRef.current = { write: () => setWriting(true) };
+  }, [controlsRef]);
+
+  async function pull() {
+    setRefreshing(true);
+    await refresh();
+    setRefreshing(false);
+  }
+
+  async function make(note) {
+    if (making) return;
+    haptic.select();
+    setMaking(note.id);
+    try {
+      const answer = await api.noteTasks(note.id);
+      animateLayout();
+      keep((all) => all.map((n) => (n.id === answer.note.id ? answer.note : n)));
+      haptic.success();
+      onChanged?.();
+    } catch (e) {
+      if (e instanceof SignedOut) onSignedOut?.();
+      else {
+        haptic.warning();
+        say(e.message);
+      }
+    } finally {
+      setMaking(null);
+    }
+  }
+
+  async function add(text, voice) {
+    const answer = await api.addNote(text, voice);
+    animateLayout();
+    keep((all) => [answer.note, ...all.filter((n) => n.id !== answer.note.id)]);
+    setFilter((f) => (f === "voice" ? "all" : f));
+  }
+
+  const today = new Date();
+  const shown = (notes ?? []).filter((n) => (filter === "unsorted" ? !n.areaId && !n.projectId : filter === "voice" ? n.source === "voice" : true));
+  const days = [];
+  for (const n of shown) {
+    const label = dayLabel(n.createdAt, today);
+    if (days.at(-1)?.label === label) days.at(-1).notes.push(n);
+    else days.push({ label, notes: [n] });
+  }
+
+  return (
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl}
+          progressViewOffset={HEAD_H} />}>
+        {missing ? <Empty title="Notes come with the next PacedMind update" text="This PacedMind doesn't keep notes yet. Pull down to look again." />
+          : <>
+            <View style={styles.filters} accessibilityRole="radiogroup">
+              {FILTERS.map(([id, label]) => (
+                <Pressable key={id} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: filter === id }} hitSlop={4}
+                  onPress={() => {
+                    if (filter !== id) haptic.select();
+                    setFilter(id);
+                  }} style={({ pressed }) => [styles.filter, filter === id && styles.filterOn, pressed && styles.pressed]}>
+                  <Text style={[styles.filterText, filter === id && styles.filterTextOn]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
+            {!notes && !error && [0, 1, 2].map((i) => (
+              <View key={i} style={[styles.card, styles.loading]}>
+                <Skeleton width={`${92 - i * 9}%`} height={14} />
+                <Skeleton width={`${70 - i * 12}%`} height={14} />
+                <Skeleton width="30%" height={10} />
+              </View>
+            ))}
+            {days.map((day) => (
+              <View key={day.label} style={styles.day}>
+                <Text style={[LABEL, styles.dayLabel]}>{day.label}</Text>
+                {day.notes.map((n) => <NoteCard key={n.id} note={n} making={making === n.id} onOpen={() => onOpenNote(n)} onMake={() => make(n)} onOpenTask={onOpenTask} />)}
+              </View>
+            ))}
+            {notes && !shown.length && (filter === "all"
+              ? <Empty title="No notes yet" text="Write down a thought before it's a task. Your agents can read your notes and make tasks from them."
+                action="Write a note" onAction={() => setWriting(true)} />
+              : <Empty title={filter === "voice" ? "No voice notes" : "Every note is sorted"}
+                text={filter === "voice" ? "" : "Notes in no project or area show here."} />)}
+          </>}
+      </ScrollView>
+      {writing && <NoteBox draft="new" onClose={() => setWriting(false)} onSave={add} />}
+    </View>
+  );
+}
+
+/** A note as a card: its first lines, when it was made and how, and what became of it. */
+function NoteCard({ note, making, onOpen, onMake, onOpenTask }) {
+  const made = note.tasks.length;
+  const about = [note.createdAt.slice(11, 16), note.source === "agent" ? SOURCE.agent : null, made ? null : note.place].filter(Boolean).join(" · ");
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={note.title} accessibilityHint="Opens the note." onPress={onOpen}
+      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
+      <Text numberOfLines={7} style={styles.cardText}>{plain(note.body)}</Text>
+      <View style={styles.cardFoot}>
+        <View style={styles.cardAbout}>
+          {note.source === "voice" && <Icon d={ICON.mic} size={13} width={1.8} color={COLOR.dim} />}
+          <Text numberOfLines={1} style={styles.cardAboutText}>{about}</Text>
+        </View>
+        {made ? <Text numberOfLines={1} style={styles.cardMade}>{[count(made), note.place].filter(Boolean).join(" · ")}</Text>
+          : <Pressable accessibilityRole="button" accessibilityLabel="Make tasks from this note" accessibilityState={{ busy: making }} disabled={making} onPress={onMake}
+            hitSlop={8} style={({ pressed }) => [styles.make, pressed && styles.pressed]}>
+            {making && <ActivityIndicator size="small" color={COLOR.fg2} style={styles.makeBusy} />}
+            <Text style={styles.makeText}>{making ? "Making…" : "Make tasks"}</Text>
+          </Pressable>}
+      </View>
+      {made > 0 && <View style={styles.cardTasks}>
+        {note.tasks.slice(0, 4).map((t) => (
+          <Pressable key={t.id} accessibilityRole="button" accessibilityLabel={t.title} onPress={() => onOpenTask(t)}
+            style={({ pressed }) => [styles.cardTask, pressed && styles.pressed]}>
+            <View style={[styles.ring, t.done && styles.ringDone]} />
+            <Text numberOfLines={1} style={[styles.cardTaskText, t.done && styles.doneText]}>{t.title}</Text>
+          </Pressable>
+        ))}
+        {made > 4 && <Text style={styles.cardMore}>{`${made - 4} more`}</Text>}
+      </View>}
+    </Pressable>
+  );
+}
+
+/**
+ * One note as a page: when it was made, its text as Markdown (its check boxes tick), where it's sorted (a tap sorts it
+ * into a project or an area), the tasks made from it, and Make tasks. Its menu edits and deletes it. `note` is the
+ * list's copy, shown at once; the page then reads it fresh. `onChanged` tells the list that something changed.
+ */
+export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSignedOut, onChanged, active = true }) {
+  const [note, setNote] = useState(row);
+  // The agent's conversation about this note, when it has one (kept on this phone), and how far it is there.
+  const [thread, setThread] = useState(null);
+  const [threadState, setThreadState] = useState(null);
+  // The computer an agent would take it on (null: this phone isn't paired with one).
+  const [computer, setComputer] = useState(null);
+  useEffect(() => {
+    let live = true;
+    voiceThreads.of(row.id).then((link) => { if (live) setThread(link); });
+    pairedComputer().then((found) => { if (live) setComputer(found); });
+    return () => { live = false; };
+  }, [row.id]);
+  // Asked while the note is open and its agent is at work; once the agent is done, the note is read again for what
+  // it added.
+  useEffect(() => {
+    if (!thread || !active) return;
+    let live = true;
+    let timer = null;
+    let worked = false;
+    const look = async () => {
+      const now = await threadNow(thread);
+      if (!live) return;
+      setThreadState(now?.state ?? null);
+      if (now?.state === "working") {
+        worked = true;
+        timer = setTimeout(look, 4000);
+      } else if (worked && now?.state === "idle") {
+        api.note(row.id).then((answer) => { if (live) setNote(answer.note); }, () => {});
+      }
+    };
+    look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [thread, active, api, row.id]);
+  const [busy, setBusy] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [sorting, setSorting] = useState(false);
+  const [places, setPlaces] = useState(null);
+  const { ask, note: say } = useSheet();
+
+  const failed = useCallback((e) => {
+    if (e instanceof SignedOut) onSignedOut?.();
+    else {
+      haptic.warning();
+      say(e.message);
+    }
+  }, [onSignedOut, say]);
+
+  useEffect(() => {
+    let live = true;
+    api.note(row.id).then((answer) => { if (live) setNote(answer.note); }, (e) => {
+      if (!live) return;
+      if (e instanceof SignedOut) onSignedOut?.();
+      else if (e.status === 404 && /note/i.test(e.message)) {
+        say("That note isn't there any more.");
+        onChanged?.();
+        onClose();
+      }
+      // Offline, or a server that can't be reached: the list's copy stays.
+    });
+    return () => { live = false; };
+    // Read once when it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, row.id]);
+
+  useEffect(() => {
+    if (!active || editing) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      onClose();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [active, editing, onClose]);
+
+  /** Runs a change the server answers with the note. */
+  async function change(what, run) {
+    setBusy(what);
+    try {
+      const answer = await run();
+      animateLayout();
+      setNote(answer.note);
+      onChanged?.();
+      return true;
+    } catch (e) {
+      failed(e);
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function check(line, checked) {
+    const before = note.body;
+    const body = setCheck(before, line, checked);
+    if (body === before) return;
+    haptic.select();
+    setNote((n) => ({ ...n, body }));
+    try {
+      const answer = await api.updateNote(note.id, { body });
+      setNote(answer.note);
+      onChanged?.();
+    } catch (e) {
+      setNote((n) => ({ ...n, body: before }));
+      failed(e);
+    }
+  }
+
+  function sort() {
+    haptic.select();
+    animateLayout();
+    setSorting((s) => !s);
+    if (!places) api.newTaskOptions().then(setPlaces, failed);
+  }
+
+  const place = (next) => {
+    if (next.projectId === note.projectId && next.areaId === note.areaId) return;
+    haptic.select();
+    change("place", () => api.updateNote(note.id, next));
+  };
+
+  /** Hands the note to an agent on the paired computer, as a voice note's is. */
+  async function toAgent() {
+    setBusy("agent");
+    try {
+      const started = await hand(computer, { id: voiceId(), text: note.body, note: note.id });
+      const link = { ...started, note: note.id, origin: computer.origin, computer: computer.name, at: Date.now() };
+      await voiceThreads.add(link);
+      haptic.success();
+      animateLayout();
+      setThread(link);
+    } catch (e) {
+      failed(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function menu() {
+    haptic.select();
+    ask({
+      title: note.title,
+      actions: [
+        { text: "Edit", primary: true, onPress: () => setEditing(true) },
+        ...(computer && busy !== "agent" ? [{ text: `Hand to an agent on ${computer.name}`, onPress: toAgent }] : []),
+        { text: "Delete", destructive: true, onPress: () => ask({
+          title: "Delete this note?",
+          message: note.tasks.length ? "The tasks made from it stay." : "It can't be undone.",
+          actions: [{ text: "Delete", destructive: true, onPress: async () => {
+            try {
+              await api.deleteNote(note.id);
+              drafts.delete(note.id);
+              onChanged?.();
+              onClose();
+            } catch (e) {
+              failed(e);
+            }
+          } }],
+        }) },
+      ],
+    });
+  }
+
+  const day = dateOf(note.createdAt);
+  const made = [
+    day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }),
+    note.createdAt.slice(11, 16), SOURCE[note.source], note.updatedAt !== note.createdAt ? "edited" : null,
+  ].filter(Boolean).join(" · ");
+  const loose = places ? places.projects : [];
+
+  return (
+    <Page title="Note" onBack={onClose} bottom={60} right={<RoundButton icon={ICON.more} label="Edit or delete" size={46} onPress={menu} />}
+      foot={editing && <NoteBox draft={note.id} initial={note.body} edit onClose={() => setEditing(false)}
+        onSave={async (body) => {
+          const answer = await api.updateNote(note.id, { body });
+          setNote(answer.note);
+          onChanged?.();
+        }} />}>
+        <View style={styles.madeLine}>
+          {note.source === "voice" && <Icon d={ICON.mic} size={14} width={1.8} color={COLOR.dim} />}
+          <Text style={styles.madeText}>{made}</Text>
+        </View>
+        <Markdown text={note.body} onCheck={check} />
+
+        <Group style={styles.facts}>
+          {(thread || busy === "agent") && <Fact icon={ICON.spark} label="Agent"
+            value={busy === "agent" ? `Handing it to ${computer?.name}…` : `${thread.computer} · ${THREAD_WORDS[threadState] ?? "Open the conversation"}`}
+            onPress={thread && busy !== "agent" ? () => onThread?.(thread) : undefined} />}
+          <Fact icon={ICON.box} label="Where" value={note.place ?? "Not sorted"} dot={note.color} onPress={sort} last />
+          {sorting && (places
+            ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.places} contentContainerStyle={styles.placesInside} keyboardShouldPersistTaps="handled">
+              <Choice on={!note.projectId && !note.areaId} off={busy === "place"} onPress={() => place({ projectId: null, areaId: null })} label="Not sorted" />
+              {places.areas.map((a) => [
+                <Place key={a.id} name={a.name} color={a.color} off={busy === "place"} on={note.areaId === a.id && !note.projectId}
+                  onPress={() => place({ projectId: null, areaId: a.id })} />,
+                ...a.projects.map((p) => <Place key={p.id} name={p.name} color={p.color} off={busy === "place"} on={note.projectId === p.id}
+                  onPress={() => place({ projectId: p.id, areaId: a.id })} />),
+              ])}
+              {loose.map((p) => <Place key={p.id} name={p.name} color={p.color} off={busy === "place"} on={note.projectId === p.id}
+                onPress={() => place({ projectId: p.id, areaId: null })} />)}
+            </ScrollView>
+            : <Text style={styles.wait}>Loading your areas and projects…</Text>)}
+        </Group>
+
+        {note.tasks.length > 0 && <Group label="Tasks from this note" count={note.tasks.length} style={styles.tasks}>
+          {note.tasks.map((t, i) => (
+            <Row key={t.id} label={t.title} title={t.title} meta={t.key} muted={t.done} last={i === note.tasks.length - 1} chevron
+              start={<View style={[styles.ring, styles.ringRow, t.done && styles.ringDone]} />} onPress={() => onOpenTask(t)} />
+          ))}
+        </Group>}
+        <Button label={note.tasks.length ? "Make tasks from what's new" : "Make tasks"} icon={ICON.plus} busy={busy === "tasks"} style={styles.makeWide}
+          onPress={() => {
+            haptic.select();
+            change("tasks", () => api.noteTasks(note.id)).then((ok) => { if (ok) haptic.success(); });
+          }} />
+        <Text style={styles.hint}>One task for each list item that isn’t checked off. A note without a list becomes one task. They go where the note is sorted.</Text>
+    </Page>
+  );
+}
+
+/** A place to sort a note into: an area or a project, its colour as a dot. */
+function Place({ name, color, on, off, onPress }) {
+  return (
+    <Choice on={on} off={off} onPress={onPress} label={name}>
+      <View style={[styles.dot, { backgroundColor: color ?? COLOR.mut }]} />
+      <ChoiceText on={on}>{name}</ChoiceText>
+    </Choice>
+  );
+}
+
+/**
+ * The box a note is written in, over the keyboard: a new one, or (`edit`) one you change, starting from `initial`.
+ * `onSave(text)` saves it; what it throws shows under the text. Closed without saving, the text waits as a draft
+ * (`draft`: "new" or the note's id) and is there when the box opens again.
+ */
+function NoteBox({ draft, initial = "", edit, onClose, onSave }) {
+  const { locked } = useLock();
+  const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const [text, setText] = useState(() => drafts.get(draft) ?? initial);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(null);
+  // The microphone has the bar while it records; a note with something said in it is a voice note.
+  const [dictating, setDictating] = useState(false);
+  const [voiced, setVoiced] = useState(false);
+  const [rise] = useState(() => new Animated.Value(reduced ? 1 : 0));
+
+  useEffect(() => {
+    if (!reduced) Animated.timing(rise, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [rise, reduced]);
+
+  function close() {
+    if (text.trim() && text !== initial) drafts.set(draft, text);
+    else drafts.delete(draft);
+    onClose();
+  }
+
+  async function submit() {
+    const value = text.trim();
+    if (!value || busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onSave(value, voiced);
+      drafts.delete(draft);
+      haptic.success();
+      onClose();
+    } catch (e) {
+      haptic.warning();
+      setProblem(e instanceof SignedOut ? "Sign in again first." : e.message);
+      setBusy(false);
+    }
+  }
+
+  const ready = !!text.trim() && !(edit && text.trim() === initial.trim());
+  return (
+    <Modal visible={!locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
+      <KeyboardAvoidingView behavior="padding" style={styles.modal}>
+        <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Close, keeping what you wrote as a draft" onPress={close} />
+        <Animated.View accessibilityViewIsModal style={[styles.box, { marginBottom: insets.bottom + 10,
+          transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [36, 0] }) }] }]}>
+          <TextInput value={text} onChangeText={(v) => { setText(v); setProblem(null); }} autoFocus multiline maxLength={BODY_MAX}
+            placeholder="Write a note…" placeholderTextColor={COLOR.dim} accessibilityLabel={edit ? "The note's text" : "New note"}
+            style={[styles.input, { maxHeight: height * (edit ? 0.5 : 0.36) }]} />
+          {problem && <Text style={styles.problem} accessibilityLiveRegion="polite">{problem}</Text>}
+          <View style={styles.bar}>
+            <Dictate onActive={setDictating} onProblem={setProblem} onText={(said) => {
+              setText((now) => (now.trim() ? `${now.replace(/\s+$/, "")} ${said}` : said).slice(0, BODY_MAX));
+              setVoiced(true);
+              setProblem(null);
+            }} />
+            {!dictating && <>
+              <View style={styles.barHint} />
+              <Pressable accessibilityRole="button" accessibilityLabel={edit ? "Save the note" : "Keep the note"} accessibilityState={{ disabled: !ready, busy }}
+                disabled={!ready || busy} onPress={submit} hitSlop={6} style={({ pressed }) => [styles.send, !ready && styles.sendOff, pressed && styles.pressed]}>
+                {busy ? <ActivityIndicator color={COLOR.onLight} /> : <Icon d={edit ? ICON.check : ICON.up} size={20} width={2.4} color={COLOR.onLight} />}
+              </Pressable>
+            </>}
+          </View>
+        </Animated.View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: COLOR.bg },
+  // Under the menu's button and the tab's name floating at the top, and over the bar and the tabs at the foot.
+  scroll: { paddingHorizontal: EDGE, paddingTop: HEAD_H + 8, paddingBottom: TAB_H + COMPOSER_H + 56 },
+  filters: { flexDirection: "row", gap: 6, marginLeft: -4 },
+  filter: { height: 36, borderRadius: 18, paddingHorizontal: 15, justifyContent: "center" },
+  filterOn: { backgroundColor: "rgba(255,255,255,0.13)" },
+  filterText: { color: COLOR.mut, fontSize: 14.5, fontWeight: "500" },
+  filterTextOn: { color: COLOR.ink },
+  pressed: { opacity: 0.6 },
+  stale: { color: COLOR.dim, fontSize: 13, marginTop: 12 },
+  day: { marginTop: 24 },
+  dayLabel: { marginBottom: 2 },
+  card: { ...SURFACE, paddingHorizontal: 17, paddingTop: 15, paddingBottom: 11, marginTop: 10 },
+  cardPressed: { backgroundColor: "#232325" },
+  loading: { gap: 10, paddingBottom: 18, marginTop: 14 },
+  cardText: { color: COLOR.fg, fontSize: 15.5, lineHeight: 22 },
+  cardFoot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32, marginTop: 9 },
+  cardAbout: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
+  cardAboutText: { color: COLOR.dim, fontSize: 13, flexShrink: 1 },
+  cardMade: { color: COLOR.mut, fontSize: 13, flexShrink: 1 },
+  make: { height: 30, borderRadius: 15, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", backgroundColor: "rgba(255,255,255,0.08)" },
+  makeBusy: { marginRight: 7, transform: [{ scale: 0.7 }] },
+  makeText: { color: COLOR.fg2, fontSize: 13, fontWeight: "500" },
+  cardTasks: { marginTop: 8, paddingTop: 4, borderTopWidth: 1, borderTopColor: HAIRLINE },
+  cardTask: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 7 },
+  cardTaskText: { color: COLOR.fg2, fontSize: 14.5, flex: 1 },
+  cardMore: { color: COLOR.dim, fontSize: 13, paddingVertical: 5, marginLeft: 24 },
+  doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
+  ring: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, borderColor: COLOR.mut2 },
+  ringRow: { width: 20, height: 20, borderRadius: 10 },
+  ringDone: { backgroundColor: COLOR.mut2 },
+  // A note's page.
+  madeLine: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 16 },
+  madeText: { color: COLOR.dim, fontSize: 13.5 },
+  facts: { marginTop: 30 },
+  places: { marginHorizontal: -EDGE, marginTop: 4, flexGrow: 0 },
+  placesInside: { flexDirection: "row", gap: 8, paddingHorizontal: EDGE, paddingBottom: 6 },
+  wait: { color: COLOR.dim, fontSize: 14, paddingVertical: 10 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  tasks: { marginTop: 26 },
+  makeWide: { marginTop: 26 },
+  hint: { color: COLOR.dim, fontSize: 13, lineHeight: 19, marginTop: 12 },
+  // The box over the keyboard, as the new task's.
+  modal: { flex: 1, justifyContent: "flex-end", backgroundColor: SCRIM },
+  box: { marginHorizontal: 12, borderRadius: 26, backgroundColor: "#2a2a2c", borderWidth: 1, borderColor: HAIRLINE, paddingTop: 12, paddingBottom: 10, paddingHorizontal: 18 },
+  input: { color: COLOR.strong, fontSize: 17, lineHeight: 25, minHeight: 100, paddingVertical: 6, paddingHorizontal: 0, textAlignVertical: "top" },
+  problem: { color: COLOR.danger, fontSize: 14, lineHeight: 20, marginTop: 10 },
+  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 12, marginRight: -6 },
+  barHint: { flex: 1 },
+  send: { width: 38, height: 38, borderRadius: 19, backgroundColor: COLOR.strong, alignItems: "center", justifyContent: "center" },
+  sendOff: { opacity: 0.3 },
+});

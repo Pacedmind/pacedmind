@@ -16,6 +16,18 @@ const EXECUTE_KEY = "pacedmind.execute.origin";
 const NAME_KEY = "pacedmind.execute.name";
 /** That computer's id in the account, to ask it again when it forgot this phone (paired with a code: none). */
 const ID_KEY = "pacedmind.execute.computer";
+/** The computer this phone is paired with for Agents ({ origin, name }), or null: where a voice note's agent runs. */
+export async function pairedComputer() {
+  const [saved, name] = await Promise.all([
+    SecureStore.getItemAsync(EXECUTE_KEY).catch(() => null), SecureStore.getItemAsync(NAME_KEY).catch(() => null),
+  ]);
+  const origin = saved ? executeOrigin(saved) : null;
+  return origin ? { origin, name: name || new URL(origin).hostname } : null;
+}
+
+/** A conversation's ids as T3 makes them, before one goes into an address. */
+const THREAD_PART = /^[A-Za-z0-9_-]{1,100}$/;
+
 /** How long T3's pairing page may take with a one-time code before the code counts as spent. */
 const PAIR_PAGE_MS = 5000;
 /** Its page itself, should the watcher below say nothing. */
@@ -161,7 +173,18 @@ export function ExecuteView({ controls, api, origin, onSignedOut, active }) {
         view.current?.goBack();
         return true;
       },
-      ...(paired ? { reload, switchComputer, forget, host: name ?? new URL(paired).hostname } : {}),
+      ...(paired ? {
+        reload, switchComputer, forget, host: name ?? new URL(paired).hostname,
+        // One conversation on the paired computer (a voice note's), when it's still the computer it was started on.
+        openThread: (at, environmentId, threadId) => {
+          if (at !== paired || !THREAD_PART.test(environmentId) || !THREAD_PART.test(threadId)) return false;
+          setFailed(false);
+          setChoosing(false);
+          setStart(`${paired}/${environmentId}/${threadId}`);
+          setNavigation((value) => value + 1);
+          return true;
+        },
+      } : {}),
     };
   });
 

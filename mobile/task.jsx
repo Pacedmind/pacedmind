@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { AGENT, COLOR, EDGE, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
-import { DotButton, Fact, Group, LifeLine, Row, RoundButton, Track } from "./ui";
+import { AGENT, COLOR, HEAD_H, ICON, INSET, Icon, TITLE, TYPE, animateLayout, haptic } from "./theme";
+import { ActionButton, Fact, Group, LifeLine, Page, Row, RoundButton, Track } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 import { useSheet } from "./sheet";
 import { useExecute } from "./handoff";
@@ -249,27 +249,24 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
   const stepsDone = subtasks.filter((s) => s.done).length;
 
   return (
-    <View style={styles.screen}>
-      <View style={styles.bar}>
-        <RoundButton icon={ICON.back} label="Back" onPress={onClose} />
-        <Text numberOfLines={1} style={styles.key}>{shown.key}</Text>
-        <RoundButton icon={ICON.external} label="Open in the planner" onPress={() => onOpenWeb(shown.href, shown.key)} />
-      </View>
-      <ScrollView contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        {/* Where it belongs, its whole title (never cut), and what matters about it now. */}
-        {shown.project ? <View style={styles.where}>
-          <View style={[styles.dot, { backgroundColor: shown.color ?? COLOR.faint }]} />
-          <Text numberOfLines={1} style={styles.whereText}>{shown.project}</Text>
-        </View> : null}
-        <Text accessibilityRole="header" style={[styles.title, shown.done && styles.doneText]}>{shown.title}</Text>
-        <Text style={[styles.status, overdue && styles.danger]}>{status}</Text>
-
-        {/* What Home's cards do, with Home's buttons: Execute, the one main action, in navy. */}
-        <View style={styles.actions}>
-          <DotButton icon={ICON.later} caption="Tomorrow" fill={COLOR.mut} disabled={shown.done || !!staged} onPress={tomorrow} />
-          <DotButton icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} primary disabled={shown.done || !!staged} onPress={send} />
-          <DotButton icon={ICON.check} caption={shown.done && staged !== "done" ? "Reopen" : "Done"} fill={COLOR.strong} disabled={!!staged} onPress={toggle} />
+    <Page title={shown.key} onBack={onClose} bottom={48}
+      right={<RoundButton icon={ICON.external} label="Open in the planner" size={46} onPress={() => onOpenWeb(shown.href, shown.key)} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl}
+        progressViewOffset={HEAD_H - 20} />}>
+        {/* Its whole title (never cut), where it belongs and what matters about it now, and what Home's cards do. */}
+        <View style={styles.head}>
+          <Text accessibilityRole="header" style={[TITLE, shown.done && styles.doneText]}>{shown.title}</Text>
+          <View style={styles.where}>
+            {shown.project ? <View style={[styles.dot, { backgroundColor: shown.color ?? COLOR.faint }]} /> : null}
+            <Text numberOfLines={2} style={styles.status}>
+              {shown.project ? `${shown.project} · ` : ""}<Text style={overdue ? styles.danger : null}>{status}</Text>
+            </Text>
+          </View>
+          <View style={styles.actions}>
+            <ActionButton size={50} icon={ICON.later} caption="Tomorrow" disabled={shown.done || !!staged} onPress={tomorrow} />
+            <ActionButton size={50} icon={ICON.play} caption={agentAtIt ? "At work" : "Execute"} main disabled={shown.done || !!staged} onPress={send} />
+            <ActionButton size={50} icon={ICON.check} caption={shown.done && staged !== "done" ? "Reopen" : "Done"} disabled={!!staged} onPress={toggle} />
+          </View>
         </View>
 
         {limited && <Group>
@@ -320,23 +317,17 @@ export function TaskScreen({ task: row, origin, api, onClose, onOpenWeb, onSigne
           ))}
           {forAgent.needs.length > 0 && <Fact icon={ICON.computer} label="Needs" value={forAgent.needs.join(", ")} last />}
         </Group>}
-      </ScrollView>
-    </View>
+    </Page>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLOR.bg },
-  bar: { height: 60, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: EDGE },
-  key: { flex: 1, textAlign: "center", color: COLOR.dim, fontSize: TYPE.meta, fontWeight: "500", fontVariant: ["tabular-nums"] },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 10, paddingBottom: 48 },
-  where: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10 },
-  whereText: { color: COLOR.mut2, fontSize: 14, flexShrink: 1 },
-  title: { ...TITLE, fontSize: 28, lineHeight: 34, letterSpacing: -0.6 },
-  status: { color: COLOR.dim, fontSize: 14.5, marginTop: 8 },
+  head: { marginHorizontal: 4, marginBottom: 26 },
+  where: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+  status: { color: COLOR.mut2, fontSize: 15, lineHeight: 20, flexShrink: 1 },
   danger: { color: COLOR.danger },
   doneText: { color: COLOR.dim, textDecorationLine: "line-through" },
-  actions: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26, marginBottom: 30 },
+  actions: { flexDirection: "row", justifyContent: "center", alignItems: "flex-start", gap: 36, marginTop: 24 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   trackLine: { paddingHorizontal: INSET, paddingTop: 16, paddingBottom: 4 },
   circle: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5, borderColor: COLOR.faint, alignItems: "center", justifyContent: "center" },

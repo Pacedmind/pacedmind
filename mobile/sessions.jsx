@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SignedOut, cache, cached } from "./api";
-import { AGENT, AGENT_COLOR, COLOR, EDGE, FadeIn, INSET, SURFACE, SkeletonRows, TAB_H, TYPE, haptic } from "./theme";
-import { Button, Empty, Group, PageHead, Row } from "./ui";
+import { AGENT, AGENT_COLOR, COLOR, FadeIn, HEAD_H, INSET, SURFACE, SkeletonRows, TAB_H, TYPE, haptic } from "./theme";
+import { Button, Empty, Group, Page, Row, Stats } from "./ui";
 import { useSheet } from "./sheet";
 import { WebPage } from "./web";
 
@@ -104,7 +104,8 @@ export function usePull(refresh) {
     await refresh();
     setRefreshing(false);
   }, [refresh]);
-  return <RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />;
+  return <RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl}
+    progressViewOffset={HEAD_H - 20} />;
 }
 
 /** The time now, again every `every` ms (a minute unless said) while `on`, for "how long" and "when". */
@@ -153,23 +154,6 @@ const agentName = (s) => AGENT[s.agent] ?? s.agent;
 /** A colour dot at a row's start: the project's, an agent's. */
 export const Dot = ({ color }) => <View style={[styles.dot, { backgroundColor: color ?? COLOR.faint }]} />;
 
-/**
- * A page's numbers under its title, big and thin, each with what it counts under it: "12 projects", "2 waiting for
- * you". `tone` "accent" (navy: what waits for you) or "danger" (late) colours a number.
- */
-export function Stats({ items }) {
-  return (
-    <View style={styles.stats}>
-      {items.filter(Boolean).map((s) => (
-        <View key={s.label} style={styles.stat} accessible accessibilityLabel={`${s.value} ${s.label}`}>
-          <Text style={[styles.statValue, s.tone === "accent" && styles.accent, s.tone === "danger" && styles.danger]}>{s.value}</Text>
-          <Text style={styles.statLabel}>{s.label}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
 /** A session's line for the hold sheet: its project and agent, and how its report says it went. */
 function line(s) {
   const r = s.report;
@@ -207,7 +191,7 @@ function RunLine({ from, oldest, color, on }) {
 
 /**
  * A session as a row, the same in every group: its colour dot, its task's title, its project and agent. At work
- * (`kind` "running"): the agent's colour, what it waits for you about (navy) or said last, a solid line for the time
+ * (`kind` "running"): the agent's colour, what it waits for you about (white) or said last, a solid line for the time
  * it has run and a stopwatch. Ended ("waiting" for your review, or "earlier"): its report's first line, how it went,
  * how long it ran and, at its end, when it ended.
  */
@@ -245,7 +229,7 @@ function SessionRow({ s, kind, now, oldest, on, last, onPress, onLongPress }) {
 /**
  * Sessions as the phone's own screen (src/server/mobile.ts mobileSessions): how many wait for you and how many are at
  * work, in big numbers; then the ones finished and waiting for your review, with their report's first line and how
- * they went; the agents at work, each in its own colour, with what it waits for you about (navy) or said last, the
+ * they went; the agents at work, each in its own colour, with what it waits for you about (white) or said last, the
  * time it has run as a solid line and a stopwatch; and the last that ended, with how they went. A row opens its task;
  * holding it also offers the session's page in the planner, with the report in full.
  */
@@ -288,15 +272,12 @@ export function SessionsScreen({ origin, api, url, title = "Sessions", onOpen, o
             onPress={() => open(s)} onLongPress={() => hold(s)} />
         ));
         return (
-          <ScrollView contentContainerStyle={styles.scroll} refreshControl={refreshControl}>
-            {/* Opened from More: the way back over the title; as a tab, the title alone. */}
-            <PageHead title={title} subtitle={data && !busy ? "Nothing waits for you" : null} onBack={onClose}>
-              {data && busy ? <Stats items={[
-                { value: waiting.length, label: "waiting for you", tone: waiting.length ? "accent" : null },
-                { value: running.length, label: "at work" },
-              ]} /> : null}
-              {error && data ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
-            </PageHead>
+          <Page title={title} onBack={onClose} refreshControl={refreshControl}>
+            {error && data ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
+            {data && busy ? <Stats items={[
+              { value: waiting.length, label: "waiting for you" },
+              { value: running.length, label: "at work" },
+            ]} /> : null}
             {!data && error ? <Empty title="Couldn't load your sessions" text={error} action="Try again" onAction={page.refresh} /> : null}
             {!data && !error ? <View style={styles.loading}><SkeletonRows rows={6} /></View> : null}
 
@@ -306,7 +287,7 @@ export function SessionsScreen({ origin, api, url, title = "Sessions", onOpen, o
 
             {data && !waiting.length && !running.length && !earlier.length
               ? <Empty title="No sessions yet" text="Execute a task on one of your computers, and its session shows here." /> : null}
-          </ScrollView>
+          </Page>
         );
       }}
     </PageFrame>
@@ -318,22 +299,14 @@ const styles = StyleSheet.create({
   // The planner's page as a tab stops above the tab bar, as App's web tabs do.
   aboveTabs: { paddingBottom: TAB_H },
   wait: { flex: 1, alignItems: "center", justifyContent: "center", gap: 18, paddingBottom: TAB_H },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
-  stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
+  stale: { color: COLOR.dim, fontSize: TYPE.meta, textAlign: "center", marginBottom: 14 },
   loading: { ...SURFACE, paddingHorizontal: INSET, paddingVertical: 4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  accent: { color: COLOR.accent },
-  danger: { color: COLOR.danger },
-  stats: { flexDirection: "row", flexWrap: "wrap", columnGap: 30, rowGap: 12, marginTop: 16 },
-  stat: { gap: 2 },
-  // Big thin numbers, as the page's title is light.
-  statValue: { color: COLOR.strong, fontSize: 34, lineHeight: 38, fontWeight: "200", letterSpacing: -0.8, fontVariant: ["tabular-nums"] },
-  statLabel: { color: COLOR.dim, fontSize: TYPE.meta, fontWeight: "500" },
   summary: { color: COLOR.mut, fontSize: 14, lineHeight: 19 },
   latest: { color: COLOR.dim, fontSize: TYPE.meta },
   outcome: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 1 },
   outcomeWord: { color: COLOR.fg2, fontWeight: "500" },
-  // What an agent at work waits for you about: navy, the planner's colour for what needs you now.
+  // What an agent at work waits for you about: white, the planner's colour for what needs you now.
   waits: { color: COLOR.accent, fontSize: TYPE.meta, fontWeight: "500" },
   elapsed: { color: COLOR.mut2, fontSize: 14, fontVariant: ["tabular-nums"] },
   runLine: { height: 2, marginTop: 7, flexDirection: "row" },

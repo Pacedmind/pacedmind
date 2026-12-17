@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { COLOR, ICON, INSET, Icon, SNAP, SURFACE, SWIPE_FAR, TYPE, haptic, useReducedMotion } from "./theme";
-import { DotButton } from "./ui";
+import { AGENT, AgentIcon, COLOR, ICON, Icon, SNAP, SWIPE_FAR, haptic, useReducedMotion } from "./theme";
+import { ActionButton } from "./ui";
 import { shortDate, timeOf } from "./tasks";
 
 /** How far a card goes before letting go of it acts (theme's SWIPE_FAR), and how fast a flick may be instead. */
@@ -9,17 +9,6 @@ const FAR = SWIPE_FAR;
 const FLICK = 0.75;
 /** How far up the card stays while the Execute sheet is open. */
 const LIFT = 64;
-const CARD_H = 200;
-/** Where the cards behind the top one sit, by depth: a little higher (their edge over it), narrower, darker. */
-const DEPTH = [0, 1, 2, 3];
-const LOWER = [0, -10, -19, -26];
-const SMALLER = [1, 0.95, 0.9, 0.86];
-/** Room above the top card for the edges of the ones behind it. */
-const PEEK = 22;
-/** Cards behind stay opaque (nothing shows through the one in front) and darken instead; the fourth fades out. */
-const SHOWN = [1, 1, 1, 0];
-const DARKER = [0, 0.4, 0.65, 0.8];
-
 /** Where a drag would send the card if let go now, by distance alone (`right`, `left`, `up`), or null. */
 function zoneOf(g) {
   const up = -g.dy > Math.abs(g.dx);
@@ -27,31 +16,23 @@ function zoneOf(g) {
   return g.dx > FAR ? "right" : g.dx < -FAR ? "left" : null;
 }
 
-/** The line above a card's title: why it's on today's list. */
+const PRIORITY = { 1: "Urgent", 2: "High priority" };
+
+/** The line at a card's foot: why it's on today's list (`late`, in muted red, when it's overdue), and that it's pressing. */
 function why(task) {
   const time = timeOf(task.due);
-  if (task.overdue) return { text: `Overdue · due ${shortDate(task.due)}`, danger: true };
-  if (task.dueToday) return { text: time ? `Due today at ${time}` : "Due today" };
-  return { text: task.plannedTime ? `Today at ${task.plannedTime}` : "Planned for today" };
+  const reason = task.overdue ? `due ${shortDate(task.due)}`
+    : task.dueToday ? (time ? `Due today at ${time}` : "Due today")
+      : task.plannedTime ? `Today at ${task.plannedTime}` : "Planned for today";
+  return { late: task.overdue ? "Overdue" : null, text: [reason, PRIORITY[task.priority]].filter(Boolean).join(" · ") };
 }
 
-/**
- * Today's open tasks as a stack of cards, one at a time: swipe right when it's done, left to put it off to tomorrow,
- * up to hand it to its agent on your computer. The buttons under the stack do the same; a tap opens the task, a hold
- * offers all of it. Where the top card is goes into `drag` ({ x, y } shared values: the buttons under it fill as it
- * goes their way, and Home's display answers too), and `onSlide` says a drag began. The deck only animates: `onDone`, `onTomorrow` and `onRun` change Home's copy at once (and put it
- * back when the server refuses), so a card that comes back simply shows again.
- */
-export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onOpen, onHold, onDrag, onSlide, drag }) {
+/** The focused task keeps Home's three swipes and feeds their progress to the buttons and dot display. */
+export function FocusTask({ top, onDone, onTomorrow, onChoose, onRun, onOpen, onHold, onDrag, onSlide, drag }) {
   const { width, height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [pan] = useState(() => new Animated.ValueXY());
-  const [shift] = useState(() => new Animated.Value(0));
   const [leaving, setLeaving] = useState(null);
-  // Counts the cards gone, so the next one moves up once the one that left is out of the picture.
-  const [gone, setGone] = useState(0);
-  const cards = tasks;
-  const top = cards[0];
   const now = useRef({ top, busy: false });
   const flingRef = useRef(null);
   // What the gesture's callbacks read, kept current after each render (before paint, so a touch never sees an old one).
@@ -77,15 +58,9 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
     };
   }, [pan, drag]);
 
-  // After a card left: the one now in front takes its place from where it sat behind, and the drag starts over. Before
-  // the frame is drawn, so the card that left never shows back in the middle.
   useLayoutEffect(() => {
-    if (!gone) return;
-    pan.setValue({ x: 0, y: 0 });
-    shift.setValue(1);
-    // The next card simply moves up into place: quick, no bounce.
-    Animated.timing(shift, { toValue: 0, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
-  }, [gone, pan, shift]);
+    if (leaving === null) pan.setValue({ x: 0, y: 0 });
+  }, [leaving, pan, top.id]);
 
   /**
    * Sends the top card away (`right` done, `left` tomorrow, `up` executed), then acts: Home takes it off its copy at
@@ -116,7 +91,7 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
     const to = direction === "up" ? { x: 0, y: -height } : { x: (direction === "right" ? 1 : -1) * width * 1.3, y: 0 };
     const finish = () => {
       setLeaving(null);
-      setGone((n) => n + 1);
+      pan.setValue({ x: 0, y: 0 });
       if (direction === "up") onRun(card, choice);
       else (direction === "right" ? onDone : onTomorrow)(card);
     };
@@ -172,83 +147,54 @@ export function Deck({ tasks, progress, onDone, onTomorrow, onChoose, onRun, onO
     },
   }));
 
-  if (!top) return null;
-  const showing = (range) => pan[range === "up" ? "y" : "x"].interpolate({
-    inputRange: range === "left" || range === "up" ? [-FAR, -16] : [16, FAR], outputRange: range === "right" ? [0, 1] : [1, 0], extrapolate: "clamp",
-  });
-  const done = progress?.done ?? 0;
-  const total = progress?.total ?? cards.length;
-
+  const reason = why(top);
   return (
-    <View>
-      <View style={[styles.stack, { height: CARD_H + PEEK }]}>
-        {cards.slice(0, 3).map((t, i) => {
-          const depth = Animated.add(shift, i);
-          const at = (output) => depth.interpolate({ inputRange: DEPTH, outputRange: output, extrapolate: "clamp" });
-          const first = i === 0;
-          const reason = why(t);
-          return (
-            // Two layers: the depth on the native driver, the finger's drag on the JS one.
-            <Animated.View key={t.id} style={[styles.place, { zIndex: 10 - i, opacity: at(SHOWN), transform: [{ translateY: at(LOWER) }, { scale: at(SMALLER) }] }]}>
-            <Animated.View {...(first ? responder.panHandlers : {})}
-              style={[styles.card, first && { transform: [{ translateX: pan.x }, { translateY: pan.y }] }]}
-              // A drag that starts on the top card is the card's, so the page under it stops scrolling until you let go.
-              onTouchStart={first ? () => onDrag?.(true) : undefined} onTouchEnd={first ? () => onDrag?.(false) : undefined}
-              onTouchCancel={first ? () => onDrag?.(false) : undefined}>
-              <Pressable disabled={!first || leaving !== null} accessibilityRole="button" accessibilityLabel={t.title}
-                accessibilityHint="Swipe right when done, left for tomorrow, up to execute it on your computer"
-                accessibilityActions={[{ name: "done", label: "Done" }, { name: "tomorrow", label: "Tomorrow" }, { name: "run", label: "Execute" }]}
-                onAccessibilityAction={(e) => fling({ done: "right", tomorrow: "left", run: "up" }[e.nativeEvent.actionName])}
-                onPress={() => onOpen(t)} onLongPress={() => onHold(t)} delayLongPress={380}
-                android_ripple={{ color: COLOR.sel }} style={styles.cardInside}>
-                {first && <>
-                  {/* Dragging shows what letting go does. */}
-                  <Animated.View pointerEvents="none" style={[styles.mark, styles.markRight, { opacity: showing("right") }]}>
-                    <Icon d={ICON.check} size={26} width={2.2} color={COLOR.strong} />
-                  </Animated.View>
-                  <Animated.View pointerEvents="none" style={[styles.mark, styles.markLeft, { opacity: showing("left") }]}>
-                    <Icon d={ICON.later} size={26} width={2.2} color={COLOR.strong} />
-                  </Animated.View>
-                  <Animated.View pointerEvents="none" style={[styles.mark, styles.markUp, { opacity: showing("up") }]}>
-                    <Icon d={ICON.play} size={24} width={2.2} color={COLOR.accent} />
-                  </Animated.View>
-                </>}
-                <View style={styles.top}>
-                  <Text numberOfLines={1} style={[styles.why, reason.danger && styles.danger]}>{reason.text}</Text>
-                  <Text style={styles.count}>{Math.min(total, done + 1 + i)} of {total}</Text>
-                </View>
-                <Text numberOfLines={4} style={styles.title}>{t.title}</Text>
-              </Pressable>
-              {!first && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.dark, { opacity: at(DARKER) }]} />}
-            </Animated.View>
-            </Animated.View>
-          );
-        })}
-      </View>
+    <View style={styles.focus}>
+      <Animated.View {...responder.panHandlers}
+        style={{ transform: [{ translateX: pan.x }, { translateY: pan.y }] }}
+        onTouchStart={() => onDrag(true)} onTouchEnd={() => onDrag(false)} onTouchCancel={() => onDrag(false)}>
+        <Pressable disabled={leaving !== null} accessibilityRole="button"
+          accessibilityHint="Swipe right when done, left for tomorrow, up to execute it on your computer"
+          accessibilityActions={[{ name: "done", label: "Done" }, { name: "tomorrow", label: "Tomorrow" }, { name: "run", label: "Execute" }]}
+          onAccessibilityAction={(e) => fling({ done: "right", tomorrow: "left", run: "up" }[e.nativeEvent.actionName])}
+          onPress={() => onOpen(top)} onLongPress={() => onHold(top)} delayLongPress={380}
+          style={({ pressed }) => pressed && { opacity: 0.65 }}>
+          <View style={styles.meta}>
+            <View style={[styles.dot, { backgroundColor: top.color ?? COLOR.dim }]} />
+            <Text numberOfLines={1} style={[styles.muted, { flexShrink: 1 }]}>{top.project ?? "Inbox"}</Text>
+            <Text style={styles.muted}>·</Text>
+            <Doer task={top} />
+            <Text style={styles.muted}>{AGENT[top.doer]}</Text>
+          </View>
+          <Text numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.72} style={styles.title}>{top.title}</Text>
+          <Text style={styles.muted}>
+            {reason.late && <Text style={{ color: COLOR.danger }}>{reason.late} · </Text>}{reason.text}
+          </Text>
+        </Pressable>
+      </Animated.View>
       <View style={styles.buttons}>
-        <DotButton icon={ICON.later} caption="Tomorrow" direction="left" fill={COLOR.mut} drag={drag} onPress={() => fling("left")} />
-        <DotButton icon={ICON.play} caption="Execute" primary direction="up" drag={drag} onPress={() => fling("up")} />
-        <DotButton icon={ICON.check} caption="Done" direction="right" fill={COLOR.strong} drag={drag} onPress={() => fling("right")} />
+        <ActionButton icon={ICON.later} label="Tomorrow" direction="left" drag={drag} onPress={() => fling("left")} />
+        <ActionButton icon={ICON.play} label="Execute" main direction="up" drag={drag} onPress={() => fling("up")} />
+        <ActionButton icon={ICON.check} label="Done" direction="right" drag={drag} onPress={() => fling("right")} />
       </View>
     </View>
   );
 }
 
+export function Doer({ task }) {
+  return (
+    <View style={styles.who}>
+      {task.doer === "human" ? <Icon d={ICON.user} size={15} color={COLOR.mut} /> : <AgentIcon agent={task.doer} size={15} color={COLOR.mut} />}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  stack: { marginTop: 4 },
-  place: { position: "absolute", left: 0, right: 0, top: PEEK, height: CARD_H, transformOrigin: "50% 0%" },
-  card: { ...SURFACE, flex: 1, overflow: "hidden" },
-  cardInside: { flex: 1, paddingHorizontal: INSET, paddingTop: 18, paddingBottom: 18 },
-  top: { flexDirection: "row", alignItems: "center", gap: 12 },
-  why: { color: COLOR.mut2, fontSize: TYPE.meta, flex: 1 },
-  count: { color: COLOR.dim, fontSize: TYPE.meta, fontVariant: ["tabular-nums"] },
-  danger: { color: COLOR.danger },
-  title: { color: COLOR.strong, fontSize: 24, lineHeight: 30, fontWeight: "300", letterSpacing: -0.4, marginTop: 12, flex: 1 },
-  mark: { position: "absolute", top: 0, bottom: 0, justifyContent: "center" },
-  markRight: { right: INSET },
-  markLeft: { left: INSET },
-  markUp: { left: 0, right: 0, top: undefined, bottom: 14, alignItems: "center" },
-  buttons: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 40, marginTop: 26 },
-  dark: { backgroundColor: "#000", borderRadius: SURFACE.borderRadius },
-  pressed: { opacity: 0.55 },
+  focus: { paddingVertical: 22 },
+  meta: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  who: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: COLOR.line },
+  muted: { color: COLOR.mut, fontSize: 14, textAlign: "center" },
+  title: { color: COLOR.strong, fontSize: 30, letterSpacing: -0.8, fontWeight: "600", textAlign: "center", marginVertical: 12 },
+  buttons: { marginTop: 22, flexDirection: "row", justifyContent: "center", gap: 24 },
 });

@@ -1,28 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Easing, Keyboard, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SignedOut } from "./api";
-import { AGENT, COLOR, EDGE, ICON, Icon, LABEL, animateLayout, haptic, useReducedMotion } from "./theme";
-import { Button, Choice, ChoiceText, Field, SCRIM, SHEET, SheetHead } from "./ui";
-import { thinking } from "./handoff";
+import { AGENT, AgentIcon, COLOR, HAIRLINE, ICON, Icon, animateLayout, haptic, useReducedMotion } from "./theme";
+import { AreaMark, SCRIM } from "./ui";
 import { useLock } from "./lock";
 
 const Context = createContext(null);
 
-/** `add()` slides up the new task: resolves true once it's added, false when you cancel. */
+/** `add()` opens the new task over the keyboard, ready to type: resolves true once it's added, false when you cancel. */
 export function useNewTask() {
   return useContext(Context);
 }
 
-const PRIORITIES = [[0, "None"], [1, "Urgent"], [2, "High"], [3, "Medium"], [4, "Low"]];
-const ESTIMATES = [[null, "None"], [15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [240, "4 h"]];
-const REPEATS = [[null, "Never"], ["day", "Every day"], ["weekday", "Every weekday"], ["week", "Every week"], ["month", "Every month"]];
-const AGENTS = ["claude", "codex"];
+const PRIORITIES = [[undefined, "No priority"], [1, "Urgent"], [2, "High"], [3, "Medium"], [4, "Low"]];
+const DOERS = [[undefined, "Default"], ["human", "Me"], ["claude", AGENT.claude], ["codex", AGENT.codex]];
 
 const pad = (n) => String(n).padStart(2, "0");
 const dayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
-/** The days the pills offer: today, tomorrow, the coming Saturday and next Monday. */
+/** The days the new task offers: today (unset, as the planner plans it), tomorrow, the coming Saturday, next Monday, or none. */
 function nearDays() {
   const now = new Date();
   const at = (n) => {
@@ -30,60 +27,77 @@ function nearDays() {
     d.setDate(now.getDate() + n);
     return dayOf(d);
   };
-  return { today: at(0), tomorrow: at(1), weekend: at((6 - now.getDay() + 7) % 7), nextWeek: at((1 - now.getDay() + 7) % 7 || 7) };
+  const saturday = (6 - now.getDay() + 7) % 7 || 7;
+  const monday = (1 - now.getDay() + 7) % 7 || 7;
+  return [[undefined, "Today"], [at(1), "Tomorrow"], ...(saturday > 1 ? [[at(saturday), "Saturday"]] : []), ...(monday > 1 ? [[at(monday), "Next Monday"]] : []),
+    [null, "No day"]];
 }
 
 /**
- * A new task, as the planner's quick add makes one: its title first, which still reads a day, a time, #project and
- * !priority, and under Advanced the rest the desktop app's quick add has: a description, where it goes, its due date and
- * planned day, priority, labels, an estimate, how it repeats, who does it, and for an agent the computer, model and
- * thinking level its sessions get, and what must be true when it's done. What Advanced sets wins over the text.
- * Advanced's lists come from GET /api/mobile/tasks (mobileNewTaskOptions); a PacedMind from before it says so.
+ * A new task in a box over the keyboard, which is up as soon as the box is: you type its title and send it with the
+ * white button. The title still reads a day, a time, #project and !priority, as the planner's quick add does. Under
+ * it four quiet chips say the rest, each opening a short list in the box: the day it's planned for, where it goes
+ * (the Inbox, an area or a project), its priority, and who does it. What a chip sets wins over the text. The places
+ * come from GET /api/mobile/tasks (mobileNewTaskOptions); on a PacedMind from before it the chips stay away and the
+ * title says it all.
  */
-export function NewTaskProvider({ api, children }) {
+export function NewTaskProvider({ api, origin, children }) {
   const { locked } = useLock();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
-  const [more, setMore] = useState(false);
-  const [options, setOptions] = useState(null);
-  const [failed, setFailed] = useState(null);
+  // What the chips set: { planned, place, priority, agent }, each unset until you choose.
   const [set, setSet] = useState({});
-  const [label, setLabel] = useState("");
+  // The chip whose list is open: "when", "where", "priority", "who", or null.
+  const [menu, setMenu] = useState(null);
+  const [options, setOptions] = useState(null);
+  const [old, setOld] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(null);
   const [rise] = useState(() => new Animated.Value(0));
   const resolver = useRef(null);
-  const days = useMemo(() => (open ? nearDays() : null), [open]);
+  const input = useRef(null);
+  const days = useMemo(() => (open ? nearDays() : []), [open]);
 
   useEffect(() => {
     if (!open) return;
     rise.setValue(reduced ? 1 : 0);
-    if (!reduced) Animated.timing(rise, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    if (!reduced) Animated.timing(rise, { toValue: 1, duration: 260, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [open, rise, reduced]);
 
-  const load = useCallback(async () => {
-    setFailed(null);
-    try {
-      setOptions(await api.newTaskOptions());
-    } catch (e) {
-      // A PacedMind from before Advanced answers GET with 405: it would ignore what Advanced sets.
-      setFailed(e?.status === 405 || e?.status === 404 ? "old" : e instanceof SignedOut ? "Sign in again first." : e.message);
-    }
-  }, [api]);
+  const load = useCallback(() => api.newTaskOptions().then((next) => {
+    setOptions(next);
+    setOld(false);
+  }, (e) => {
+    // A PacedMind from before the chips answers GET with 405: it would ignore what they set.
+    if (e?.status === 405 || e?.status === 404) setOld(true);
+  }), [api]);
 
   const add = useCallback(() => new Promise((resolve) => {
     resolver.current?.(false);
     resolver.current = resolve;
     setText("");
     setSet({});
-    setLabel("");
-    setMore(false);
+    setMenu(null);
     setProblem(null);
     setOpen(true);
-  }), []);
+    load();
+  }), [load]);
+
+  /**
+   * The keyboard, as soon as the box shows. Android doesn't raise it for a box that took the focus before its window
+   * had it, so the box asks once the window is up, and once more if the keyboard still hasn't come.
+   */
+  function raise() {
+    input.current?.focus();
+    setTimeout(() => input.current?.focus(), 80);
+    setTimeout(() => {
+      if (Keyboard.isVisible()) return;
+      input.current?.blur();
+      input.current?.focus();
+    }, 420);
+  }
 
   function close(added) {
     setOpen(false);
@@ -92,18 +106,18 @@ export function NewTaskProvider({ api, children }) {
     resolve?.(added);
   }
 
-  function toggleMore() {
+  function toggle(which) {
     haptic.select();
     animateLayout();
-    setMore((m) => !m);
-    if (!options) load();
+    setMenu((m) => (m === which ? null : which));
   }
 
-  const change = (next) => {
+  function choose(next) {
     haptic.select();
     animateLayout();
     setSet((s) => ({ ...s, ...next }));
-  };
+    setMenu(null);
+  }
 
   async function submit() {
     const value = text.trim();
@@ -111,14 +125,9 @@ export function NewTaskProvider({ api, children }) {
     setBusy(true);
     setProblem(null);
     const body = {};
-    if (more && options) {
-      for (const key of ["description", "due", "planned", "priority", "estimate", "repeat", "agent", "deviceId", "model", "effort"]) {
-        if (set[key] !== undefined) body[key] = set[key];
-      }
-      if (set.place !== undefined) Object.assign(body, set.place);
-      if (set.labels?.length) body.labels = set.labels;
-      const done = (set.doneWhen ?? "").split("\n").map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()).filter(Boolean);
-      if (done.length) body.doneWhen = done;
+    if (options) {
+      for (const key of ["planned", "priority", "agent"]) if (set[key] !== undefined) body[key] = set[key];
+      if (set.place) Object.assign(body, set.place);
     }
     try {
       await api.add(value, body);
@@ -133,140 +142,71 @@ export function NewTaskProvider({ api, children }) {
   }
 
   const value = useMemo(() => ({ add }), [add]);
-  const projects = options ? [...options.areas.flatMap((a) => a.projects), ...options.projects] : [];
+  const areas = options?.areas ?? [];
+  const loose = options?.projects ?? [];
+  const projects = [...areas.flatMap((a) => a.projects.map((p) => ({ ...p, areaId: a.id }))), ...loose];
   const project = projects.find((p) => p.id === set.place?.projectId);
-  // Who does it: you, an agent, or (unset) the project's default agent, else Claude Code.
-  const agent = set.agent === "human" ? null : set.agent ?? project?.agent ?? "claude";
-  const computers = options?.computers ?? [];
-  const computer = computers.find((c) => c.id === set.deviceId);
-  // The models: the chosen computer's, else those of the first computer (online first) that lists some.
-  const source = computer ?? computers.find((c) => c.agents[agent]?.models.length);
-  const models = (source?.agents[agent]?.models ?? []).filter((m) => m.id !== "default");
-  const model = models.find((m) => m.id === set.model);
-  const labels = [...new Set([...(options?.labels ?? []), ...(set.labels ?? [])])];
-  const planned = set.planned !== undefined ? set.planned : set.due ? null : days?.today;
-  const count = Object.keys(set).filter((k) => set[k] !== undefined && !(Array.isArray(set[k]) && !set[k].length) && set[k] !== "").length;
-
-  const addLabel = () => {
-    const l = label.trim().replace(/^#/, "");
-    if (!l) return;
-    change({ labels: [...new Set([...(set.labels ?? []), l])] });
-    setLabel("");
-  };
-  const pills = (list, current, key, toBody = (v) => ({ [key]: v })) => (
-    <View style={[styles.row, styles.wrap]}>
-      {list.map(([v, name]) => <Choice key={String(v)} on={current === v} onPress={() => change(toBody(v))} label={name} />)}
-    </View>
-  );
+  const area = areas.find((a) => a.id === set.place?.areaId);
+  const day = days.find(([v]) => v === set.planned)?.[1] ?? "Today";
+  const priority = PRIORITIES.find(([v]) => v === set.priority)?.[1];
+  // Who does it when nothing says: the project's agent, else Claude Code.
+  const usual = project?.agent && project.agent !== "human" ? AGENT[project.agent] : project?.agent === "human" ? "Me" : AGENT.claude;
 
   return (
     <Context.Provider value={value}>
       {children}
-      <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => close(false)}>
+      <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onShow={raise}
+        onRequestClose={() => (menu ? setMenu(null) : close(false))}>
         <KeyboardAvoidingView behavior="padding" style={styles.modal}>
           <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={() => close(false)} />
-          <Animated.View accessibilityViewIsModal style={[SHEET, { paddingBottom: insets.bottom + 12, maxHeight: height * 0.92,
-            transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }] }]}>
-            <SheetHead title="New task" />
-            <Field value={text} onChangeText={(v) => { setText(v); setProblem(null); }} autoFocus maxLength={500}
-              placeholder="Call Anna fri 10:00" returnKeyType="done" onSubmitEditing={submit} accessibilityLabel="Task title" />
-            <Text style={styles.hint}>Planned for today unless you add a day. A time, #project or !priority work too.</Text>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: more }} onPress={toggleMore} hitSlop={6}
-              style={({ pressed }) => [styles.more, pressed && styles.pressed]}>
-              <Text style={styles.moreText}>Advanced</Text>
-              {count > 0 && <Text style={styles.moreCount}>{`${count} set`}</Text>}
-              <View style={[styles.chevron, more && styles.chevronOpen]}><Icon d={ICON.chevron} size={16} color={COLOR.mut2} /></View>
-            </Pressable>
-            {more && <ScrollView style={styles.body} contentContainerStyle={styles.bodyInside} keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}>
-              {failed === "old" ? <Text style={styles.note}>Advanced comes with the next PacedMind update. Until then the title says it all.</Text>
-                : failed ? <View style={styles.failed}>
-                  <Text style={styles.note}>{failed}</Text>
-                  <Button small label="Try again" onPress={load} />
-                </View>
-                : !options ? <Text style={styles.note}>Loading your projects and computers…</Text>
-                : <>
-                  <Part label="Description">
-                    <Field multiline value={set.description ?? ""} onChangeText={(v) => setSet((s) => ({ ...s, description: v || undefined }))}
-                      placeholder="Add details… Markdown works" maxLength={20000} accessibilityLabel="Description" />
-                  </Part>
-                  <Part label="Where">
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={[styles.row, styles.bleedInside]}
-                      keyboardShouldPersistTaps="handled">
-                      <Choice on={!set.place} onPress={() => change({ place: undefined })} label="Inbox" />
-                      {options.areas.map((a) => [
-                        <Place key={a.id} name={a.name} color={a.color} on={set.place?.areaId === a.id && !set.place?.projectId}
-                          onPress={() => change({ place: { areaId: a.id, projectId: null } })} />,
-                        ...a.projects.map((p) => <Place key={p.id} name={p.name} color={p.color} on={set.place?.projectId === p.id}
-                          onPress={() => change({ place: { projectId: p.id, areaId: a.id } })} />),
-                      ])}
-                      {options.projects.map((p) => <Place key={p.id} name={p.name} color={p.color} on={set.place?.projectId === p.id}
-                        onPress={() => change({ place: { projectId: p.id, areaId: null } })} />)}
-                    </ScrollView>
-                  </Part>
-                  <Part label="Due">
-                    {pills([[undefined, "None"], [days.today, "Today"], [days.tomorrow, "Tomorrow"], [days.weekend, "Saturday"], [days.nextWeek, "Next Monday"]],
-                      set.due, "due")}
-                  </Part>
-                  <Part label="Plan for">
-                    {pills([[days.today, "Today"], [days.tomorrow, "Tomorrow"], [days.weekend, "Saturday"], [days.nextWeek, "Next Monday"], [null, "No day"]],
-                      planned, "planned")}
-                  </Part>
-                  <Part label="Priority">{pills(PRIORITIES, set.priority ?? 0, "priority")}</Part>
-                  <Part label="Labels">
-                    {labels.length > 0 && <View style={[styles.row, styles.wrap]}>
-                      {labels.map((l) => {
-                        const on = set.labels?.includes(l);
-                        return <Choice key={l} on={on} label={`#${l}`}
-                          onPress={() => change({ labels: on ? set.labels.filter((x) => x !== l) : [...(set.labels ?? []), l] })} />;
-                      })}
-                    </View>}
-                    <Field value={label} onChangeText={setLabel} onSubmitEditing={addLabel} onBlur={addLabel} returnKeyType="done"
-                      placeholder="Add a label" maxLength={40} autoCapitalize="none" accessibilityLabel="Add a label" style={styles.space} />
-                  </Part>
-                  <Part label="Estimate">{pills(ESTIMATES, set.estimate ?? null, "estimate")}</Part>
-                  <Part label="Repeats">{pills(REPEATS, set.repeat ?? null, "repeat")}</Part>
-                  <Part label="Who does it">
-                    <View style={[styles.row, styles.wrap]}>
-                      <Choice on={set.agent === undefined} onPress={() => change({ agent: undefined, model: undefined, effort: undefined })}
-                        label={project?.agent ? `Project's (${AGENT[project.agent]})` : "Default"} />
-                      <Choice on={set.agent === "human"} onPress={() => change({ agent: "human", deviceId: undefined, model: undefined, effort: undefined })} label="Me" />
-                      {AGENTS.map((a) => <Choice key={a} on={set.agent === a} onPress={() => change({ agent: a, model: undefined, effort: undefined })} label={AGENT[a]} />)}
-                    </View>
-                  </Part>
-                  {agent && computers.length > 0 && <Part label="Runs on">
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={[styles.row, styles.bleedInside]}>
-                      <Choice on={!set.deviceId} onPress={() => change({ deviceId: undefined })} label="Any computer" />
-                      {computers.map((c) => {
-                        const on = c.id === set.deviceId;
-                        return (
-                          <Choice key={c.id} on={on} onPress={() => change({ deviceId: c.id, model: undefined, effort: undefined })}
-                            label={`${c.name}${c.online ? "" : ", offline"}`}>
-                            <View style={[styles.online, on && styles.onlineOn, !c.online && styles.away]} />
-                            <ChoiceText on={on}>{c.name}</ChoiceText>
-                          </Choice>
-                        );
-                      })}
-                    </ScrollView>
-                  </Part>}
-                  {agent && <Part label={`${AGENT[agent]}'s model`}>
-                    <View style={[styles.row, styles.wrap]}>
-                      <Choice on={!set.model} onPress={() => change({ model: undefined, effort: undefined })} label="Default" />
-                      {models.map((m) => <Choice key={m.id} on={m.id === set.model} onPress={() => change({ model: m.id, effort: undefined })} label={m.name} />)}
-                    </View>
-                  </Part>}
-                  {agent && model?.efforts.length > 0 && <Part label="Thinking">
-                    {pills([[undefined, "Default"], ...model.efforts.map((e) => [e, thinking(e)])], set.effort, "effort")}
-                  </Part>}
-                  <Part label="Done when">
-                    <Field multiline value={set.doneWhen ?? ""} onChangeText={(v) => setSet((s) => ({ ...s, doneWhen: v || undefined }))}
-                      placeholder={"One per line, e.g.\nThe export has the filtered rows"} maxLength={8000} accessibilityLabel="Done when" />
-                  </Part>
-                </>}
-            </ScrollView>}
+          <Animated.View accessibilityViewIsModal style={[styles.box, { marginBottom: insets.bottom + 10,
+            opacity: rise, transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [28, 0] }) }] }]}>
+            <TextInput ref={input} value={text} onChangeText={(v) => { setText(v); setProblem(null); }} autoFocus maxLength={500} multiline submitBehavior="submit"
+              placeholder="Add a task…" placeholderTextColor={COLOR.dim} returnKeyType="done" onSubmitEditing={submit}
+              accessibilityLabel="Task title" style={styles.title} />
             {problem && <Text style={styles.problem} accessibilityLiveRegion="polite">{problem}</Text>}
-            <Button kind="primary" label="Add task" busy={busy} disabled={!text.trim()} onPress={submit} style={styles.go} />
-            <Button kind="quiet" label="Cancel" onPress={() => close(false)} />
+
+            {/* The list of the chip you tapped, in the box itself: the keyboard stays where it is. */}
+            {menu && <ScrollView style={styles.menu} keyboardShouldPersistTaps="always" showsVerticalScrollIndicator={false}>
+              {menu === "when" && days.map(([v, name]) => <Option key={String(v)} label={name} on={set.planned === v} onPress={() => choose({ planned: v })} />)}
+              {menu === "priority" && PRIORITIES.map(([v, name]) => <Option key={String(v)} label={name} on={set.priority === v} onPress={() => choose({ priority: v })} />)}
+              {menu === "who" && DOERS.map(([v, name]) => (
+                <Option key={String(v)} label={v === undefined ? `${name} (${usual})` : name} on={set.agent === v} onPress={() => choose({ agent: v })}
+                  start={v === "claude" || v === "codex" ? <AgentIcon agent={v} size={17} color={COLOR.fg2} />
+                    : <Icon d={v === "human" ? ICON.user : ICON.spark} size={18} color={COLOR.fg2} />} />
+              ))}
+              {menu === "where" && <>
+                <Option label="Inbox" on={!set.place} onPress={() => choose({ place: undefined })} start={<Icon d={ICON.inbox} size={19} color={COLOR.fg2} />} />
+                {areas.map((a) => [
+                  <Option key={a.id} label={a.name} on={set.place?.areaId === a.id && !set.place?.projectId}
+                    onPress={() => choose({ place: { areaId: a.id, projectId: null } })} start={<AreaMark area={a} origin={origin} size={24} />} />,
+                  ...a.projects.map((p) => <Option key={p.id} inner label={p.name} on={set.place?.projectId === p.id}
+                    onPress={() => choose({ place: { projectId: p.id, areaId: a.id } })} start={<View style={[styles.dot, { backgroundColor: p.color ?? COLOR.mut }]} />} />),
+                ])}
+                {loose.map((p) => <Option key={p.id} label={p.name} on={set.place?.projectId === p.id}
+                  onPress={() => choose({ place: { projectId: p.id, areaId: null } })} start={<View style={[styles.dot, { backgroundColor: p.color ?? COLOR.mut }]} />} />)}
+                {!options && <Text style={styles.wait}>Loading your areas…</Text>}
+              </>}
+            </ScrollView>}
+
+            <View style={styles.bar}>
+              {old ? <Text numberOfLines={2} style={styles.hint}>A day, a time, #project or !priority in the title work.</Text>
+                : <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={styles.chips} contentContainerStyle={styles.chipsInside}>
+                  <Chip icon={ICON.calendar} label={day} set={set.planned !== undefined} on={menu === "when"} name="Planned for" onPress={() => toggle("when")} />
+                  <Chip label={project?.name ?? area?.name ?? "Inbox"} set={!!set.place} on={menu === "where"} name="Where" onPress={() => toggle("where")}
+                    start={project ? <View style={[styles.dot, { backgroundColor: project.color ?? COLOR.mut }]} />
+                      : area ? <AreaMark area={area} origin={origin} size={18} /> : <Icon d={ICON.inbox} size={16} width={1.8} color={COLOR.mut} />} />
+                  <Chip icon={ICON.flag} label={set.priority ? priority : null} set={!!set.priority} on={menu === "priority"} name="Priority" onPress={() => toggle("priority")} />
+                  <Chip icon={set.agent === "human" ? ICON.user : ICON.spark} label={set.agent ? DOERS.find(([v]) => v === set.agent)?.[1] : null}
+                    set={!!set.agent} on={menu === "who"} name="Who does it" onPress={() => toggle("who")}
+                    start={set.agent === "claude" || set.agent === "codex" ? <AgentIcon agent={set.agent} size={15} color={COLOR.strong} /> : null} />
+                </ScrollView>}
+              <Pressable accessibilityRole="button" accessibilityLabel="Add task" accessibilityState={{ disabled: !text.trim(), busy }}
+                disabled={!text.trim() || busy} onPress={submit} hitSlop={6}
+                style={({ pressed }) => [styles.send, !text.trim() && styles.sendOff, pressed && styles.pressed]}>
+                {busy ? <ActivityIndicator color={COLOR.onLight} /> : <Icon d={ICON.up} size={20} width={2.4} color={COLOR.onLight} />}
+              </Pressable>
+            </View>
           </Animated.View>
         </KeyboardAvoidingView>
       </Modal>
@@ -274,49 +214,58 @@ export function NewTaskProvider({ api, children }) {
   );
 }
 
-/** A place to put it: an area (its to-dos) or a project, its colour as a dot. */
-function Place({ name, color, on, onPress }) {
+/**
+ * One of the new task's chips: its icon (or `start`, a mark drawn by hand) and, once it says something, its value.
+ * Grey until you set it; `on` while its list is open.
+ */
+function Chip({ icon, start, label, set, on, name, onPress }) {
+  const color = set ? COLOR.strong : COLOR.mut;
   return (
-    <Choice on={on} onPress={onPress} label={name}>
-      <View style={[styles.dot, { backgroundColor: color ?? COLOR.mut }]} />
-      <ChoiceText on={on}>{name}</ChoiceText>
-    </Choice>
+    <Pressable accessibilityRole="button" accessibilityLabel={label ? `${name}: ${label}` : name} accessibilityState={{ expanded: !!on }} onPress={onPress} hitSlop={4}
+      style={({ pressed }) => [styles.chip, !label && styles.chipBare, on && styles.chipOn, pressed && styles.pressed]}>
+      {start ?? <Icon d={icon} size={16} width={1.8} color={color} />}
+      {label ? <Text numberOfLines={1} style={[styles.chipText, { color }]}>{label}</Text> : null}
+    </Pressable>
   );
 }
 
-/** One of Advanced's choices: its name, small and grey, over its pills or box. */
-function Part({ label, children }) {
+/** A line of a chip's list: what's before it (a mark, a dot), its name, and a check when it's the one chosen. */
+function Option({ label, start, on, inner, onPress }) {
   return (
-    <View style={styles.part}>
-      <Text style={LABEL}>{label}</Text>
-      {children}
-    </View>
+    <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: !!on }} onPress={onPress}
+      android_ripple={{ color: "rgba(255,255,255,0.06)" }} style={({ pressed }) => [styles.option, inner && styles.optionInner, pressed && styles.optionPressed]}>
+      {start ? <View style={styles.optionStart}>{start}</View> : null}
+      <Text numberOfLines={1} style={[styles.optionText, on && styles.optionOn]}>{label}</Text>
+      {on ? <Icon d={ICON.check} size={17} width={2.2} color={COLOR.strong} /> : null}
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   modal: { flex: 1, justifyContent: "flex-end", backgroundColor: SCRIM },
-  hint: { color: COLOR.dim, fontSize: 13, lineHeight: 18, marginTop: 10 },
-  more: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, marginTop: 8 },
-  moreText: { color: COLOR.fg, fontSize: 15, fontWeight: "500" },
-  moreCount: { color: COLOR.mut2, fontSize: 13 },
-  chevron: { marginLeft: "auto", transform: [{ rotate: "90deg" }] },
-  chevronOpen: { transform: [{ rotate: "-90deg" }] },
+  // The bar at Home's foot, grown: a box over the keyboard, a little in from the screen's sides.
+  box: { marginHorizontal: 10, borderRadius: 28, backgroundColor: "#252527", borderWidth: 1, borderColor: HAIRLINE, paddingTop: 14, paddingBottom: 10 },
+  title: { color: COLOR.strong, fontSize: 17, lineHeight: 24, minHeight: 36, maxHeight: 120, paddingVertical: 6, paddingHorizontal: 20, textAlignVertical: "top" },
+  problem: { color: COLOR.danger, fontSize: 14, lineHeight: 20, marginTop: 6, marginHorizontal: 20 },
+  // A chip's list: plain lines between the title and the chips.
+  menu: { flexGrow: 0, maxHeight: 236, marginTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.09)" },
+  option: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20 },
+  optionInner: { paddingLeft: 34 },
+  optionPressed: { backgroundColor: "rgba(255,255,255,0.06)" },
+  optionStart: { width: 24, alignItems: "center" },
+  optionText: { flex: 1, color: COLOR.fg2, fontSize: 16 },
+  optionOn: { color: COLOR.strong, fontWeight: "500" },
+  wait: { color: COLOR.mut2, fontSize: 14.5, paddingHorizontal: 20, paddingVertical: 12 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
+  bar: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10, paddingLeft: 12, paddingRight: 10 },
+  hint: { flex: 1, color: COLOR.dim, fontSize: 13, lineHeight: 18, paddingLeft: 8 },
+  chips: { flex: 1 },
+  chipsInside: { gap: 6, alignItems: "center", paddingRight: 6 },
+  chip: { height: 36, borderRadius: 18, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 7, backgroundColor: "rgba(255,255,255,0.07)", maxWidth: 170 },
+  chipBare: { width: 36, paddingHorizontal: 0, justifyContent: "center" },
+  chipOn: { backgroundColor: "rgba(255,255,255,0.16)" },
+  chipText: { fontSize: 14.5, fontWeight: "500", flexShrink: 1 },
+  send: { width: 38, height: 38, borderRadius: 19, backgroundColor: COLOR.strong, alignItems: "center", justifyContent: "center" },
+  sendOff: { opacity: 0.3 },
   pressed: { opacity: 0.6 },
-  body: { flexGrow: 0, flexShrink: 1, marginHorizontal: -EDGE },
-  bodyInside: { paddingHorizontal: EDGE, paddingBottom: 8 },
-  part: { marginTop: 18 },
-  row: { flexDirection: "row", gap: 8 },
-  wrap: { flexWrap: "wrap" },
-  bleed: { marginHorizontal: -EDGE },
-  bleedInside: { paddingHorizontal: EDGE },
-  space: { marginTop: 10 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  online: { width: 8, height: 8, borderRadius: 4, backgroundColor: COLOR.mut },
-  onlineOn: { backgroundColor: COLOR.strong },
-  away: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: COLOR.dim },
-  note: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 8 },
-  failed: { marginTop: 8, gap: 12, alignItems: "flex-start" },
-  problem: { color: COLOR.danger, fontSize: 14, lineHeight: 20, marginTop: 14 },
-  go: { marginTop: 14 },
 });

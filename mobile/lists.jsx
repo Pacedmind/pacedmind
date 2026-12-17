@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { BackHandler, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { BackHandler, RefreshControl, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Rect, Text as SvgText } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, TAB_H, TYPE } from "./theme";
+import { COLOR, EDGE, HEAD_H, INSET, SURFACE, TYPE } from "./theme";
 import { EventRow, LoadingGroup, TaskRow, dayTitle } from "./tasks";
-import { Empty, Group, PageHead } from "./ui";
+import { Empty, Group, Page } from "./ui";
 import { useTaskChanges } from "./task-changes";
 
 const EMPTY = {
@@ -73,16 +73,12 @@ export function ListScreen({ which, name = which, load, title, origin, api, onOp
   const [emptyTitle, emptyText] = EMPTY[which] ?? ["Nothing here", ""];
 
   return (
-    <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        {/* Opened from More: the way back over the title; as a tab, the title alone, as on Home. */}
-        <PageHead title={title} onBack={onClose}
-          subtitle={list ? (count ? `${count} ${count === 1 ? "task" : "tasks"}` : emptyTitle) : null}>
-          {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
-        </PageHead>
+    <Page title={title} onBack={onClose}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl}
+        progressViewOffset={HEAD_H - 20} />}>
+        {error ? <Text style={styles.stale} accessibilityLiveRegion="polite">{error}</Text> : null}
         {!list && !error && <LoadingGroup rows={6} />}
-        {which === "upcoming" && sections && <Load sections={sections} today={today} />}
+        {which === "upcoming" && sections && count > 0 && <Load sections={sections} today={today} />}
         {sections?.map((s) => {
           if (!(s.events.length + s.tasks.length)) return null;
           const open = s.title ? s.tasks.length : 0;
@@ -95,8 +91,7 @@ export function ListScreen({ which, name = which, load, title, origin, api, onOp
           );
         })}
         {sections && !sections.some((s) => s.tasks.length || s.events.length) && <Empty title={emptyTitle} text={emptyText} />}
-      </ScrollView>
-    </View>
+    </Page>
   );
 }
 
@@ -105,21 +100,22 @@ const dayOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 
 
 /**
  * The next two weeks at a glance, over Upcoming's days: a column a day, a dot for each task (a ring of dots while
- * it's still to do, filled once done) and a short bar for each event, today in navy. How full each day is, before
+ * it's still to do, filled once done) and a short bar for each event, today in white. How full each day is, before
  * you read the rows.
  */
 function Load({ sections, today }) {
   const { width } = useWindowDimensions();
-  const w = width - 2 * EDGE;
+  const w = width - 2 * EDGE - 2 * INSET;
   const byDay = new Map(sections.filter((s) => s.title).map((s) => [s.title.slice(0, 10), s]));
   const days = Array.from({ length: 14 }, (_, i) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + i));
   const col = w / days.length;
-  const most = Math.max(4, ...days.map((d) => {
+  // As tall as its fullest day: a quiet fortnight is a low strip, not an empty box.
+  const most = Math.max(2, ...days.map((d) => {
     const s = byDay.get(dayOf(d));
     return s ? s.tasks.length + s.events.length : 0;
   }));
   const pitch = Math.min(9, 84 / most);
-  const base = 100;
+  const base = Math.ceil(most * pitch) + 8;
   return (
     <View style={styles.load}>
       <Svg width={w} height={base + 34}>
@@ -152,8 +148,7 @@ function Load({ sections, today }) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLOR.bg },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
-  stale: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
-  load: { marginTop: -4, marginBottom: 26 },
+  stale: { color: COLOR.dim, fontSize: TYPE.meta, textAlign: "center", marginBottom: 14 },
+  // The two weeks' chart on a card of its own, over the days.
+  load: { ...SURFACE, paddingHorizontal: INSET, paddingTop: 14, paddingBottom: 10, marginBottom: 24 },
 });

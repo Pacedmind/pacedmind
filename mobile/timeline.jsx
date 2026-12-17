@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle, Line, Path } from "react-native-svg";
 import { SignedOut, cache, cached } from "./api";
-import { COLOR, EDGE, INSET, LABEL, SUBTITLE, SURFACE, TAB_H, TYPE } from "./theme";
+import { COLOR, EDGE, HEAD_H, INSET, LABEL, SURFACE, TYPE } from "./theme";
 import { LoadingGroup, TaskRow, shortDate } from "./tasks";
-import { Group, PageHead, Row, Track } from "./ui";
+import { Group, Page, Row, Track } from "./ui";
 import { useTaskChanges } from "./task-changes";
 
 const parse = (s) => {
@@ -38,7 +38,7 @@ const lateOf = (p, today) => !!p.target && p.target.slice(0, 10) < today && p.do
 /** The line's column at the weeks' left, the gap to what it marks, and the height of a week's name. */
 const RAIL = 14;
 const RAIL_GAP = 12;
-const HEAD_H = 18;
+const WEEK_H = 18;
 /** The space under each week's surface (a Group's own), where the line ends after the last. */
 const GROUP_GAP = 28;
 
@@ -64,7 +64,7 @@ function UnderwayCard({ p, today, onPress }) {
   );
 }
 
-/** A week's node on the line: this week's navy (now), a week ahead's a ring of dots (still ahead). */
+/** A week's node on the line: this week's white (now), a week ahead's a ring of dots (still ahead). */
 function WeekNode({ now }) {
   if (now) return <View style={styles.nowNode} />;
   return (
@@ -88,7 +88,7 @@ function Diamond({ color, done }) {
 /**
  * Timeline as the phone's own screen (src/server/mobile.ts mobileTimeline), read top to bottom instead of across:
  * the projects under way as cards (each with its Track), then the weeks on one line down the left, by the app's rule:
- * this week's node navy, the line on through the weeks ahead, a project landing as a diamond in its colour on
+ * this week's node white, the line on through the weeks ahead, a project landing as a diamond in its colour on
  * it, and each week's tasks (planned or due) on a surface beside it, each by its day.
  */
 export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMissing, active = true, reload = 0 }) {
@@ -135,14 +135,11 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   })).filter((w) => w.i === 0 || w.tasks.length || w.projects.length);
 
   return (
-    <View style={styles.screen}>
-      <ScrollView contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-        {/* Opened from More: the way back over the title; as a tab, the title alone, as on Home. */}
-        <PageHead title="Timeline" onBack={onClose}>
-          {data?.overdue > 0 && <Text style={[SUBTITLE, styles.danger]}>{data.overdue} overdue: they&apos;re on Home</Text>}
-          {!data && error ? <Text style={styles.error}>{error}</Text> : null}
-        </PageHead>
+    <Page title="Timeline" onBack={onClose}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl}
+        progressViewOffset={HEAD_H - 20} />}>
+        {data?.overdue > 0 && <Text style={[styles.note, styles.danger]}>{data.overdue} overdue: they&apos;re on Home</Text>}
+        {!data && error ? <Text style={styles.note}>{error}</Text> : null}
         {!data && !error && <LoadingGroup rows={6} />}
 
         {/* The projects under way, as cards on surfaces in a row that runs off the screen's side. */}
@@ -156,11 +153,11 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
           </ScrollView>
         </View>}
 
-        {/* The weeks on one line from this week's navy node on, drawn once behind them all. */}
+        {/* The weeks on one line from this week's white node on, drawn once behind them all. */}
         {weeks.length > 0 && <View onLayout={(e) => setHeight(Math.round(e.nativeEvent.layout.height))}>
-          {height > HEAD_H + GROUP_GAP && <View pointerEvents="none" style={styles.rail}>
+          {height > WEEK_H + GROUP_GAP && <View pointerEvents="none" style={styles.rail}>
             <Svg width={RAIL} height={height}>
-              <Line x1={RAIL / 2} y1={HEAD_H / 2} x2={RAIL / 2} y2={height - GROUP_GAP} stroke={COLOR.line2} strokeWidth={1.5}
+              <Line x1={RAIL / 2} y1={WEEK_H / 2} x2={RAIL / 2} y2={height - GROUP_GAP} stroke={COLOR.line2} strokeWidth={1.5}
                 strokeLinecap="round" />
             </Svg>
           </View>}
@@ -197,8 +194,7 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
             );
           })}
         </View>}
-      </ScrollView>
-    </View>
+    </Page>
   );
 }
 
@@ -206,12 +202,10 @@ export function TimelineScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
 const { marginBottom: LABEL_GAP, marginLeft: LABEL_SIDE, ...LABEL_TEXT } = LABEL;
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: COLOR.bg },
-  scroll: { paddingHorizontal: EDGE, paddingTop: 18, paddingBottom: TAB_H + 40 },
   flex: { flex: 1 },
+  note: { color: COLOR.dim, fontSize: TYPE.meta, textAlign: "center", marginBottom: 14 },
   danger: { color: COLOR.danger },
   pressed: { opacity: 0.7 },
-  error: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
   // Out to the screen's sides, so the cards scroll from edge to edge and start where the page does.
   bleed: { marginHorizontal: -EDGE, marginBottom: 28 },
   bleedLabel: { flexDirection: "row", justifyContent: "space-between", marginHorizontal: EDGE + LABEL_SIDE, marginBottom: LABEL_GAP },
@@ -219,13 +213,13 @@ const styles = StyleSheet.create({
   card: { ...SURFACE, width: 220, padding: INSET, gap: 12, overflow: "hidden" },
   cardHead: { flex: 1, flexDirection: "row", alignItems: "flex-start", gap: 8 },
   cardDot: { width: 8, height: 8, borderRadius: 4, marginTop: 6.5 },
-  cardName: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 21, flex: 1 },
+  cardName: { color: COLOR.fg, fontSize: TYPE.row, lineHeight: 21, fontWeight: "500", flex: 1 },
   cardMeta: { color: COLOR.dim, fontSize: TYPE.meta },
   // The line, behind the weeks, through the middle of their nodes.
   rail: { position: "absolute", left: 0, top: 0 },
-  railCell: { width: RAIL, height: HEAD_H, alignItems: "center", justifyContent: "center" },
+  railCell: { width: RAIL, height: WEEK_H, alignItems: "center", justifyContent: "center" },
   nowNode: { width: 11, height: 11, borderRadius: 6, backgroundColor: COLOR.accentStrong, borderWidth: 2, borderColor: COLOR.accent },
-  weekHead: { height: HEAD_H, flexDirection: "row", alignItems: "center", gap: RAIL_GAP, marginBottom: LABEL_GAP },
+  weekHead: { height: WEEK_H, flexDirection: "row", alignItems: "center", gap: RAIL_GAP, marginBottom: LABEL_GAP },
   nowText: { color: COLOR.accent },
   weekDays: { color: COLOR.faint, fontWeight: "400" },
   weekBare: { marginBottom: 18 },

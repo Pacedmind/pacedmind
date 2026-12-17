@@ -1,28 +1,7 @@
 import { useEffect, useState } from "react";
 import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
-import { AGENT, AGENT_COLOR, COLOR, SPRING, SURFACE, TITLE, useReducedMotion } from "./theme";
+import { AGENT, AGENT_COLOR, COLOR, GLASS, useReducedMotion } from "./theme";
 import { SELECTED } from "./ui";
-
-/** The day's name, its letters rising in one after another once Home shows (`start`): once, settling without a wobble. */
-export function DayTitle({ text, start }) {
-  const reduced = useReducedMotion();
-  const [values] = useState(() => [...text].map(() => new Animated.Value(reduced ? 1 : 0)));
-  useEffect(() => {
-    if (!start) return;
-    if (reduced) return values.forEach((v) => v.setValue(1));
-    Animated.stagger(40, values.map((v) => Animated.spring(v, { toValue: 1, ...SPRING }))).start();
-  }, [start, reduced, values]);
-  return (
-    <View accessible accessibilityRole="header" accessibilityLabel={text} style={styles.title}>
-      {[...text].map((ch, i) => (
-        <Animated.Text key={i} style={[TITLE, {
-          opacity: values[i] ?? 1,
-          transform: [{ translateY: (values[i] ?? new Animated.Value(1)).interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }],
-        }]}>{ch}</Animated.Text>
-      ))}
-    </View>
-  );
-}
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -58,8 +37,8 @@ function Working({ color }) {
 const WIDE = { run: 152, ask: 152 };
 
 /**
- * What the agents are doing, in a pill: the one at work and for how long, or the one that asks you (in navy: it waits
- * for you). With both, it takes turns, its width easing to fit each. A tap answers (`onAnswer`) or opens Execute
+ * What the agents are doing, in a glass pill: the one at work and for how long, or the one that asks you (outlined in
+ * white: it waits for you). With both, it takes turns, its width easing to fit each. A tap answers (`onAnswer`) or opens Execute
  * (`onExecute`).
  */
 export function LivePill({ live, asks, start, onAnswer, onExecute }) {
@@ -118,14 +97,13 @@ export function LivePill({ live, asks, start, onAnswer, onExecute }) {
 }
 
 const styles = StyleSheet.create({
-  title: { flexDirection: "row" },
-  // A small surface, round at both ends.
-  pill: { ...SURFACE, borderRadius: 999, height: 34, overflow: "hidden", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 },
+  // Glass, round at both ends, as the round buttons beside it.
+  pill: { ...GLASS, borderRadius: 999, height: 34, overflow: "hidden", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12 },
   pillText: { color: COLOR.fg, fontSize: 13.5, flex: 1 },
   pillTextAsk: { color: COLOR.strong },
   pressed: { opacity: 0.7 },
   clock: { color: COLOR.mut, fontSize: 12.5, fontVariant: ["tabular-nums"] },
   working: { width: 13, height: 13, borderRadius: 7, borderWidth: 1.5, borderColor: COLOR.lineStrong },
-  // Something waits for you: a still navy dot.
+  // Something waits for you: a still white dot.
   waits: { width: 7, height: 7, borderRadius: 4, backgroundColor: COLOR.accent },
 });

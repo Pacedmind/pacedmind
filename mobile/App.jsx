@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Animated, AppState, BackHandler, Easing, Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
@@ -8,22 +8,27 @@ import { WebView } from "react-native-webview";
 import { devOrigin, nativeCallbackUrl, navigationDecision, validateOrigin } from "./navigation.cjs";
 import { SignedOut, cacheHome, cachedHome, createApi, forgetAll } from "./api";
 import { BlurTargetView, BlurView } from "expo-blur";
-import { COLOR, ICON, Icon, SPRING, TAB_H, animateLayout, haptic, useReducedMotion } from "./theme";
+import { COLOR, EDGE, GLASS, HAIRLINE, ICON, Icon, SPRING, TAB_H, animateLayout, haptic, useReducedMotion } from "./theme";
 import { Home } from "./home";
+import { Menu } from "./menu";
 import { MAX_PINS, More, PAGES } from "./more";
+import { RoundButton, SCRIM_WITH_BAR, Scrims } from "./ui";
 import { HARDENED, WebPage } from "./web";
 import { ListScreen } from "./lists";
+import { NoteScreen, NotesTab, forgetDrafts } from "./notes";
 import { ExecuteView } from "./execute";
 import { SheetProvider, useSheet } from "./sheet";
 import { ExecuteProvider } from "./handoff";
 import { NewTaskProvider } from "./newtask";
+import { TabBar } from "./tabbar";
+import { VoiceNote } from "./voice";
 import { Opening } from "./opening";
 import { TaskScreen } from "./task";
 import { TaskChangesProvider, useTaskChanges } from "./task-changes";
 import { CalendarScreen } from "./calendar";
 import { TimelineScreen } from "./timeline";
 import { SessionsScreen } from "./sessions";
-import { ProjectScreen, ProjectsScreen } from "./projects";
+import { AreaScreen, ProjectScreen, ProjectsScreen } from "./projects";
 import { LockProvider, useLockOffer } from "./lock";
 
 // A development build (Metro) may use the hosted app running on the developer's computer, over USB (adb reverse).
@@ -31,6 +36,8 @@ const origin = (__DEV__ && devOrigin(process.env.EXPO_PUBLIC_PACEDMIND_DEV_ORIGI
 const api = createApi(origin);
 /** The pages pinned to the tab bar (ids from PAGES). */
 const PINS_KEY = "pacedmind.pins";
+/** What Home shows over today's tasks: "text" (the date and what's left) or "dots" (the dot display). */
+const HERO_KEY = "pacedmind.homeHero";
 /**
  * The planner's pages the phone shows as its own screens (lists.jsx, calendar.jsx, timeline.jsx, sessions.jsx,
  * projects.jsx), by path; a project's page (/project/<id>, without a task in its address) too. Anything else is the web page.
@@ -40,7 +47,9 @@ const NATIVE = {
 };
 const PROJECT_PATH = /^\/project\/([^/?#]+)$/;
 const TODOS_PATH = /^\/area\/([^/?#]+)\/todos$/;
-const nativeKind = (path) => NATIVE[path] ?? (PROJECT_PATH.test(path) ? "project" : TODOS_PATH.test(path) ? "todos" : "web");
+const AREA_PATH = /^\/area\/([^/?#]+)$/;
+const nativeKind = (path) => NATIVE[path]
+  ?? (PROJECT_PATH.test(path) ? "project" : TODOS_PATH.test(path) ? "todos" : AREA_PATH.test(path) ? "area" : "web");
 /** How far the page underneath moves back while another slides over it, as a share of the width. */
 const BEHIND = 0.28;
 
@@ -70,13 +79,20 @@ function OrWeb({ kind, url, title, origin, onClose, active, reload, children }) 
 }
 
 /**
- * The app: native screens first, like a chat app. Home (today, what the agents wait for you about, a box to add a
- * task), Agents (your computers' agent threads), up to two pinned pages, and More (every page of the planner, as
- * tiles). Home, Inbox and Upcoming come from the hosted app's small mobile API and are kept on the phone, so they open
- * at once; the planner's other pages slide in over them, with a back button. Signing in happens on the hosted app's
- * page, whose cookies the API requests use.
+ * The app: native screens first, like a chat app. Home (today, what the agents wait for you about), Notes (what you
+ * wrote down before it was a task), Execute (your computers' agent threads), up to two pinned pages, and More (every
+ * page of the planner, as tiles). Over them float the app's own controls, in glass on black: a round menu button at
+ * the top left, whose menu frosts the whole screen over (menu.jsx); at the foot the tabs as bare icons, and over them
+ * a bar that adds a task on Home and writes a note on Notes. Home, Notes, Inbox and
+ * Upcoming come from the hosted app's small mobile API and are kept on the phone, so they open at once; the planner's
+ * other pages slide in over them, with a back button. Signing in happens on the hosted app's page, whose cookies the
+ * API requests use.
  */
+/** The sides the app's frame keeps clear itself; the top is each page's own (see Companion). */
+const EDGES = ["bottom", "left", "right"];
+
 function Companion() {
+  const insets = useSafeAreaInsets();
   const [initial] = useState(() => cachedHome(origin));
   const [home, setHome] = useState(initial?.home ?? null);
   const [at, setAt] = useState(initial?.at ?? null);
@@ -91,6 +107,10 @@ function Companion() {
   const page = stack.length > 0;
   const blurTarget = useRef(null);
   const [pins, setPins] = useState([]);
+  const [hero, setHero] = useState("text");
+  // The menu: mounted while it shows, and how far it's open (the controls under it fade as it comes).
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu] = useState(() => new Animated.Value(0));
   const [reloads, setReloads] = useState({});
   // A hidden view that loads one page of the planner after start, so the first page you open finds the web engine
   // started and the planner's scripts in its cache.
@@ -98,8 +118,13 @@ function Companion() {
   const warmed = useRef(false);
   const execute = useRef({});
   const scroll = useRef(null);
-  // What Home lets the tab bar do: add a task.
+  // What Home lets the bar at the foot do: add a task. And Notes: write a note.
   const homeControls = useRef({});
+  const notesControls = useRef({});
+  // Counts the changes to notes made on a note's page, so the Notes tab reads them again.
+  const [notesChanged, setNotesChanged] = useState(0);
+  // The voice note being recorded, over everything.
+  const [voice, setVoice] = useState(false);
   const handledCallback = useRef(null);
   const { ask } = useSheet();
   const { clear: clearTaskChanges, revision } = useTaskChanges();
@@ -123,6 +148,7 @@ function Companion() {
     homeRead.current++;
     clearTaskChanges();
     forgetAll();
+    forgetDrafts();
     setHome(null);
     setSignedOut(true);
   }, [clearTaskChanges]);
@@ -189,7 +215,26 @@ function Companion() {
         if (Array.isArray(ids)) setPins(ids.filter((id) => PAGES.some((p) => p.id === id)).slice(-MAX_PINS));
       })
       .catch(() => {});
+    SecureStore.getItemAsync(HERO_KEY).then((saved) => { if (saved === "dots") setHero("dots"); }).catch(() => {});
   }, []);
+
+  function chooseHero(next) {
+    haptic.select();
+    setHero(next);
+    SecureStore.setItemAsync(HERO_KEY, next).catch(() => {});
+  }
+
+  function openMenu() {
+    haptic.select();
+    setMenuOpen(true);
+    // Unhurried: the frost comes over the page as the menu slides in, slower at its end.
+    Animated.timing(menu, { toValue: 1, duration: reduced ? 1 : 460, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }).start();
+  }
+
+  function closeMenu() {
+    Animated.timing(menu, { toValue: 0, duration: reduced ? 1 : 300, easing: Easing.bezier(0.4, 0, 0.6, 1), useNativeDriver: true })
+      .start(({ finished }) => { if (finished) setMenuOpen(false); });
+  }
 
   // Signing in through the system browser (Google) comes back as pacedmind://auth/callback with a PKCE code only.
   useEffect(() => {
@@ -209,11 +254,15 @@ function Companion() {
   // Android's back: out of a tab to Home, then out of the app. Registered once, so the pages' own handlers (WebPage,
   // ListScreen, registered after it) go back in their page first; Agents' page goes back through its controls.
   const now = useRef({});
-  useEffect(() => { now.current = { signedOut, page, tab, stack }; });
+  useEffect(() => { now.current = { signedOut, page, tab, stack, menuOpen }; });
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      const { signedOut: out, page: over, tab: current } = now.current;
+      const { signedOut: out, page: over, tab: current, menuOpen: inMenu } = now.current;
       if (out || over) return false;
+      if (inMenu) {
+        closeMenu();
+        return true;
+      }
       if (current === "agents" && execute.current.back?.()) return true;
       if (current !== "home") {
         select("home");
@@ -222,7 +271,7 @@ function Companion() {
       return false;
     });
     return () => subscription.remove();
-    // select only reads refs and setters.
+    // select and closeMenu only read refs and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -315,13 +364,32 @@ function Companion() {
   }
 
   const pinned = pins.map((id) => PAGES.find((p) => p.id === id)).filter(Boolean);
-  const tabs = [
+  const places = [
     { id: "home", label: "Home", icon: ICON.home },
+    { id: "notes", label: "Notes", icon: ICON.note },
     { id: "agents", label: "Execute", icon: ICON.terminal },
-    ...pinned.map((p) => ({ id: p.id, label: p.label, icon: p.icon })),
     { id: "more", label: "More", icon: ICON.grid },
   ];
-  const shown = (id) => [styles.content, tab !== id && styles.hidden, tab === id && {
+  const tabs = [places[0], places[1], places[2], ...pinned.map((p) => ({ id: p.id, label: p.label, icon: p.icon })), places[3]];
+  // The app's own screens have the menu's button floating over them; Execute and the planner's own pages keep their top.
+  const floats = tab === "home" || tab === "notes" || tab === "more" || pinned.some((p) => p.id === tab && nativeKind(p.path) !== "web");
+  // A voice note's conversation with an agent, in Agents on the computer it runs on.
+  function openConversation(link) {
+    if (!execute.current.openThread?.(link.origin, link.environmentId, link.threadId)) return false;
+    setStack([]);
+    select("agents");
+    return true;
+  }
+  // A task a note lists, as the lists' rows open one.
+  const openTask = (t) => open(t.href, t.key, { id: t.id, key: t.key, title: t.title, done: t.done, href: t.href });
+  const noteChanged = () => {
+    setNotesChanged((n) => n + 1);
+    // Tasks made from a note may be today's.
+    refresh();
+  };
+  // Every tab's page keeps the fade, the hidden ones too: a value no view uses any more stops its animation, and
+  // the page that mounts in the same pass would stay at zero.
+  const shown = (id) => [styles.content, tab !== id && styles.hidden, {
     opacity: fade, transform: [{ scale: fade.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }],
   }];
   // The page under the one at `i` moves back and darkens as it slides in.
@@ -331,6 +399,7 @@ function Companion() {
   const screen = (kind, { title, url, path, key, task, active, reload = 0, onClose }) => {
     const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload: reload + revision, onClose };
     if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={openWeb} onChanged={refresh} />;
+    if (kind === "note") return <NoteScreen note={task} api={api} onClose={onClose} onOpenTask={openTask} onThread={openConversation} onSignedOut={signOut} onChanged={noteChanged} active={active} />;
     if (kind === "calendar" || kind === "timeline") {
       const Screen = kind === "calendar" ? CalendarScreen : TimelineScreen;
       return <OrWeb kind={kind} url={url} title={title} origin={origin} onClose={onClose} active={active} reload={reload}>
@@ -343,6 +412,9 @@ function Companion() {
     if (kind === "project") {
       return <ProjectScreen key={path} id={decodeURIComponent(PROJECT_PATH.exec(path)[1])} {...common} url={url} title={title} onOpenWeb={openWeb} />;
     }
+    if (kind === "area") {
+      return <AreaScreen key={path} id={decodeURIComponent(AREA_PATH.exec(path)[1])} {...common} url={url} title={title} onOpenWeb={openWeb} />;
+    }
     if (kind === "todos") {
       const id = decodeURIComponent(TODOS_PATH.exec(path)[1]);
       return <OrWeb kind={kind} url={url} title={title} origin={origin} onClose={onClose} active={active} reload={reload}>
@@ -354,19 +426,25 @@ function Companion() {
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView edges={EDGES} style={styles.screen}>
       <StatusBar style="light" />
-      {/* Inside the safe area's padding: an absolute child of the SafeAreaView itself would start under the camera. */}
+      {/* Edge to edge at the top: the pages keep clear of the status bar themselves (`insets.top`), so the menu's
+          frost and a page's shade go under it, as the system's own apps do. */}
       <View style={styles.content}>
         <Animated.View style={[styles.content, page && { transform: [{ translateX: behind(0) }] }]}>
-          <BlurTargetView ref={blurTarget} style={styles.content}>
+          <BlurTargetView ref={blurTarget} style={[styles.content, { paddingTop: insets.top }]}>
             <Animated.View style={shown("home")}>
-              <Home home={home} error={error} at={at} api={api} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll}
-                controls={homeControls} start={!opening} awake={tab === "home" && stack.length === 0} onExecute={() => {
+              <Home home={home} error={error} at={at} api={api} origin={origin} onRefresh={refresh} onChange={change} onOpen={open} onSignedOut={signOut} scroll={scroll}
+                controls={homeControls} start={!opening} awake={tab === "home" && stack.length === 0 && !menuOpen} hero={hero} onExecute={() => {
                   haptic.select();
                   select("agents");
                 }} />
             </Animated.View>
+            {opened.has("notes") && <Animated.View style={shown("notes")}>
+              <NotesTab origin={origin} api={api} controls={notesControls} reload={(reloads.notes ?? 0) + notesChanged} onSignedOut={signOut} onChanged={refresh}
+                onOpenNote={(n) => open(`/notes/${n.id}`, "Note", n, "note")} onOpenTask={openTask} />
+              <Scrims bottom={SCRIM_WITH_BAR} />
+            </Animated.View>}
             {opened.has("agents") && <Animated.View style={[shown("agents"), styles.aboveTabs]}>
               <ExecuteView controls={execute} api={api} origin={origin} onSignedOut={signOut} active={tab === "agents" && !page} />
             </Animated.View>}
@@ -375,46 +453,69 @@ function Companion() {
               return (
                 <Animated.View key={p.id} style={[shown(p.id), kind === "web" && styles.aboveTabs]}>
                   {screen(kind, { title: p.label, path: p.path, url: `${origin}${p.path}`, key: reloads[p.id] ?? 0, reload: reloads[p.id] ?? 0, active: tab === p.id && !page })}
+                  {kind !== "web" && <Scrims />}
                 </Animated.View>
               );
             })}
             {opened.has("more") && <Animated.View style={shown("more")}>
-              <More inbox={home?.inbox ?? 0} pins={pins} onOpen={open} onHold={hold} />
+              <More inbox={home?.inbox ?? 0} pins={pins} onOpen={open} onHold={hold} hero={hero} onHero={chooseHero} />
+              <Scrims />
             </Animated.View>}
           </BlurTargetView>
-          {/* Floating frosted glass: the tabs in a pill (the one you're on opens to its name), and + for a new task. */}
-          <Animated.View pointerEvents="box-none" style={[styles.dock, { transform: [{ translateY: dock.interpolate({ inputRange: [0, 1], outputRange: [0, 110] }) }] }]}>
-            <View style={styles.tabBar} accessibilityRole="tablist">
-              {tab !== "agents" && <BlurView blurTarget={blurTarget} intensity={50} tint="dark"
-                blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />}
-              <View style={[styles.tabTint, tab === "agents" && styles.tabSolid]} />
-              {tabs.map(({ id, label, icon }) => {
-                const selected = tab === id;
-                const count = id === "home" ? (home?.asks?.length ?? 0) : 0;
-                // A pinned page's tab: hold it to unpin it (as its tile in More does).
-                const page = pinned.find((p) => p.id === id);
-                return <Pressable key={id} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{ selected }}
+          {/* The app's own controls, floating over the page in glass; they fade as the menu comes over them. */}
+          <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { top: insets.top, opacity: menu.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]}>
+            {floats && <RoundButton icon={ICON.menu} label="Menu" size={46} onPress={openMenu} style={styles.menuButton} />}
+            {(tab === "more" || tab === "notes") && <View pointerEvents="none" style={styles.tabTitle}>
+              <Text accessibilityRole="header" style={styles.tabTitleText}>{tab === "more" ? "More" : "Notes"}</Text>
+            </View>}
+            <Animated.View pointerEvents="box-none" style={[styles.dock, { transform: [{ translateY: dock.interpolate({ inputRange: [0, 1], outputRange: [0, 150] }) }] }]}>
+              {/* The bar: on Home a tap writes a task, with the keyboard up at once; on Notes it writes a note. */}
+              {(tab === "home" || tab === "notes") && <Pressable accessibilityRole="button" accessibilityLabel={tab === "home" ? "Add a task" : "Write a note"}
+                onPress={() => (tab === "home" ? homeControls.current.add?.() : notesControls.current.write?.())}
+                style={({ pressed }) => [styles.composer, pressed && styles.pressed]}>
+                <BlurView blurTarget={blurTarget} intensity={50} tint="dark" blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
+                <View style={[StyleSheet.absoluteFill, styles.frost]} />
+                <View style={styles.composerSide}><Icon d={tab === "home" ? ICON.plus : ICON.edit} size={tab === "home" ? 22 : 19} width={1.9} color={COLOR.fg2} /></View>
+                <Text numberOfLines={1} style={styles.composerText}>{tab === "home" ? "Add a task…" : "Write a note…"}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Record a voice note" hitSlop={4}
                   onPress={() => {
-                    if (!selected) haptic.select();
-                    select(id);
-                  }} onLongPress={id === "agents" && selected ? agentsMenu : page ? () => hold(page) : undefined}
-                  accessibilityHint={page ? "Hold to unpin it from the tab bar." : undefined}
-                  style={({ pressed }) => [styles.tab, selected && styles.tabOn, pressed && styles.tabPressed]}>
-                  <View>
-                    <Icon d={icon} size={21} color={selected ? COLOR.strong : COLOR.mut2} width={selected ? 2 : 1.7} />
-                    {count > 0 && <View style={styles.badge} />}
-                  </View>
-                  {selected && <Text numberOfLines={1} style={styles.tabLabelOn}>{label}</Text>}
-                </Pressable>;
-              })}
-            </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="New task" onPress={() => {
+                    haptic.select();
+                    setVoice(true);
+                  }} style={({ pressed }) => [styles.composerSide, pressed && styles.pressed]}>
+                  <Icon d={ICON.mic} size={21} width={1.8} color={COLOR.fg2} />
+                </Pressable>
+              </Pressable>}
+              <TabBar tab={tab} full={tabs.length > 5} reduced={reduced}
+                tabs={tabs.map((t) => {
+                  // A pinned page's tab: hold it to unpin it (as its tile in More does).
+                  const page = pinned.find((p) => p.id === t.id);
+                  return {
+                    ...t, count: t.id === "home" ? (home?.asks?.length ?? 0) : 0, hint: page ? "Hold to unpin it from the tab bar." : undefined,
+                    onHold: t.id === "agents" && tab === t.id ? agentsMenu : page ? () => hold(page) : undefined,
+                  };
+                })}
+                onSelect={(id) => {
+                  if (id !== tab) haptic.select();
+                  select(id);
+                }} />
+            </Animated.View>
+          </Animated.View>
+          {menuOpen && <Menu progress={menu} blurTarget={blurTarget} origin={origin} api={api} tabs={places} tab={tab} inbox={home?.inbox ?? 0} top={insets.top}
+            onClose={closeMenu}
+            onTab={(id) => {
+              closeMenu();
+              if (id !== tab) haptic.select();
+              select(id);
+            }}
+            onOpen={(path, title) => {
+              closeMenu();
+              open(path, title);
+            }}
+            onNewTask={() => {
+              closeMenu();
               if (tab !== "home") select("home");
               homeControls.current.add?.();
-            }} style={({ pressed }) => [styles.fab, pressed && styles.tabPressed]}>
-              <Icon d={ICON.plus} size={22} width={1.8} color={COLOR.strong} />
-            </Pressable>
-          </Animated.View>
+            }} />}
           {page && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade(0) }]} />}
         </Animated.View>
         {stack.map((entry, i) => {
@@ -422,12 +523,24 @@ function Companion() {
           const x = entry.progress.interpolate({ inputRange: [0, 1], outputRange: [width, 0] });
           return (
             <Animated.View key={entry.key} pointerEvents={top && !entry.closing ? "auto" : "none"}
-              style={[StyleSheet.absoluteFill, styles.page, { transform: [{ translateX: top ? x : Animated.add(x, behind(i + 1)) }] }]}>
+              style={[StyleSheet.absoluteFill, styles.page, { paddingTop: insets.top, transform: [{ translateX: top ? x : Animated.add(x, behind(i + 1)) }] }]}>
               {screen(entry.kind, { ...entry, active: top, onClose: closePage })}
               {!top && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.shade, { opacity: shade(i + 1) }]} />}
             </Animated.View>
           );
         })}
+        {voice && <VoiceNote api={api} dots={hero === "dots"} onClose={(changed) => {
+          setVoice(false);
+          if (changed) noteChanged();
+        }} onSaved={(note) => {
+          setVoice(false);
+          noteChanged();
+          open(`/notes/${note.id}`, "Note", note, "note");
+        }} onThread={(link) => {
+          setVoice(false);
+          noteChanged();
+          openConversation(link);
+        }} />}
       </View>
       {warm && <View pointerEvents="none" style={styles.warm} importantForAccessibility="no-hide-descendants">
         <WebView {...HARDENED} source={{ uri: `${origin}/today` }} style={styles.warmView}
@@ -446,7 +559,7 @@ export default function App() {
       <LockProvider>
         <SheetProvider>
           <TaskChangesProvider api={api}>
-            <ExecuteProvider api={api}><NewTaskProvider api={api}><Companion /></NewTaskProvider></ExecuteProvider>
+            <ExecuteProvider api={api}><NewTaskProvider api={api} origin={origin}><Companion /></NewTaskProvider></ExecuteProvider>
           </TaskChangesProvider>
         </SheetProvider>
       </LockProvider>
@@ -462,24 +575,20 @@ const styles = StyleSheet.create({
   shade: { backgroundColor: "#000" },
   // A view that can't scroll under the glass (a web page) stops above it.
   aboveTabs: { paddingBottom: TAB_H },
-  dock: { position: "absolute", left: 0, right: 0, bottom: 0, height: TAB_H, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10 },
-  tabBar: {
-    height: 54, borderRadius: 27, flexDirection: "row", alignItems: "center", paddingHorizontal: 6, gap: 2, overflow: "hidden",
-    borderWidth: 1, borderColor: "rgba(255,255,255,0.07)",
-    shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: 0, height: 10 }, elevation: 12,
+  // Where a page's back button would be: the tabs' own screens leave that row empty for it.
+  menuButton: { position: "absolute", top: 17, left: EDGE },
+  tabTitle: { position: "absolute", top: 17, left: 80, right: 80, height: 46, alignItems: "center", justifyContent: "center" },
+  tabTitleText: { color: COLOR.strong, fontSize: 17, fontWeight: "600" },
+  dock: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  // The bar over the tabs: glass, frosted where the page shows through.
+  composer: {
+    marginHorizontal: EDGE, marginBottom: 10, height: 50, borderRadius: 25, flexDirection: "row", alignItems: "center", paddingHorizontal: 6, overflow: "hidden",
+    borderWidth: 1, borderColor: HAIRLINE,
   },
-  tabTint: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(12,12,14,0.62)" },
-  tabSolid: { backgroundColor: COLOR.ctl },
-  tab: { height: 42, minWidth: 48, borderRadius: 21, paddingHorizontal: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
-  tabOn: { backgroundColor: "rgba(255,255,255,0.08)", paddingRight: 16 },
-  tabPressed: { opacity: 0.7, transform: [{ scale: 0.95 }] },
-  tabLabelOn: { color: COLOR.strong, fontSize: 14, fontWeight: "500" },
-  // Not frosted: a second live blur would cost every scrolled frame again.
-  fab: {
-    width: 54, height: 54, borderRadius: 27, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(22,22,25,0.94)",
-    borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", elevation: 12,
-  },
-  badge: { position: "absolute", top: -2, right: -4, width: 9, height: 9, borderRadius: 5, backgroundColor: COLOR.accent, borderWidth: 1.5, borderColor: COLOR.bg },
+  frost: { backgroundColor: GLASS.backgroundColor },
+  composerSide: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
+  composerText: { flex: 1, color: "#9a9aa0", fontSize: 16, marginLeft: 2 },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
   warm: { position: "absolute", left: 0, bottom: 0, width: 1, height: 1, opacity: 0 },
   warmView: { width: 1, height: 1 },
 });

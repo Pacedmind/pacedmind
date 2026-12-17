@@ -174,13 +174,13 @@ export function Computers({ api, origin, paired, onPaired, onCode, onSignedOut, 
   return (
     <ScrollView contentContainerStyle={styles.scroll}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} tintColor={COLOR.mut} colors={[COLOR.accent]} progressBackgroundColor={COLOR.ctl} />}>
-      <PageHead title="Your agents">
+      <PageHead bare title="Your agents">
         <Text style={[SUBTITLE, styles.lead]}>
           Pick a computer to see and start its agents&apos; threads here. Your phone needs the same Wi-Fi, or Tailscale on both.
         </Text>
       </PageHead>
 
-      {/* Where a request to a computer stands, on its own surface; its one main action (Try again) in navy. */}
+      {/* Where a request to a computer stands, on its own surface; its one main action (Try again) in white. */}
       {pairing && <Group>
         <View style={styles.status}>
           {pairing.state === "failed"

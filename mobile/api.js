@@ -70,21 +70,38 @@ export function createApi(origin) {
     // An area's open to-dos (its tasks in no project).
     todos: (id) => call(`/api/mobile/list?which=todos&id=${encodeURIComponent(id)}`),
     // Puts a project or an area aside (hidden true), or back.
+    /** Deletes a project; its tasks stay in its area (the answer's `kept` says how many). */
+    deleteProject: (id) => call(`/api/mobile/projects/${encodeURIComponent(id)}`, { method: "DELETE", body: {} }),
+    /**
+     * Changes an activity from one of its days: `{ occurrence, title?, start?, end? }` (`occurrence` as the server gave
+     * it for that day); one that repeats changes every time it comes. `deleteEvent` deletes all of it.
+     */
+    changeEvent: (eventId, change) => call(`/api/mobile/events/${eventId}`, { method: "POST", body: change }),
+    deleteEvent: (eventId, occurrence) => call(`/api/mobile/events/${eventId}`, { method: "DELETE", body: { occurrence } }),
     hide: (kind, id, hidden) => call("/api/mobile/hide", { method: "POST", body: { kind, id, hidden } }),
     answer: (id, answer, code) => call("/api/mobile/answer", { method: "POST", body: { id, answer, ...(code ? { code } : {}) } }),
     computers: () => call("/api/mobile/computers"),
     askToPair: (body) => call("/api/mobile/pair", { method: "POST", body }),
     pairState: (id) => call(`/api/mobile/pair?id=${encodeURIComponent(id)}`),
     withdrawPair: (id) => call(`/api/mobile/pair?id=${encodeURIComponent(id)}`, { method: "DELETE", body: {} }),
+    // Notes: what you wrote or said before it was a task. Each answer with a note has it as the lists show it.
+    notes: () => call("/api/mobile/notes"),
+    note: (id) => call(`/api/mobile/notes/${id}`),
+    addNote: (body, voice) => call("/api/mobile/notes", { method: "POST", body: { body, ...(voice ? { voice: true } : {}) } }),
+    // `change`: { body } rewrites it; { projectId, areaId } sorts it (both null: not sorted).
+    updateNote: (id, change) => call(`/api/mobile/notes/${id}`, { method: "POST", body: change }),
+    deleteNote: (id) => call(`/api/mobile/notes/${id}`, { method: "DELETE", body: {} }),
+    // Makes tasks from a note: one for each open list item, else one from the whole note.
+    noteTasks: (id) => call(`/api/mobile/notes/${id}/tasks`, { method: "POST", body: {} }),
   };
 }
 
 /**
- * What the phone last saw (Home, Inbox, Upcoming, your computers), so each opens on it at once and works offline. In
+ * What the phone last saw (Home, Inbox, Upcoming, your notes, your computers), so each opens on it at once and works offline. In
  * the app's own storage (backups are off); kept per origin, and deleted when the account signs out.
  */
 const savedFile = (name) => new File(Paths.document, `${name}.json`);
-const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects"];
+const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects", "notes"];
 /** Saved one per item: `project-<id>`. */
 const SAVED_EACH = ["project-", "days-", "task-"];
 

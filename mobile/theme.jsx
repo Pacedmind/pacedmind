@@ -4,17 +4,24 @@ import * as Haptics from "expo-haptics";
 import Svg, { Circle, Path } from "react-native-svg";
 
 /**
- * The planner's dark palette (src/app/globals.css). As there: color means identity (areas and projects), state is
- * grayscale, the accent is only for now and selection, and muted red only for overdue.
+ * The phone's palette: black and white, greys between. Color means identity (areas, projects, the agents' marks),
+ * state is grayscale, and muted red is only for overdue. What is now, chosen or waits for you is white (`accent`):
+ * the phone has no blue.
  */
 export const COLOR = {
   bg: "#010101", raised: "#08080a", sel: "#101012", line: "#121214", line2: "#1a1a1d", ctl: "#1b1b1e",
   strong: "#ededef", fg: "#e4e4e7", fg2: "#d4d4d8", mut: "#a1a1a8", mut2: "#8a8a91", dim: "#78787e", faint: "#4a4a4f",
-  accent: "#95abd9", accentStrong: "#2e4b91", accentFg: "#bbcbeb", danger: "#d9776e", lineStrong: "#3a3a3f", ink: "#ffffff",
+  accent: "#f4f4f5", accentStrong: "#ededef", accentFg: "#d4d4d8", danger: "#d9776e", lineStrong: "#3a3a3f", ink: "#ffffff",
+  /** What's written on white (the one filled button, a lit action). */
+  onLight: "#0a0a0b",
 };
 
-/** The tab bar's height above the system's bottom inset: screens leave this much room under their last row. */
-export const TAB_H = 72;
+/** The row of tabs at the foot of the screen, above the system's bottom inset: screens leave this much room under their last row. */
+export const TAB_H = 58;
+/** The bar over the tabs where a screen has one (Home's "Add a task…"), with the gap under it. */
+export const COMPOSER_H = 58;
+/** Where a tab's own content starts, under the round buttons floating at the top (the menu's, a page's back). */
+export const HEAD_H = 74;
 
 /**
  * Motion: springs that settle without a wobble, as the system's own sheets and pages do. `SPRING` for pages and
@@ -145,6 +152,7 @@ export const ICON = {
   question: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0 M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3 M12 17h.01",
   shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
   plus: "M12 5v14 M5 12h14",
+  minus: "M5 12h14",
   key: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z M16.5 7.5h.01",
   external: "M15 3h6v6 M10 14L21 3 M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
   down: "M6 9l6 6 6-6",
@@ -157,11 +165,18 @@ export const ICON = {
   later: "M4 12h13 M13 7l5 5-5 5 M21 5v14",
   pin: "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z",
   lock: "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M7 11V7a5 5 0 0 1 10 0v4",
+  menu: "M4 9h16 M4 15h11",
+  edit: "M12 20h9 M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+  x: "M18 6L6 18 M6 6l12 12",
+  note: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5 M9 13h6 M9 17h4",
+  mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z M19 10v2a7 7 0 0 1-14 0v-2 M12 19v3",
+  flag: "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z M4 22v-7",
 };
 
-export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8 }) {
+/** An icon as a line drawing; `filled` fills its shape too (the play triangle). */
+export function Icon({ d, size = 22, color = COLOR.mut2, width = 1.8, filled }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill={filled ? color : "none"} stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round">
       <Path d={d} />
     </Svg>
   );
@@ -199,15 +214,21 @@ export const AGENT_COLOR = { claude: "#d97757", codex: "#7b8cff" };
 export const SWIPE_FAR = 96;
 
 export const EDGE = 20;
-export const INSET = 20;
-/** A raised surface (a card, a group of rows): one fill, one hairline, one radius everywhere. */
-export const SURFACE = { backgroundColor: "#0c0c0e", borderWidth: 1, borderColor: "#1c1c1f", borderRadius: 24 };
-/** A page's name, light and large as Today's. */
-export const TITLE = { color: COLOR.strong, fontSize: 34, lineHeight: 40, fontWeight: "300", letterSpacing: -0.8 };
+export const INSET = 16;
+/** The hairline round every surface: a little light on its edge. */
+export const HAIRLINE = "rgba(255,255,255,0.075)";
+/** A raised surface (a card, a group of rows): one grey on the black page, one hairline, one radius everywhere. */
+export const SURFACE = { backgroundColor: "#1c1c1e", borderWidth: 1, borderColor: HAIRLINE, borderRadius: 22 };
+/** The surface in front (Home's top card, a tile): a step lighter. */
+export const FRONT = "#262628";
+/** Glass: what floats over the page (the round buttons at the top, the bar at the foot). Frosted where a blur lies under it. */
+export const GLASS = { backgroundColor: "rgba(42,42,45,0.86)", borderWidth: 1, borderColor: HAIRLINE };
+/** A thing's own name at the top of its page (a project, a task): large and semibold. A page's name is in its bar (ui.jsx Page). */
+export const TITLE = { color: COLOR.strong, fontSize: 26, lineHeight: 32, fontWeight: "600", letterSpacing: -0.4 };
 /** What a page's title says under it (a date, a count). */
 export const SUBTITLE = { color: COLOR.dim, fontSize: 14, marginTop: 2 };
-/** A section's name over its rows: small, grey, sentence case. */
-export const LABEL = { color: COLOR.dim, fontSize: 13, fontWeight: "500", marginBottom: 10, marginLeft: 2 };
+/** A section's name over its card: small, grey, sentence case. */
+export const LABEL = { color: COLOR.mut2, fontSize: 13, fontWeight: "500", marginBottom: 8, marginLeft: 6 };
 
 /**
  * Icons drawn in dots, as the dot display draws: rows of a small grid, "1" lit. For the few controls that sit with

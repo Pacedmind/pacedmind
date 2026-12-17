@@ -1,14 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Animated, BackHandler, Dimensions, Easing, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
+  Animated, BackHandler, Dimensions, Easing, KeyboardAvoidingView, Modal, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View,
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Line } from "react-native-svg";
 import { SignedOut, cache, cached, cachedHome } from "./api";
-import { COLOR, EDGE, FadeIn, ICON, Icon, SNAP, SUBTITLE, SURFACE, TAB_H, TITLE, TYPE, animateLayout, haptic, useReducedMotion } from "./theme";
+import { COLOR, EDGE, FadeIn, ICON, Icon, LABEL, SNAP, SURFACE, TAB_H, TYPE, animateLayout, haptic, useReducedMotion } from "./theme";
 import { EventRow, LoadingGroup, TaskRow, shortDate, timeOf } from "./tasks";
-import { Button, Choice, Fact, Group, PageHead, RoundButton, Row, SCRIM, SELECTED, SHEET, SheetHead, Track } from "./ui";
+import { Button, Choice, Fact, Field, Group, RoundButton, Row, SCRIM, SELECTED, SHEET, SheetHead, Track } from "./ui";
 import { useSheet } from "./sheet";
 import { useTaskChanges } from "./task-changes";
 import { useLock } from "./lock";
@@ -132,7 +132,7 @@ function sortDay(d) {
   const anyTasks = [];
   for (const e of d?.events ?? []) {
     const span = eventSpan(e, d.date);
-    if (span.allDay) anyEvents.push({ ...e, start: e.start.slice(0, 10), end: null });
+    if (span.allDay) anyEvents.push({ ...e, start: e.start.slice(0, 10), end: null, event: e });
     else timed.push({ kind: "event", id: `e${e.id}`, event: e, title: e.title, from: span.from, to: span.to, done: e.done });
   }
   for (const t of d?.tasks ?? []) {
@@ -264,7 +264,7 @@ function useSwipe(onStep) {
  * Calendar as the phone's own screen. The month is its title (tap it for the month's grid, swipe that for other
  * months), the week runs under it (swipe it for other weeks), and the chosen day below as hours from 00:00 to 24:00
  * (swipe it for the next or previous day), with what has no time above them. The rule of the whole app holds here:
- * dots are what's still ahead, solid lines what's done or happening now, navy is now and what you chose.
+ * dots are what's still ahead, solid lines what's done or happening now, white is now and what you chose.
  *
  * Tap an empty hour to plan one of the day's tasks there; hold a task to give it another time, any time that day, or
  * take it off the calendar. Days come from the mobile API (mobileDays), a week (or the month's six) at a time, and are
@@ -478,6 +478,32 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
     }
   }
 
+  /**
+   * Saves a change to an activity from the sheet (`{ title?, start?, end? }`), or deletes it (no change), then reads
+   * the weeks it's in again. Answers what went wrong, for the sheet to say; nothing when it's done.
+   */
+  async function changeEvent(event, change) {
+    // A PacedMind from before it named them: the id is "<event>-<start>".
+    const id = event.eventId ?? Number(String(event.id).slice(0, String(event.id).indexOf("-")));
+    const occurrence = event.occurrence ?? event.start;
+    try {
+      if (change) await api.changeEvent(id, { occurrence, ...change });
+      else await api.deleteEvent(id, occurrence);
+      haptic.success();
+      setSheetOpen(false);
+      for (const monday of new Set([day, change?.start?.slice(0, 10)].filter(Boolean).map(mondayOf))) load(monday);
+      if (month) load(mondayOf(month), 42);
+      return null;
+    } catch (e) {
+      if (e instanceof SignedOut) {
+        onSignedOut?.();
+        return null;
+      }
+      haptic.warning();
+      return e.status === 404 || e.status === 405 ? "Changing activities comes with the next PacedMind update." : e.message;
+    }
+  }
+
   // What an empty hour offers: the day's open tasks without a time, and on today what Home has (overdue, due, planned).
   const candidates = useMemo(() => {
     if (sheet?.kind !== "slot") return [];
@@ -511,19 +537,19 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
   return (
     <View style={styles.screen}>
       <View style={styles.top}>
-        {/* Opened from More, the way back is over the title; the title is the month, and opens its grid. */}
-        <PageHead onBack={onClose}>
-          <View style={styles.titleRow}>
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: !!month }}
-              accessibilityLabel={`${title}. ${month ? "Hide" : "Show"} the month`} onPress={toggleMonth} hitSlop={8} style={styles.titleButton}>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[TITLE, styles.title]}>{title}</Text>
-              <View style={month ? styles.chevronOpen : null}><Icon d={ICON.down} size={20} width={1.6} color={COLOR.dim} /></View>
-            </Pressable>
-            {away ? <RoundButton icon={TODAY_ICON} label="Back to today" onPress={() => pick(today)} /> : null}
-          </View>
-          <Text numberOfLines={1} style={SUBTITLE}>{dayWords(day, today)}</Text>
-          {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
-        </PageHead>
+        {/* The bar, as on every page: the way back (opened from the menu), the month in the middle, which opens its
+            grid, and the way back to today when you're elsewhere. */}
+        <View style={styles.bar}>
+          {onClose ? <RoundButton icon={ICON.back} label="Back" size={46} onPress={onClose} /> : <View style={styles.barSide} />}
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: !!month }}
+            accessibilityLabel={`${title}. ${month ? "Hide" : "Show"} the month`} onPress={toggleMonth} hitSlop={8} style={styles.titleButton}>
+            <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>{title}</Text>
+            <View style={month ? styles.chevronOpen : null}><Icon d={ICON.down} size={16} width={1.8} color={COLOR.mut} /></View>
+          </Pressable>
+          {away ? <RoundButton icon={TODAY_ICON} label="Back to today" size={46} onPress={() => pick(today)} /> : <View style={styles.barSide} />}
+        </View>
+        <Text numberOfLines={1} style={[LABEL, styles.dayLine]}>{dayWords(day, today)}</Text>
+        {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
 
         {month ? <MonthGrid month={month} day={day} today={today} markFor={markFor} onPick={pick} onStep={stepMonth}
           x={reduced ? 0 : monthX} swipe={monthSwipe} /> : (
@@ -562,7 +588,8 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
               {tasks.length > 0 && <Track done={doneCount} total={tasks.length} style={styles.summaryTrack} />}
             </View>
             {anyCount > 0 && <Group label="Any time" count={openAny || null}>
-              {sorted.anyEvents.map((e, i) => <EventRow key={e.id} event={e} last={!sorted.anyTasks.length && i === sorted.anyEvents.length - 1} />)}
+              {sorted.anyEvents.map((e, i) => <EventRow key={e.id} event={e} last={!sorted.anyTasks.length && i === sorted.anyEvents.length - 1}
+                onPress={() => showEvent({ kind: "event", event: e.event, title: e.title, allDay: true, done: e.done })} />)}
               {sorted.anyTasks.map((t, i) => (
                 <TaskRow key={t.id} task={t} overdue={!t.done && !!t.due && t.due.slice(0, 10) < today}
                   last={!openAny && i === sorted.anyTasks.length - 1}
@@ -596,7 +623,7 @@ export function CalendarScreen({ origin, api, onClose, onOpen, onSignedOut, onMi
       </Animated.View>
 
       <PlanSheet sheet={sheet} open={sheetOpen} onClose={closeSheet} day={day} today={today} minute={minute}
-        candidates={candidates} onPlan={plan} />
+        candidates={candidates} onPlan={plan} onEvent={changeEvent} />
     </View>
   );
 }
@@ -615,8 +642,8 @@ function Mark({ mark }) {
 }
 
 /**
- * The month as six weeks from the Monday on or before its first: today's number in navy, the chosen day outlined in
- * navy, the days gone dimmer, the other months' days faint, and under each number what it holds (Mark). Its head says
+ * The month as six weeks from the Monday on or before its first: today's number in white, the chosen day outlined in
+ * white, the days gone dimmer, the other months' days faint, and under each number what it holds (Mark). Its head says
  * how many days have something; the round buttons, or a swipe, go to the month before or after.
  */
 function MonthGrid({ month, day, today, markFor, onPick, onStep, x, swipe }) {
@@ -684,7 +711,7 @@ const HourLabels = memo(function HourLabels({ pastUntil, hide }) {
     : <Text key={h} style={[styles.hour, { top: TOP + h * HOUR - 7 }, h <= pastUntil && styles.hourPast]}>{pad(h)}</Text>));
 });
 
-/** Every half hour as a place to tap: pressed, it shows its time in navy; let go, it plans something there (`onSlot`). */
+/** Every half hour as a place to tap: pressed, it shows its time in white; let go, it plans something there (`onSlot`). */
 const Slots = memo(function Slots({ onSlot }) {
   return Array.from({ length: 48 }, (_, i) => {
     const time = clock(i * 30);
@@ -697,7 +724,7 @@ const Slots = memo(function Slots({ onSlot }) {
   });
 });
 
-/** The navy line across the hours at the time now, with the time in the hours' column. */
+/** The white line across the hours at the time now, with the time in the hours' column. */
 function NowLine({ minute }) {
   const y = TOP + (minute / 60) * HOUR;
   return (
@@ -709,7 +736,7 @@ function NowLine({ minute }) {
   );
 }
 
-/** A block's rail on its left: navy while it's on, grey ahead, dim once done. */
+/** A block's rail on its left: white while it's on, grey ahead, dim once done. */
 function Rail({ state }) {
   return <View style={[styles.railSolid, { backgroundColor: state === "now" ? COLOR.accent : state === "ahead" ? COLOR.mut2 : COLOR.faint }]} />;
 }
@@ -755,7 +782,7 @@ function Block({ item, state, top, left, width, height, onOpen, onHold, onToggle
  * The calendar's sheet, as the app's own sheets look (SHEET, SheetHead, the scrim): a task for an empty hour (`slot`),
  * a time for a held task (`time`), or an event's details (`event`). It steps aside while the app is locked.
  */
-function PlanSheet({ sheet, open, onClose, day, today, minute, candidates, onPlan }) {
+function PlanSheet({ sheet, open, onClose, day, today, minute, candidates, onPlan, onEvent }) {
   const insets = useSafeAreaInsets();
   const { locked } = useLock();
   const reduced = useReducedMotion();
@@ -770,15 +797,16 @@ function PlanSheet({ sheet, open, onClose, day, today, minute, candidates, onPla
   if (!sheet) return null;
   return (
     <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <View style={styles.modal}>
+      {/* Over the keyboard: an activity's title is typed in the sheet. */}
+      <KeyboardAvoidingView behavior="padding" style={styles.modal}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Cancel" onPress={onClose} />
         <Animated.View accessibilityViewIsModal
           style={[SHEET, { paddingBottom: insets.bottom + 14, transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }] }]}>
           {sheet.kind === "slot" ? <SlotChoice time={sheet.time} day={day} today={today} tasks={candidates} maxHeight={height * 0.46} onPlan={onPlan} onClose={onClose} />
             : sheet.kind === "time" ? <TimeChoice task={sheet.task} day={day} today={today} minute={minute} width={width} onPlan={onPlan} onClose={onClose} />
-              : <EventDetails item={sheet.item} day={day} today={today} onClose={onClose} />}
+              : <EventDetails key={`${sheet.item.event.id}-${open}`} item={sheet.item} day={day} today={today} onClose={onClose} onChange={onEvent} />}
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -837,35 +865,129 @@ function TimeChoice({ task, day, today, minute, width, onPlan, onClose }) {
   );
 }
 
-/** An event's details, as facts: its day, its time and how long it is, and whether you marked it done. */
-function EventDetails({ item, day, today, onClose }) {
+/** The latest start a quarter-hour step gives an activity, and its shortest length: it starts and ends on one day. */
+const STEP = 15;
+const LAST = DAY_MIN - STEP;
+
+/**
+ * An event's details, as facts: its day, its time and how long it is, and whether you marked it done. **Edit** turns
+ * them into its title and three steppers (day, start, length, in quarter hours); **Delete** asks once more. One whose
+ * day and time the phone leaves to the planner (all day, another time zone: `fixed`) changes its title only.
+ * `onChange(event, change)` saves (no change deletes) and answers what went wrong.
+ */
+function EventDetails({ item, day, today, onClose, onChange }) {
+  const event = item.event;
+  const fixed = !!event.fixed || !!item.allDay;
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(item.title);
+  const [date, setDate] = useState(day);
+  const [from, setFrom] = useState(item.from ?? 0);
+  const [span, setSpan] = useState((item.to ?? 0) - (item.from ?? 0));
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const [problem, setProblem] = useState(null);
+
+  const moved = !fixed && (date !== day || from !== item.from || span !== item.to - item.from);
+  const name = title.trim();
+  const step = (set, by) => {
+    haptic.select();
+    setProblem(null);
+    set(by);
+  };
+  // A start or a length off the quarter hours first goes to the nearest one that way.
+  const snap = (m, by) => (by > 0 ? Math.floor(m / STEP) : Math.ceil(m / STEP)) * STEP + by;
+  const startAt = (by) => step(setFrom, (m) => Math.max(0, Math.min(LAST - Math.min(span, LAST), snap(m, by))));
+  const lasting = (by) => step(setSpan, (m) => Math.max(STEP, Math.min(LAST - from, snap(m, by))));
+
+  async function send(kind, change) {
+    setBusy(kind);
+    const wrong = await onChange(event, change);
+    setBusy(null);
+    setProblem(wrong);
+  }
+  function save() {
+    if (!name) return setProblem("Give it a title first.");
+    if (name === item.title && !moved) return setEditing(false);
+    return send("save", {
+      ...(name !== item.title ? { title: name } : {}),
+      ...(moved ? { start: `${date}T${clock(from)}`, end: `${date}T${clock(from + span)}` } : {}),
+    });
+  }
+
+  if (!editing) {
+    return (
+      <>
+        <SheetHead kicker="Calendar" title={item.title} />
+        <Group style={styles.sheetGroup}>
+          <Fact icon={ICON.calendar} label="Day" value={dayWords(day, today)} />
+          {item.allDay ? <Fact icon={ICON.clock} label="Time" value="All day" last={!item.done && !event.repeats} />
+            : <>
+              <Fact icon={ICON.clock} label="Time" value={`${clock(item.from)} – ${clock(item.to)}`} />
+              <Fact label="Length" value={length(item.to - item.from)} last={!item.done && !event.repeats} />
+            </>}
+          {event.repeats ? <Fact icon={ICON.repeat} label="Repeats" value="Yes" last={!item.done} /> : null}
+          {item.done ? <Fact icon={ICON.check} label="Done" value="Marked done" last /> : null}
+        </Group>
+        <View style={styles.sheetRow}>
+          <Button kind="quiet" label="Close" onPress={onClose} style={styles.sheetHalf} />
+          <Button label="Edit" icon={ICON.edit} onPress={() => { haptic.select(); setEditing(true); }} style={styles.sheetHalf} />
+        </View>
+      </>
+    );
+  }
   return (
     <>
-      <SheetHead kicker="Calendar" title={item.title} />
-      <Group style={styles.sheetGroup}>
-        <Fact icon={ICON.calendar} label="Day" value={dayWords(day, today)} />
-        <Fact icon={ICON.clock} label="Time" value={`${clock(item.from)} – ${clock(item.to)}`} />
-        <Fact label="Length" value={length(item.to - item.from)} last={!item.done} />
-        {item.done ? <Fact icon={ICON.check} label="Done" value="Marked done" last /> : null}
-      </Group>
-      <View style={styles.sheetActions}><Button kind="quiet" label="Close" onPress={onClose} /></View>
+      <SheetHead kicker="Edit the activity" />
+      <Field value={title} onChangeText={(v) => { setTitle(v); setProblem(null); }} placeholder="Title" maxLength={300} returnKeyType="done"
+        accessibilityLabel="The activity's title" style={styles.eventTitle} />
+      {fixed ? <Text style={styles.sheetHint}>Its day and time are changed in the planner.</Text> : <Group style={styles.sheetGroup}>
+        <Stepper label="Day" value={shortDay(date)} less="The day before" more="The day after" lessIcon={ICON.back} moreIcon={ICON.chevron}
+          onLess={() => step(setDate, (d) => addDays(d, -1))} onMore={() => step(setDate, (d) => addDays(d, 1))} />
+        <Stepper label="Starts" value={clock(from)} less="A quarter of an hour earlier" more="A quarter of an hour later" onLess={() => startAt(-STEP)} onMore={() => startAt(STEP)} />
+        <Stepper label="Length" value={length(span)} less="A quarter of an hour shorter" more="A quarter of an hour longer" onLess={() => lasting(-STEP)} onMore={() => lasting(STEP)} last />
+      </Group>}
+      {event.repeats ? <Text style={styles.sheetHint}>It repeats: a change or a delete is for every time it comes.</Text> : null}
+      {problem ? <Text style={[styles.sheetHint, styles.danger]} accessibilityLiveRegion="polite">{problem}</Text> : null}
+      {confirming ? <View style={styles.sheetRow}>
+        <Button kind="quiet" label="Keep it" onPress={() => setConfirming(false)} style={styles.sheetHalf} />
+        <Button label={event.repeats ? "Delete all of it" : "Delete"} busy={busy === "delete"} onPress={() => send("delete", null)} style={styles.sheetHalf} />
+      </View> : <View style={styles.sheetRow}>
+        <Button kind="quiet" label="Delete" disabled={!!busy} onPress={() => { haptic.select(); setConfirming(true); }} />
+        <View style={styles.flex} />
+        <Button kind="quiet" label="Cancel" disabled={!!busy} onPress={() => setEditing(false)} />
+        <Button kind="primary" label="Save" busy={busy === "save"} onPress={save} />
+      </View>}
     </>
+  );
+}
+
+/** One thing you step through in a sheet: what it is, its value, and a button either way. */
+function Stepper({ label, value, less, more, onLess, onMore, lessIcon = ICON.minus, moreIcon = ICON.plus, last }) {
+  return (
+    <View style={[styles.stepper, !last && styles.stepperRule]}>
+      <Text style={styles.stepperLabel}>{label}</Text>
+      <RoundButton size={34} icon={lessIcon} label={less} onPress={onLess} />
+      <Text style={styles.stepperValue} accessibilityLiveRegion="polite">{value}</Text>
+      <RoundButton size={34} icon={moreIcon} label={more} onPress={onMore} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLOR.bg },
   flex: { flex: 1 },
-  top: { paddingHorizontal: EDGE, paddingTop: 18 },
-  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 44 },
-  titleButton: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 },
-  title: { flexShrink: 1 },
+  top: { paddingHorizontal: EDGE, paddingTop: 17 },
+  bar: { height: 46, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 16 },
+  barSide: { width: 46 },
+  titleButton: { flex: 1, height: 46, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
+  title: { flexShrink: 1, color: COLOR.strong, fontSize: 17, fontWeight: "600" },
+  dayLine: { marginBottom: 8 },
   chevronOpen: { transform: [{ rotate: "180deg" }] },
-  error: { color: COLOR.dim, fontSize: TYPE.meta, marginTop: 8 },
+  error: { color: COLOR.dim, fontSize: TYPE.meta, marginBottom: 8, marginLeft: 6 },
   danger: { color: COLOR.danger },
   accentText: { color: COLOR.accent },
 
-  // The week strip and the month's grid: numbers in rings that only show when chosen (navy, as a chosen Choice).
+  // The week strip and the month's grid: numbers in rings that only show when chosen (white, as a chosen Choice).
   week: { ...SURFACE, overflow: "hidden" },
   strip: { flexDirection: "row", paddingHorizontal: 8, paddingTop: 12, paddingBottom: 10 },
   cell: { flex: 1, alignItems: "center", gap: 6 },
@@ -937,6 +1059,14 @@ const styles = StyleSheet.create({
   sheetGroup: { marginTop: 20, marginBottom: 0 },
   sheetMeta: { color: COLOR.dim, fontSize: TYPE.meta },
   sheetActions: { marginTop: 24, gap: 10 },
+  sheetRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 22 },
+  sheetHalf: { flex: 1 },
+  sheetHint: { color: COLOR.dim, fontSize: TYPE.meta, lineHeight: 19, marginTop: 12, marginHorizontal: 4 },
+  eventTitle: { marginTop: 14 },
+  stepper: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16 },
+  stepperRule: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(255,255,255,0.09)" },
+  stepperLabel: { flex: 1, color: COLOR.mut, fontSize: 15 },
+  stepperValue: { minWidth: 96, textAlign: "center", color: COLOR.fg, fontSize: 16, fontVariant: ["tabular-nums"] },
   dot: { width: 8, height: 8, borderRadius: 4 },
   pills: { marginHorizontal: -EDGE, marginTop: 22, flexGrow: 0 },
   pillsInside: { paddingHorizontal: EDGE, gap: PILL_GAP },

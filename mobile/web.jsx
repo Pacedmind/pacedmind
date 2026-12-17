@@ -254,7 +254,7 @@ export const styles = StyleSheet.create({
   progressTrack: { position: "absolute", top: 0, left: 0, right: 0, height: 2, overflow: "hidden" },
   progress: { height: 2, width: "100%", backgroundColor: COLOR.dim, transformOrigin: "0% 50%" },
   failure: { ...StyleSheet.absoluteFill, backgroundColor: COLOR.bg, justifyContent: "center", alignItems: "center", paddingHorizontal: EDGE, gap: 10 },
-  failureTitle: { color: COLOR.strong, fontSize: 22, lineHeight: 28, fontWeight: "300", letterSpacing: -0.3, textAlign: "center" },
+  failureTitle: { color: COLOR.strong, fontSize: 20, lineHeight: 26, fontWeight: "600", letterSpacing: -0.3, textAlign: "center" },
   message: { color: COLOR.mut, fontSize: 15, textAlign: "center", lineHeight: 22 },
   failureButton: { marginTop: 10 },
   retry: { ...SURFACE, borderRadius: 20, minHeight: 40, paddingHorizontal: 16, justifyContent: "center", marginTop: 6 },

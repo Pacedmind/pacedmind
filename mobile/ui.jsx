@@ -1,29 +1,107 @@
-import { memo, useMemo } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { Canvas, ClipOp, PaintStyle, Picture, Skia, StrokeCap, StrokeJoin, createPicture } from "@shopify/react-native-skia";
-import { useDerivedValue, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
-import { COLOR, EDGE, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TITLE } from "./theme";
+import { memo, useState } from "react";
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import Reanimated, { useAnimatedStyle } from "react-native-reanimated";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { COLOR, COMPOSER_H, EDGE, GLASS, HAIRLINE, HEAD_H, ICON, INSET, Icon, LABEL, SUBTITLE, SURFACE, SWIPE_FAR, TAB_H, TITLE } from "./theme";
 
 /**
  * The app's building blocks: every screen, sheet and popup is made of these, so they all look and behave alike.
  *
  * - One edge (EDGE) for every screen's content, one inner padding (INSET) for every surface.
- * - One surface (SURFACE): rows, cards, boxes, sheets' groups.
+ * - One surface (SURFACE): rows, cards, boxes, sheets' groups; grey on the black page.
  * - Titles light and large (TITLE), sections named small and grey (LABEL).
- * - Round buttons: RoundButton (back, open, more). A page's main actions (Tomorrow, Execute, Done on Home's cards and
- *   a task's page): DotButton, a ring of dots that turns solid. Wide buttons: `primary` is navy (the one main action on
- *   a sheet), `plain` is a surface, `quiet` is text.
+ * - What floats over a page is glass (GLASS): the round buttons at the top (RoundButton: the menu, back, more) and the
+ *   bar at the foot. The page fades to black under them (Scrims).
+ * - A card's or a task's actions (Tomorrow, Execute, Done): ActionButton, a quiet round button with its icon alone.
+ *   Wide buttons: `primary` is white (the one main action on a sheet), `plain` is a surface, `quiet` is text.
  * - Details are Facts (icon, what it is, its value); progress is a Track; a life on a line is a LifeLine.
- * - Choices (`Choice`) are pills: chosen ones outlined in navy, the planner's selection colour.
+ * - Choices (`Choice`) are pills: chosen ones lighter, outlined in white.
  * - Motion only where something answers you: a press dims, nothing loops.
  */
 
-/** A page's head: a round back button (when it can go back) and its actions, then its title and what's under it. */
-export function PageHead({ title, subtitle, onBack, backLabel = "Back", right, children }) {
+/**
+ * A page of the app, as every one of them looks: its content scrolls under a bar that floats at the top (the way back
+ * in a round glass button, the page's name in the middle, its actions at the right) and fades to black under it. A
+ * page that is a tab has no way back: the menu's button floats in that place (App.jsx). `foot` is what floats over
+ * its end (a bar), `bottom` the room its last row leaves under it.
+ */
+export function Page({ title, onBack, backLabel = "Back", right, refreshControl, scroll, bottom = TAB_H + 40, style, foot, children }) {
+  return (
+    <View style={styles.page}>
+      <ScrollView ref={scroll} contentContainerStyle={[styles.pageScroll, { paddingBottom: bottom }, style]} refreshControl={refreshControl}
+        keyboardShouldPersistTaps="handled">
+        {children}
+      </ScrollView>
+      <Scrims bottom={0} />
+      <View pointerEvents="box-none" style={styles.pageBar}>
+        {title ? <Text accessibilityRole="header" numberOfLines={1} style={styles.pageTitle}>{title}</Text> : null}
+        {onBack ? <RoundButton icon={ICON.back} label={backLabel} size={46} onPress={onBack} /> : <View />}
+        <View style={styles.barRight}>{right}</View>
+      </View>
+      {foot}
+    </View>
+  );
+}
+
+/** A colour as a see-through wash of itself ("#rrggbb" only; anything else comes back as it is). */
+export function tint(color, alpha) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color ?? "");
+  return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${alpha})` : color;
+}
+
+/**
+ * An area's mark, as the planner draws it (AreaMark): its own picture, else its icon in its colour, else its first
+ * letter, on a small rounded square washed in its colour. `area` is { id, name, color, icon, picture } from the
+ * server (icon: one path in a 24 × 24 box; picture: its hash, the file is the hosted app's). A project's mark is the
+ * same with its own colour and letter.
+ */
+export function AreaMark({ area, origin, size = 30 }) {
+  // The picture's own state: `shown` once it drew (the icon or letter under it goes), `gone` when there is none.
+  const [picture, setPicture] = useState(null);
+  const color = area.color ?? COLOR.mut;
+  const box = { width: size, height: size, borderRadius: Math.round(size * 0.3) };
+  // A PacedMind from before it said which areas have a picture (`picture` missing, not null): ask for each one's,
+  // which answers 404 where there's none.
+  const file = `${origin}/api/areas/${encodeURIComponent(area.id)}/picture`;
+  const uri = !origin || area.picture === null || picture === "gone" ? null : area.picture ? `${file}?v=${encodeURIComponent(area.picture)}` : file;
+  const shown = uri && picture === "shown";
+  return (
+    <View style={[styles.mark, box, !shown && { backgroundColor: tint(color, 0.2) }]}>
+      {shown ? null : area.icon ? <Icon d={area.icon} size={Math.round(size * 0.56)} width={1.9} color={color} />
+        : <Text style={[styles.markLetter, { color, fontSize: Math.round(size * 0.46) }]}>{[...(area.name ?? "").trim()][0]?.toUpperCase() ?? ""}</Text>}
+      {uri ? <Image alt="" accessibilityIgnoresInvertColors source={{ uri }} onLoad={() => setPicture("shown")} onError={() => setPicture("gone")}
+        style={[StyleSheet.absoluteFill, box]} /> : null}
+    </View>
+  );
+}
+
+/**
+ * A page's numbers, each on a small card: "7 projects", "1 lands this month". `tone` "accent" (white: what waits for
+ * you) or "danger" (late) colours a number.
+ */
+export function Stats({ items }) {
+  return (
+    <View style={styles.stats}>
+      {items.filter(Boolean).map((s) => (
+        <View key={s.label} style={styles.stat} accessible accessibilityLabel={`${s.value} ${s.label}`}>
+          <Text style={[styles.statValue, s.tone === "danger" && styles.danger]}>{s.value}</Text>
+          <Text numberOfLines={1} style={styles.statLabel}>{s.label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * A head inside a page: a round back button (when it can go back) and its actions, then its title and what's under it. A page
+ * that is a tab has no way back: its head leaves that row empty, for the menu's button floating there (`bare`: no row,
+ * for a page inside another).
+ */
+export function PageHead({ title, subtitle, onBack, backLabel = "Back", right, bare, children }) {
   return (
     <View style={styles.head}>
-      {(onBack || right) && <View style={styles.bar}>
-        {onBack ? <RoundButton icon={ICON.back} label={backLabel} onPress={onBack} /> : <View />}
+      {(onBack || right || !bare) && <View style={styles.bar}>
+        {onBack ? <RoundButton icon={ICON.back} label={backLabel} onPress={onBack} /> : <View style={styles.barSpace} />}
         <View style={styles.barRight}>{right}</View>
       </View>}
       {title ? <Text accessibilityRole="header" numberOfLines={2} style={TITLE}>{title}</Text> : null}
@@ -33,19 +111,57 @@ export function PageHead({ title, subtitle, onBack, backLabel = "Back", right, c
   );
 }
 
-/** A round icon button on a surface: back, close, more. */
-export function RoundButton({ icon, label, onPress, size = 40 }) {
+/** A round glass button: the menu, back, close, more. */
+export function RoundButton({ icon, label, onPress, onLongPress, size = 44, style }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={8}
-      style={({ pressed }) => [styles.round, { width: size, height: size, borderRadius: size / 2 }, pressed && styles.pressed]}>
-      <Icon d={icon} size={size * 0.48} width={1.9} color={COLOR.fg} />
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onLongPress={onLongPress} hitSlop={8}
+      style={({ pressed }) => [styles.round, { width: size, height: size, borderRadius: size / 2 }, pressed && styles.roundPressed, style]}>
+      <Icon d={icon} size={size * 0.46} width={1.9} color={COLOR.strong} />
     </Pressable>
   );
 }
 
 /**
- * A section: its name (and a count) over its rows, on the page itself (no card around them). The rows keep INSET
- * inside them and run out to the screen's edges, so their text lines up with the page's and a press fills the width.
+ * The page fading to black under what floats over it: `top` points down from the top (under the round buttons), and
+ * `bottom` up from the foot (under the tabs, and the bar over them where a screen has one). Rows scroll away softly
+ * instead of running under the glass.
+ */
+export function Scrims({ top = HEAD_H + 26, bottom = TAB_H + 46 }) {
+  return (
+    <>
+      {top > 0 && <View pointerEvents="none" style={[styles.scrim, { top: 0, height: top }]}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0.2" stopColor={COLOR.bg} stopOpacity="1" />
+              <Stop offset="0.62" stopColor={COLOR.bg} stopOpacity="0.55" />
+              <Stop offset="1" stopColor={COLOR.bg} stopOpacity="0" />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#fade)" />
+        </Svg>
+      </View>}
+      {bottom > 0 && <View pointerEvents="none" style={[styles.scrim, { bottom: 0, height: bottom }]}>
+        <Svg width="100%" height="100%" preserveAspectRatio="none">
+          <Defs>
+            <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={COLOR.bg} stopOpacity="0" />
+              <Stop offset="0.4" stopColor={COLOR.bg} stopOpacity="0.7" />
+              <Stop offset="0.74" stopColor={COLOR.bg} stopOpacity="1" />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#fade)" />
+        </Svg>
+      </View>}
+    </>
+  );
+}
+/** How far up the foot's fade reaches on a screen with the bar over its tabs. */
+export const SCRIM_WITH_BAR = TAB_H + COMPOSER_H + 50;
+
+/**
+ * A section: its name (and a count) over its rows, which sit on one card (SURFACE), a hairline between them. The rows
+ * keep INSET inside it.
  */
 export function Group({ label, count, danger, style, children }) {
   return (
@@ -81,17 +197,17 @@ export function Row({ start, title, meta, end, chevron, onPress, onLongPress, la
   if (!onPress && !onLongPress) return <View style={style}>{inside}{rule}</View>;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} onLongPress={onLongPress} delayLongPress={380}
-      android_ripple={{ color: COLOR.sel }} style={({ pressed }) => [...style, pressed && styles.rowPressed]}>
+      android_ripple={{ color: PRESSED }} style={({ pressed }) => [...style, pressed && styles.rowPressed]}>
       {inside}{rule}
     </Pressable>
   );
 }
 
-/** A button. `kind`: "primary" (navy, the one main action), "plain" (a surface) or "quiet" (text only). */
+/** A button. `kind`: "primary" (white, the one main action), "plain" (a surface) or "quiet" (text only). */
 export function Button({ kind = "plain", label, onPress, disabled, busy, icon, style, small }) {
   const primary = kind === "primary";
   const quiet = kind === "quiet";
-  const color = primary ? COLOR.ink : quiet ? COLOR.mut : COLOR.fg;
+  const color = primary ? COLOR.onLight : quiet ? COLOR.mut : COLOR.fg;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled, busy: !!busy }}
       disabled={disabled || busy} onPress={onPress}
@@ -105,7 +221,7 @@ export function Button({ kind = "plain", label, onPress, disabled, busy, icon, s
   );
 }
 
-/** One choice of several (a computer, an agent, a model): a pill, outlined in navy when chosen. */
+/** One choice of several (a computer, an agent, a model): a pill, lighter and outlined in white when chosen. */
 export function Choice({ on, off, label, onPress, children, flex }) {
   return (
     <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected: !!on, disabled: !!off }} disabled={off} onPress={onPress}
@@ -153,24 +269,40 @@ export function SheetHead({ kicker, title, message }) {
 
 /** The panel a sheet sits on, its colour and corners (sheet.jsx and the Execute sheet both use it). */
 export const SHEET = {
-  backgroundColor: "#0c0c0e", borderTopLeftRadius: 30, borderTopRightRadius: 30,
-  borderWidth: 1, borderBottomWidth: 0, borderColor: "#1c1c1f", paddingHorizontal: EDGE, paddingTop: 10,
+  backgroundColor: "#161618", borderTopLeftRadius: 30, borderTopRightRadius: 30,
+  borderWidth: 1, borderBottomWidth: 0, borderColor: HAIRLINE, paddingHorizontal: EDGE, paddingTop: 10,
 };
 /** The dimmed screen behind a sheet. */
 export const SCRIM = "rgba(0,0,0,0.66)";
 
+/** What a row on a card turns while you press it: a little lighter. */
+const PRESSED = "rgba(255,255,255,0.06)";
+
 const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: COLOR.bg },
+  pageScroll: { paddingHorizontal: EDGE, paddingTop: HEAD_H + 6 },
+  pageBar: { position: "absolute", top: 17, left: EDGE, right: EDGE, height: 46, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  pageTitle: { position: "absolute", left: 58, right: 58, textAlign: "center", color: COLOR.strong, fontSize: 17, fontWeight: "600" },
+  mark: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  markLetter: { fontWeight: "700" },
+  stats: { flexDirection: "row", gap: 10, marginBottom: 24 },
+  stat: { ...SURFACE, borderRadius: 20, flex: 1, paddingHorizontal: 14, paddingVertical: 12, gap: 2 },
+  statValue: { color: COLOR.strong, fontSize: 22, lineHeight: 27, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  statLabel: { color: COLOR.mut2, fontSize: 12.5 },
   head: { marginBottom: 24 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 },
+  barSpace: { height: 44 },
   barRight: { flexDirection: "row", alignItems: "center", gap: 10 },
-  round: { ...SURFACE, borderRadius: 20, alignItems: "center", justifyContent: "center" },
-  group: { marginBottom: 28 },
-  labelLine: { flexDirection: "row", justifyContent: "space-between" },
+  round: { ...GLASS, alignItems: "center", justifyContent: "center" },
+  roundPressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
+  scrim: { position: "absolute", left: 0, right: 0 },
+  group: { marginBottom: 24 },
+  labelLine: { flexDirection: "row", justifyContent: "space-between", marginHorizontal: 6 },
   labelText: { marginLeft: 0 },
-  rows: { marginHorizontal: -INSET },
-  row: { minHeight: 54, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: INSET, paddingVertical: 12 },
-  rowPressed: { backgroundColor: COLOR.sel },
-  rule: { position: "absolute", left: INSET, right: INSET, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: COLOR.line2 },
+  rows: { ...SURFACE, overflow: "hidden" },
+  row: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: INSET, paddingVertical: 12 },
+  rowPressed: { backgroundColor: PRESSED },
+  rule: { position: "absolute", left: INSET, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.09)" },
   rowStart: { minWidth: 22, alignItems: "center" },
   rowMiddle: { flex: 1, gap: 3 },
   rowTitle: { color: COLOR.fg, fontSize: 16, lineHeight: 21 },
@@ -180,10 +312,10 @@ const styles = StyleSheet.create({
   danger: { color: COLOR.danger },
   button: {
     minHeight: 52, borderRadius: 26, paddingHorizontal: 22, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    backgroundColor: "#141417", borderWidth: 1, borderColor: "#1f1f23",
+    backgroundColor: "#222224", borderWidth: 1, borderColor: HAIRLINE,
   },
   buttonSmall: { minHeight: 40, borderRadius: 20, paddingHorizontal: 16 },
-  primary: { backgroundColor: COLOR.accentStrong, borderColor: "rgba(149,171,217,0.35)" },
+  primary: { backgroundColor: COLOR.strong, borderColor: "transparent" },
   quiet: { backgroundColor: "transparent", borderColor: "transparent" },
   disabled: { opacity: 0.38 },
   pressed: { opacity: 0.7 },
@@ -192,29 +324,31 @@ const styles = StyleSheet.create({
   primaryText: { fontWeight: "600" },
   choice: {
     height: 42, borderRadius: 21, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-    backgroundColor: "#141417", borderWidth: 1, borderColor: "#1f1f23", maxWidth: 260,
+    backgroundColor: "#222224", borderWidth: 1, borderColor: HAIRLINE, maxWidth: 260,
   },
   choiceFlex: { flex: 1, maxWidth: undefined, paddingHorizontal: 8 },
-  choiceOn: { backgroundColor: "rgba(46,75,145,0.28)", borderColor: COLOR.accent },
+  choiceOn: { backgroundColor: "rgba(255,255,255,0.14)", borderColor: "rgba(255,255,255,0.6)" },
   choiceText: { color: COLOR.mut, fontSize: 15, fontWeight: "500" },
   choiceTextOn: { color: COLOR.strong },
   field: {
-    ...SURFACE, borderRadius: 18, minHeight: 54, color: COLOR.strong, fontSize: 17, paddingHorizontal: INSET,
+    ...SURFACE, backgroundColor: "#232325", borderRadius: 18, minHeight: 54, color: COLOR.strong, fontSize: 17, paddingHorizontal: INSET,
   },
   code: { fontSize: 26, letterSpacing: 8, textAlign: "center", fontVariant: ["tabular-nums"] },
   multiline: { minHeight: 110, maxHeight: 220, paddingTop: 16, textAlignVertical: "top" },
   empty: { alignItems: "flex-start", paddingVertical: 36, gap: 6 },
-  emptyTitle: { color: COLOR.fg, fontSize: 18, fontWeight: "300" },
+  emptyTitle: { color: COLOR.fg, fontSize: 17, fontWeight: "600" },
   emptyText: { color: COLOR.dim, fontSize: 14.5, lineHeight: 20 },
   emptyButton: { marginTop: 10 },
-  handle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "#2a2a2e", marginBottom: 18 },
+  handle: { alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "#3a3a3f", marginBottom: 18 },
   kicker: { color: COLOR.dim, fontSize: 13, fontWeight: "500" },
-  sheetTitle: { color: COLOR.strong, fontSize: 26, lineHeight: 32, fontWeight: "300", letterSpacing: -0.5, marginTop: 2 },
+  sheetTitle: { color: COLOR.strong, fontSize: 22, lineHeight: 28, fontWeight: "600", letterSpacing: -0.3, marginTop: 2 },
   sheetMessage: { color: COLOR.mut, fontSize: 15, lineHeight: 22, marginTop: 8 },
-  dotButton: { alignItems: "center", gap: 9 },
-  dotCaption: { color: COLOR.dim, fontSize: 12.5, fontWeight: "500" },
-  dotCaptionPrimary: { color: COLOR.accentFg },
-  track: { height: 3, borderRadius: 1.5, backgroundColor: COLOR.ctl, overflow: "hidden" },
+  actionWrap: { alignItems: "center", gap: 8 },
+  action: { alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.07)", overflow: "hidden" },
+  actionPressed: { backgroundColor: "rgba(255,255,255,0.18)" },
+  actionLit: { backgroundColor: COLOR.strong, alignItems: "center", justifyContent: "center" },
+  actionCaption: { color: COLOR.dim, fontSize: 12.5, fontWeight: "500" },
+  track: { height: 3, borderRadius: 1.5, backgroundColor: "rgba(255,255,255,0.1)", overflow: "hidden" },
   trackDone: { height: 3, borderRadius: 1.5 },
   fact: { minHeight: 52, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: INSET, paddingVertical: 13 },
   factIcon: { width: 20, alignItems: "center" },
@@ -228,7 +362,7 @@ const styles = StyleSheet.create({
   lifeRail: { width: 14, alignItems: "center" },
   lifeDot: { width: 9, height: 9, borderRadius: 5, marginTop: 3 },
   lifeSpan: { width: 4, height: 18, borderRadius: 2, marginTop: 0 },
-  lifeNow: { width: 11, height: 11, borderRadius: 6, marginTop: 2, backgroundColor: COLOR.accentStrong, borderWidth: 2, borderColor: COLOR.accent },
+  lifeNow: { width: 11, height: 11, borderRadius: 6, marginTop: 2, backgroundColor: COLOR.bg, borderWidth: 2.5, borderColor: COLOR.accent },
   lifeRing: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, marginTop: 3 },
   lifeLine: { flex: 1, width: 1.5, marginVertical: 4, backgroundColor: COLOR.lineStrong, borderRadius: 1 },
   lifeLineAhead: { backgroundColor: COLOR.line2 },
@@ -248,77 +382,8 @@ export function DangerButton({ label, onPress, disabled, style, small }) {
   );
 }
 
-/** What's chosen or waits for you, as a chosen Choice is drawn: a navy wash inside a navy outline. */
-export const SELECTED = { backgroundColor: "rgba(46,75,145,0.28)", borderColor: COLOR.accent };
-
-/* Home's buttons: rings of dots that turn solid and fill as a card is dragged their way. */
-
-/** Where the dots of a button's ring sit: `n` round a circle of radius `r` in a button `size` across. */
-function ringDots(size, r, n) {
-  return Array.from({ length: n }, (_, i) => {
-    const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-    return { x: size / 2 + r * Math.cos(a), y: size / 2 + r * Math.sin(a) };
-  });
-}
-
-/**
- * An icon's dots, on its own line drawing: dots `pitch` apart along each of the icon's lines (and, for a filled icon,
- * over its inside too), placed as the drawing is, `s` across in the middle of a button `size` across. So the dots at
- * rest and the lines they turn into lie exactly on each other.
- */
-function iconDots(d, size, s, pitch, filled) {
-  const path = Skia.Path.MakeFromSVGString(d);
-  if (!path) return [];
-  const unit = s / 24;
-  const step = pitch / unit;
-  const at = (x, y) => ({ x: size / 2 - s / 2 + x * unit, y: size / 2 - s / 2 + y * unit });
-  const points = [];
-  const near = (x, y, gap) => points.some((p) => Math.hypot(p.x - x, p.y - y) < gap);
-  // The first line's own spacing, from its start: a filled icon's inside takes the same grid.
-  let grid = null;
-  const iter = Skia.ContourMeasureIter(path, false, 1);
-  for (let contour = iter.next(); contour; contour = iter.next()) {
-    const length = contour.length();
-    // Its corners (where the line turns), each with a dot, and the dots spaced evenly between them.
-    const fine = 0.25;
-    const corners = [0];
-    let before = contour.getPosTan(0)[1];
-    for (let along = fine; along < length; along += fine) {
-      const tangent = contour.getPosTan(along)[1];
-      const turn = Math.abs(Math.atan2(before.x * tangent.y - before.y * tangent.x, before.x * tangent.x + before.y * tangent.y));
-      if (turn > 0.35 && along - fine / 2 - corners[corners.length - 1] > step / 2) corners.push(along - fine / 2);
-      before = tangent;
-    }
-    corners.push(length);
-    for (let c = 1; c < corners.length; c++) {
-      const from = corners[c - 1];
-      const span = corners[c] - from;
-      const n = Math.max(1, Math.round(span / step));
-      if (!grid) {
-        const [start] = contour.getPosTan(0);
-        grid = { x: start.x, y: start.y, step: span / n };
-      }
-      for (let i = 0; i <= n; i++) {
-        const [pos] = contour.getPosTan(from + (i * span) / n);
-        // Where two lines meet (an arrow's head on its shaft, a corner), one dot.
-        if (!near(pos.x, pos.y, step * 0.6)) points.push({ x: pos.x, y: pos.y });
-      }
-    }
-  }
-  if (filled && grid) {
-    // The inside, on the outline's own grid, kept clear of the outline's dots.
-    const bounds = path.getBounds();
-    const g = grid.step;
-    const x0 = grid.x - Math.ceil((grid.x - bounds.x) / g) * g;
-    const y0 = grid.y - Math.ceil((grid.y - bounds.y) / g) * g;
-    for (let y = y0; y <= bounds.y + bounds.height; y += g) {
-      for (let x = x0; x <= bounds.x + bounds.width; x += g) {
-        if (path.contains(x, y) && !near(x, y, g * 0.85)) points.push({ x, y });
-      }
-    }
-  }
-  return points.map((p) => at(p.x, p.y));
-}
+/** What's chosen or waits for you, as a chosen Choice is drawn: lighter, inside a white outline. */
+export const SELECTED = { backgroundColor: "rgba(255,255,255,0.14)", borderColor: "rgba(255,255,255,0.6)" };
 
 /** How far a drag has gone toward `direction` (right, left, up), 0 to 1: full where letting go acts. */
 export function toward(direction, x, y) {
@@ -329,114 +394,27 @@ export function toward(direction, x, y) {
 }
 
 /**
- * The app's one round button. At rest a ring of dots with its icon in dots, on its line drawing's own lines.
- * Pressed, or with a card dragged its way (`drag` and `direction`), it turns solid: the dots join into a line, the icon
- * into its line drawing (`icon`), and a fill rises from the bottom like a glass filling, full where letting go acts;
- * the icon stays in sight, dark under the fill (white on navy). `primary` is the one main action: navy and larger.
- * `caption` is the word under it.
+ * One of a card's or a task's actions (Tomorrow, Execute, Done): a quiet round button with its icon alone, grey on
+ * grey so the card stays what you look at. Its name is its label for a screen reader; `caption` writes a word under it
+ * where its meaning changes (a task's page: "Reopen", "At work"). With a card dragged its way (`drag` and
+ * `direction`) it lights up white, full where letting go acts. `main` is the one that hands the task on: a shade
+ * brighter, nothing more.
  */
-export const DotButton = memo(function DotButton({ icon, label, caption, primary, size: given, fill, drag, direction, onPress, onLongPress, disabled, style }) {
-  const size = given ?? (primary ? 72 : 58);
-  const r = size / 2 - 2;
-  const small = size < 50;
-  const s = small ? 18 : primary ? 28 : 24;
+export const ActionButton = memo(function ActionButton({ icon, label, caption, main, size = 46, drag, direction, onPress, onLongPress, disabled, style }) {
+  const lit = useAnimatedStyle(() => ({ opacity: drag ? toward(direction, drag.x.get(), drag.y.get()) : 0 }));
   const filled = icon === ICON.play;
-  const shape = useMemo(() => ({
-    ring: ringDots(size, r, Math.round(size * (primary ? 0.42 : 0.41))),
-    icon: icon ? iconDots(icon, size, s, small ? 2.6 : primary ? 3.4 : 3.1, filled) : [],
-  }), [size, r, primary, icon, small, s, filled]);
-  const idle = primary ? COLOR.accent : small ? "#4a4a4f" : "#3a3a3f";
-  const ink = primary ? COLOR.accentFg : COLOR.fg;
-  const dark = primary ? COLOR.ink : COLOR.bg;
-  const tint = fill ?? (primary ? COLOR.accentStrong : small ? "#2c2c31" : COLOR.strong);
-  const under = fill || primary || !small ? dark : COLOR.strong;
-  const dotR = small ? 1.05 : primary ? 1.6 : 1.4;
-  const iconR = small ? 0.85 : primary ? 1.2 : 1.05;
-  const pressed = useSharedValue(0);
-  const picture = useDerivedValue(() => createPicture((canvas) => {
-    const p = Math.max(pressed.get(), drag ? toward(direction, drag.x.get(), drag.y.get()) : 0);
-    // How far the dots have turned into lines: done within the first third of the way.
-    const m = Math.min(1, p * 3);
-    const c = size / 2;
-    const level = size - 2 - p * (size - 4);
-    const paint = Skia.Paint();
-    paint.setAntiAlias(true);
-    const path = icon ? Skia.Path.MakeFromSVGString(icon) : null;
-    const drawIcon = (top, height, color, alpha) => {
-      if (!path || height <= 0 || alpha <= 0) return;
-      canvas.save();
-      canvas.clipRect(Skia.XYWHRect(0, top, size, height), ClipOp.Intersect, true);
-      canvas.translate(c - s / 2, c - s / 2);
-      canvas.scale(s / 24, s / 24);
-      paint.setStyle(filled ? PaintStyle.Fill : PaintStyle.Stroke);
-      paint.setStrokeWidth(small ? 2.1 : 2);
-      paint.setStrokeCap(StrokeCap.Round);
-      paint.setStrokeJoin(StrokeJoin.Round);
-      paint.setColor(Skia.Color(color));
-      paint.setAlphaf(alpha);
-      canvas.drawPath(path, paint);
-      canvas.restore();
-      paint.setStyle(PaintStyle.Fill);
-    };
-
-    // At rest: the ring and the icon in dots, fading as they turn into lines.
-    if (m < 1) {
-      paint.setColor(Skia.Color(idle));
-      paint.setAlphaf(1 - m);
-      for (const d of shape.ring) canvas.drawCircle(d.x, d.y, dotR, paint);
-      if (shape.icon.length) {
-        paint.setColor(Skia.Color(ink));
-        paint.setAlphaf(1 - m);
-        for (const d of shape.icon) canvas.drawCircle(d.x, d.y, iconR, paint);
-      } else drawIcon(0, size, small ? COLOR.mut : ink, (1 - m) * (small ? 1 : 0.8));
-    }
-    if (m <= 0) return;
-
-    // The fill: a glass filling from the bottom, its surface rippling, calm when empty and when full.
-    const amp = (small ? 1 : 1.8) * Math.sin(p * Math.PI);
-    const water = Skia.PathBuilder.Make();
-    water.moveTo(0, level);
-    for (let x = 0; x <= size; x += 2) water.lineTo(x, level + amp * Math.sin(x / 6 + p * 11));
-    water.lineTo(size, size);
-    water.lineTo(0, size);
-    water.close();
-    const glass = Skia.Path.Circle(c, c, r);
-    canvas.save();
-    canvas.clipPath(glass, ClipOp.Intersect, true);
-    paint.setColor(Skia.Color(tint));
-    paint.setAlphaf(1);
-    canvas.drawPath(water.build(), paint);
-    canvas.restore();
-
-    // The ring as a line, in the fill's colour.
-    paint.setStyle(PaintStyle.Stroke);
-    paint.setStrokeWidth(small ? 1.3 : 1.6);
-    paint.setColor(Skia.Color(fill || primary ? tint : COLOR.fg));
-    paint.setAlphaf(m);
-    canvas.drawCircle(c, c, r, paint);
-    paint.setStyle(PaintStyle.Fill);
-
-    // The icon as a line drawing: its own colour above the fill's surface, dark under it.
-    drawIcon(0, level, ink, m);
-    drawIcon(level, size - level, under, m);
-  }, { width: size, height: size }));
-
-  const press = () => {
-    pressed.set(withTiming(1, { duration: 200 }));
-  };
-  const release = () => {
-    pressed.set(withDelay(140, withTiming(0, { duration: 280 })));
-  };
+  const s = Math.round(size * (filled ? 0.33 : 0.42));
   return (
-    <View style={[styles.dotButton, style]}>
+    <View style={[styles.actionWrap, style]}>
       <Pressable accessibilityRole="button" accessibilityLabel={label ?? caption} accessibilityState={{ disabled: !!disabled }}
-        disabled={disabled} onPress={onPress} onLongPress={onLongPress} onPressIn={press} onPressOut={release} hitSlop={10}
-        style={[{ width: size, height: size }, disabled && styles.disabled]}>
-        <Canvas style={{ width: size, height: size }} pointerEvents="none">
-          <Picture picture={picture} />
-        </Canvas>
+        disabled={disabled} onPress={onPress} onLongPress={onLongPress} hitSlop={10}
+        style={({ pressed }) => [styles.action, { width: size, height: size, borderRadius: size / 2 }, pressed && styles.actionPressed, disabled && styles.disabled]}>
+        <Icon d={icon} size={s} width={1.9} color={main ? COLOR.fg2 : COLOR.mut2} filled={filled} />
+        {drag ? <Reanimated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.actionLit, lit]}>
+          <Icon d={icon} size={s} width={2} color={COLOR.onLight} filled={filled} />
+        </Reanimated.View> : null}
       </Pressable>
-      {caption ? <Text numberOfLines={1} style={[styles.dotCaption, primary && styles.dotCaptionPrimary]}>{caption}</Text> : null}
+      {caption ? <Text numberOfLines={1} style={styles.actionCaption}>{caption}</Text> : null}
     </View>
   );
 });
@@ -478,7 +456,7 @@ export function Fact({ icon, label, value, dot, tone, onPress, last, children })
 
 /**
  * A life on a line, read top to bottom: each moment a node (`title`, `meta` under it) joined by a line, brighter up to
- * now and dim after it. `when` "past" (a filled dot), "now" (navy) or "ahead" (a ring); `tone` "danger" for what's
+ * now and dim after it. `when` "past" (a filled dot), "now" (white) or "ahead" (a ring); `tone` "danger" for what's
  * late, `color` for an agent's or a project's mark; `span` draws the node as a bar (a session).
  */
 export function LifeLine({ items }) {

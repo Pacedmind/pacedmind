@@ -66,11 +66,11 @@ export function TaskRow({ task, overdue, onToggle, onOpen, onLongPress, end, las
 }
 
 /** A calendar entry as a row: its time (start over end, or All day), then its title. */
-export function EventRow({ event, last }) {
+export function EventRow({ event, last, onPress }) {
   const start = timeOf(event.start);
   const end = timeOf(event.end);
   return (
-    <Row title={event.title} muted={event.done} last={last}
+    <Row title={event.title} label={event.title} muted={event.done} last={last} onPress={onPress}
       start={<View style={styles.times}>
         <Text style={styles.time}>{start ?? "All day"}</Text>
         {start && end ? <Text style={styles.timeEnd}>{end}</Text> : null}

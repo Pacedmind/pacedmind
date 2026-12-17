@@ -140,7 +140,7 @@ function leftScreen(cols, left, total) {
   };
 }
 
-/** Screen: the day, a column per slice of time; the calendar's blocks, what's past dimmer, now in navy. */
+/** Screen: the day, a column per slice of time; the calendar's blocks, what's past dimmer, now in white. */
 function dayScreen(cols, events, now) {
   const a = A;
   const b = right(cols);
@@ -295,7 +295,7 @@ function lightOut(since, s) {
  * the end of the page markers under it. `awake` is whether Home is in front: the canvas stops drawing when it isn't.
  *
  * It answers the cards under it: `drag` ({ x, y }, shared values the deck keeps at where its top card is) lights the
- * stretch of the done row the card would fill, toward done in white, tomorrow in grey, Execute in navy; and
+ * stretch of the done row the card would fill, toward done and Execute in white, tomorrow in grey; and
  * `ref.current.show("left")` brings that screen up as a drag starts.
  */
 export function DotDisplay({ ref, width, left, total, overdue = 0, inbox = 0, events, live, start, awake = true, right: end, drag }) {
@@ -461,7 +461,7 @@ export function DotDisplay({ ref, width, left, total, overdue = 0, inbox = 0, ev
           }
         }
       }
-      // Its navy dot, beating.
+      // Its white dot, beating.
       if (s.cur.pulse && after > 700) {
         const p = paint(ACCENT);
         p.setAlphaf(still ? 1 : 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t / 175)));

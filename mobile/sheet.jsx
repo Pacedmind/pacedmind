@@ -145,6 +145,6 @@ const styles = StyleSheet.create({
   toast: { ...SURFACE, borderRadius: 22, borderColor: COLOR.lineStrong, paddingHorizontal: 18, paddingVertical: 11, maxWidth: "100%" },
   undoToast: { flexDirection: "row", alignItems: "center", gap: 18, paddingVertical: 5 },
   undoButton: { paddingVertical: 9, paddingHorizontal: 2 },
-  undoText: { color: COLOR.accent, fontSize: 14, fontWeight: "600" },
+  undoText: { color: COLOR.strong, fontSize: 14, fontWeight: "600" },
   toastText: { color: COLOR.fg, fontSize: 14, lineHeight: 20, textAlign: "center" },
 });
