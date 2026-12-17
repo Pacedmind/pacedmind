@@ -433,13 +433,13 @@ export function Track({ done, total, color = COLOR.fg, style }) {
  * One fact about something, as every detail is drawn: its icon, what it is, and its value at the end (wrapping, never
  * cut). `dot` puts a colour dot before the value (a project's); `tone` "danger" or "accent" colours it.
  */
-export function Fact({ icon, label, value, dot, tone, onPress, last, children }) {
+export function Fact({ icon, label, value, dot, mark, tone, onPress, last, children }) {
   const inside = (
     <>
       <View style={styles.factIcon}>{icon ? <Icon d={icon} size={17} width={1.7} color={COLOR.dim} /> : null}</View>
       <Text style={styles.factLabel}>{label}</Text>
       <View style={styles.factValue}>
-        {dot ? <View style={[styles.factDot, { backgroundColor: dot }]} /> : null}
+        {mark ?? (dot ? <View style={[styles.factDot, { backgroundColor: dot }]} /> : null)}
         {children ?? <Text style={[styles.factText, tone === "danger" && styles.danger, tone === "accent" && styles.accentText]}>{value}</Text>}
       </View>
       {onPress ? <Icon d={ICON.chevron} size={15} color={COLOR.faint} /> : null}

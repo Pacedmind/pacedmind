@@ -15,17 +15,21 @@ import { useLock } from "./lock";
 import { VoiceDots } from "./voice-dots";
 import { VoiceRing } from "./voice-ring";
 import { liveSession } from "./voice-live";
+import { VoiceError, known, transcribe } from "./voice-write";
+import { WRITERS, keyOf, refusal } from "./voice-keys.cjs";
 import { PEAKS, RATE, VOICE, halved, meter, toRate, wav } from "./voice-pcm.cjs";
 import { hand, sort, voiceAgent, voiceId, voiceThreads } from "./voice-agent";
 import { pairedComputer } from "./execute";
 
 /**
- * Voice notes. You talk, OpenAI writes it down with your own API key, and the text is kept as a note (or goes into
- * the note you're writing). It's written down while you speak: the microphone's sound goes from this phone straight
- * to api.openai.com as it comes (voice-live.js) and the words appear under the clock. Where the phone gives no such
- * sound, or that connection doesn't hold, the take is a recording in the phone's cache folder instead, sent to OpenAI
- * once you're done and deleted once it's text or you discard it. The sound goes nowhere else; PacedMind's server sees
- * only the text. The key is kept in the phone's secure store, and only the voice files read it.
+ * Voice notes. You talk, the service your own API key is from writes it down (OpenAI, or Google's Gemini: the phone
+ * tells whose key it is by its shape, voice-keys.cjs), and the text is kept as a note (or goes into the note you're
+ * writing). With an OpenAI key it's written down while you speak: the microphone's sound goes from this phone straight
+ * to api.openai.com as it comes (voice-live.js) and the words appear under the clock. With a Gemini key, where the
+ * phone gives no such sound, or when that connection doesn't hold, the take is a recording in the phone's cache folder
+ * instead, sent to the service once you're done (voice-write.js) and deleted once it's text or you discard it. The
+ * sound goes nowhere else; PacedMind's server sees only the text. The key is kept in the phone's secure store, and
+ * only the voice files read it.
  *
  * With "Agent" switched on on the recording screen, the text is then sorted and handed on (voice-agent.js).
  *
@@ -33,18 +37,17 @@ import { pairedComputer } from "./execute";
  * said until then is written down.
  */
 
-/** Your OpenAI key in the phone's secure store. */
+/** Your key in the phone's secure store, under the name it had when only OpenAI's was taken. */
 const KEY = "pacedmind.openaiKey";
 export const voiceKey = {
   get: () => SecureStore.getItemAsync(KEY).then((value) => value || null, () => null),
   set: (value) => SecureStore.setItemAsync(KEY, value),
   clear: () => SecureStore.deleteItemAsync(KEY).catch(() => {}),
 };
-const KEY_SHAPE = /^sk-[A-Za-z0-9_-]{16,}$/;
 
 /**
- * The language you speak in, which OpenAI is told: the phone's own until you choose another (More, Voice notes).
- * "auto" has OpenAI guess it, which goes wrong on short notes (Polish written down as Russian).
+ * The language you speak in, which the service is told: the phone's own until you choose another (More, Voice notes).
+ * "auto" has it guess, which goes wrong on short notes (Polish written down as Russian).
  */
 const LANGUAGE = "pacedmind.voiceLanguage";
 const LANGUAGES = {
@@ -65,12 +68,9 @@ export const voiceLanguage = {
   set: (value) => SecureStore.setItemAsync(LANGUAGE, value).catch(() => {}),
 };
 
-const OPENAI = "https://api.openai.com/v1";
-/** The models to ask, the first one an account has: OpenAI's current one, then the one every account has. */
-const MODELS = ["gpt-transcribe", "whisper-1"];
 /** A note's longest text, as the server holds it. */
 const BODY_MAX = 20000;
-/** The longest recording: well under OpenAI's 25 MB a file, and its text fits a note. */
+/** The longest recording: well under OpenAI's 25 MB a file, and its text fits a note. Gemini takes about nine minutes (voice-write.js). */
 const MAX_MS = 10 * 60 * 1000;
 /** Under this there's nothing to write down. */
 const SHORT_MS = 700;
@@ -91,26 +91,7 @@ const RECORDING = {
   web: { mimeType: "audio/webm", bitsPerSecond: 48000 },
 };
 
-/** What went wrong, in words for you; `kind` "key" means OpenAI didn't take the key. */
-class VoiceError extends Error {
-  constructor(kind, message) {
-    super(message);
-    this.kind = kind;
-  }
-}
-
-async function ask(path, key, options, ms) {
-  const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), ms);
-  try {
-    // Never the account's cookies: this isn't PacedMind's server.
-    return await fetch(`${OPENAI}${path}`, { ...options, headers: { Authorization: `Bearer ${key}` }, credentials: "omit", signal: stop.signal });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The recorder's file as the take keeps it: where it is, and what it is for OpenAI. */
+/** The recorder's file as the take keeps it: where it is, and what it is. */
 const recorded = (uri) => (Platform.OS === "web" ? { uri, name: "voice-note.webm", type: "audio/webm" } : { uri, name: "voice-note.m4a", type: "audio/mp4" });
 
 /** A live take's sound (at half its rate, which is plenty for speech) as a WAV file, for when it's written down as a recording after all. */
@@ -124,61 +105,8 @@ async function soundFile(chunks) {
   return { ...kind, uri: out.uri };
 }
 
-/**
- * The recording as the form's file. On the phone it's read when the form is sent: Expo's fetch takes a part by its
- * bytes, not by a path as React Native's own did. In the browser it's the bytes the page holds.
- */
-async function filePart(file) {
-  if (Platform.OS === "web") return [await (await fetch(file.uri)).blob(), file.name];
-  const at = file.uri.startsWith("/") ? `file://${file.uri}` : file.uri;
-  return [{ name: file.name, type: file.type, bytes: () => new File(at).bytes() }];
-}
-
-/** What was said in the recording, as text; `language` is the one it's in, or "auto". */
-async function transcribe(file, key, language) {
-  for (const model of MODELS) {
-    const form = new FormData();
-    form.append("file", ...(await filePart(file)));
-    form.append("model", model);
-    form.append("response_format", "json");
-    if (language && language !== "auto") form.append("language", language);
-    let answer;
-    try {
-      answer = await ask("/audio/transcriptions", key, { method: "POST", body: form }, 120000);
-    } catch (e) {
-      // Why, for the phone's log: never the key or what was said.
-      console.warn("[voice] the recording didn't reach OpenAI:", String(e?.message ?? e).slice(0, 200));
-      throw new VoiceError("offline", "Couldn't reach OpenAI. Your recording is kept: try again.");
-    }
-    const data = await answer.json().catch(() => null);
-    if (answer.ok) {
-      const text = typeof data?.text === "string" ? data.text.trim() : "";
-      if (!text) throw new VoiceError("silent", "Nothing was said in the recording.");
-      return text;
-    }
-    const code = `${typeof data?.error?.code === "string" ? data.error.code : ""} ${typeof data?.error?.type === "string" ? data.error.type : ""}`;
-    if (answer.status === 401) throw new VoiceError("key", "OpenAI didn't accept your key.");
-    // OpenAI has had several names for an account that has run out (insufficient_quota, credit_balance_exhausted and more).
-    if (answer.status === 402 || (answer.status === 429 && /quota|credit|billing|balance/.test(code))) {
-      throw new VoiceError("limit", "Your OpenAI account has no credit left. Add some at platform.openai.com, then try again.");
-    }
-    if (answer.status === 429) throw new VoiceError("limit", "OpenAI is busy. Try again in a moment.");
-    // An account without this model: the next one.
-    if (model !== MODELS.at(-1) && (answer.status === 404 || answer.status === 403 || code.includes("model_not_found"))) continue;
-    console.warn("[voice] OpenAI refused the recording:", answer.status, code.trim().slice(0, 80));
-    throw new VoiceError("refused", `OpenAI couldn't write the recording down (${answer.status}).`);
-  }
-  throw new VoiceError("refused", "OpenAI couldn't write the recording down.");
-}
-
-/** Whether OpenAI knows the key. A key that may only transcribe can't list models, so only a plain no counts. */
-async function known(key) {
-  try {
-    return (await ask("/models", key, {}, 15000)).status !== 401;
-  } catch {
-    return true;
-  }
-}
+/** A take with no live text: its sound is only kept, and written down at the end. */
+const NO_LIVE = { push() {}, live: () => false, finish: () => Promise.resolve(null), close() {} };
 
 function forget(uri) {
   try {
@@ -217,7 +145,7 @@ function useGate(first) {
  * "heard" or "failed" (with `problem`, and `again()`: the same recording once more, or a new one when there's none).
  * `level` is how loud it is now, 0 to 1, for what's drawn; `heard` is what's written down so far, while that's live.
  */
-function useTake(openaiKey, onText) {
+function useTake(key, onText) {
   const recorder = useAudioRecorder(RECORDING);
   const reduced = useReducedMotion();
   const [phase, setPhase] = useState("starting");
@@ -290,13 +218,14 @@ function useTake(openaiKey, onText) {
       if (stream) {
         const take = { session: null, meter: meter(VOICE), kept: [], ms: 0, second: 0, shown: 0, over: false, text: "", timer: null };
         // The words, a few times a second at most.
-        take.session = liveSession(openaiKey, (text) => {
+        // Written down as you speak with an OpenAI key; a Gemini key has the take written down once it's over.
+        take.session = keyOf(key)?.id === "openai" ? liveSession(key, (text) => {
           take.text = text;
           take.timer ??= setTimeout(() => {
             take.timer = null;
             if (!gone.current && !take.over) setHeard(take.text);
           }, 120);
-        }, spoken.current);
+        }, spoken.current) : NO_LIVE;
         live.current = take;
         try {
           await stream.start();
@@ -318,13 +247,13 @@ function useTake(openaiKey, onText) {
     } catch {
       fail(new VoiceError("microphone", "The microphone didn't start. Another app may be using it."));
     }
-  }, [stream, openaiKey, startFile, fail]);
+  }, [stream, key, startFile, fail]);
 
   const send = useCallback(async () => {
     setPhase("working");
     setProblem(null);
     try {
-      const text = await transcribe(file.current, openaiKey, spoken.current);
+      const text = await transcribe(file.current, key, spoken.current);
       forget(file.current.uri);
       file.current = null;
       if (gone.current) return;
@@ -335,7 +264,7 @@ function useTake(openaiKey, onText) {
     } catch (e) {
       fail(e);
     }
-  }, [openaiKey, fail]);
+  }, [key, fail]);
 
   const finish = useCallback(async () => {
     if (now.current.phase !== "recording") return;
@@ -532,7 +461,7 @@ export function VoiceNote({ api, dots, onClose, onSaved, onThread }) {
   const { gate, key, pass, setGate } = useGate("checking");
   useEffect(() => { pass(); }, [pass]);
 
-  if (gate === "open") return <Take openaiKey={key} api={api} dots={dots} onClose={onClose} onSaved={onSaved} onThread={onThread} onKey={() => setGate("key")} />;
+  if (gate === "open") return <Take voiceKey={key} api={api} dots={dots} onClose={onClose} onSaved={onSaved} onThread={onThread} onKey={() => setGate("key")} />;
   return (
     <Frame onBack={() => onClose(false)}>
       {gate === "key" ? <KeyForm onSaved={pass} onCancel={() => onClose(false)} />
@@ -544,7 +473,7 @@ export function VoiceNote({ api, dots, onClose, onSaved, onThread }) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function Take({ openaiKey, api, dots, onClose, onSaved, onThread, onKey }) {
+function Take({ voiceKey: key, api, dots, onClose, onSaved, onThread, onKey }) {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
@@ -597,7 +526,7 @@ function Take({ openaiKey, api, dots, onClose, onSaved, onThread, onKey }) {
     }
     // Sorted: plain to-dos become tasks here; a thought stays the note it is; the rest is the agent's.
     setStage("sorting");
-    const sorted = await sort(text, openaiKey);
+    const sorted = await sort(text, key);
     const lines = [];
     let made = 0;
     if (sorted?.kind === "tasks") {
@@ -629,9 +558,9 @@ function Take({ openaiKey, api, dots, onClose, onSaved, onThread, onKey }) {
     if (trouble) lines.push(trouble);
     else if (note && !link) lines.push("Kept as a note too.");
     setOutcome({ lines, note, link, made });
-  }, [api, openaiKey, onSaved]);
+  }, [api, key, onSaved]);
 
-  const take = useTake(openaiKey, keep);
+  const take = useTake(key, keep);
   const { level } = take;
 
   async function cancel() {
@@ -728,15 +657,22 @@ function Denied({ onClose }) {
 }
 
 /**
- * Where your OpenAI key goes: a panel at the foot of the screen. `saved` says one is there already (then it can be
- * removed too). The key is checked with OpenAI before it's kept, and never shown again.
+ * Where your key goes: a panel at the foot of the screen. It takes an OpenAI or a Google Gemini key and says whose it
+ * is as soon as it's in the box (by its shape, voice-keys.cjs); `saved` says one is there already, and whose (then it
+ * can be removed too). The key is checked with its service before it's kept, and never shown again.
  */
+const HINTS = {
+  openai: "An OpenAI key: your words appear as you speak.",
+  google: "A Google Gemini key: your words appear once you're done.",
+};
+const SAVED = { openai: "Your OpenAI key", google: "Your Google Gemini key" };
+
 function KeyForm({ saved, onSaved, onCancel, onRemoved }) {
   const insets = useSafeAreaInsets();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(null);
-  // The language you speak: the phone's own, English, or OpenAI's guess. Chosen with a tap, kept at once.
+  // The language you speak: the phone's own, English, or the service's guess. Chosen with a tap, kept at once.
   const [language, setLanguage] = useState(null);
   useEffect(() => { voiceLanguage.get().then(setLanguage); }, []);
   const languages = [...new Set([phoneLanguage(), language, "en", "auto"].filter(Boolean))];
@@ -746,18 +682,23 @@ function KeyForm({ saved, onSaved, onCancel, onRemoved }) {
     voiceLanguage.set(code);
   }
 
+  // Whose key is in the box, as soon as it has a shape: said under it, and what it can't do in red.
+  const who = keyOf(value);
+  const cannot = who && !who.writes ? refusal(value) : null;
+
   async function save() {
     const key = value.trim();
-    if (busy) return;
-    if (!KEY_SHAPE.test(key)) {
-      setProblem("That doesn't look like an OpenAI key: it starts with sk-.");
+    if (busy || !key) return;
+    const no = refusal(key);
+    if (no) {
+      setProblem(no);
       return;
     }
     setBusy(true);
     setProblem(null);
     try {
       if (!(await known(key))) {
-        setProblem("OpenAI doesn't know this key.");
+        setProblem(`${who.name === "Google Gemini" ? "Google" : who.name} doesn't know this key.`);
         return;
       }
       await voiceKey.set(key);
@@ -774,13 +715,14 @@ function KeyForm({ saved, onSaved, onCancel, onRemoved }) {
     <KeyboardAvoidingView behavior="padding" style={styles.sheetPlace}>
       <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Close" onPress={onCancel} />
       <View accessibilityViewIsModal style={[SHEET, { paddingBottom: insets.bottom + 18 }]}>
-        <SheetHead title="Voice notes" message={"PacedMind has OpenAI write down what you record, with your own API key. The key stays on this phone, "
+        <SheetHead title="Voice notes" message={`PacedMind has ${WRITERS} write down what you record, with your own API key. The key stays on this phone, `
           + "and a recording is deleted once it's text."} />
-        <Field value={value} onChangeText={(v) => { setValue(v); setProblem(null); }} placeholder={saved ? "A new key (sk-…)" : "Your OpenAI API key (sk-…)"}
+        <Field value={value} onChangeText={(v) => { setValue(v); setProblem(null); }} placeholder={saved ? "A new key" : "Your API key"}
           secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" importantForAutofill="no" spellCheck={false}
-          returnKeyType="done" onSubmitEditing={save} accessibilityLabel="Your OpenAI API key" style={styles.keyField} />
-        <Text style={[styles.keyHint, problem && styles.keyProblem]} accessibilityLiveRegion="polite">
-          {problem ?? "You make one at platform.openai.com, under API keys."}
+          returnKeyType="done" onSubmitEditing={save} accessibilityLabel="Your API key" style={styles.keyField} />
+        <Text style={[styles.keyHint, (problem || cannot) && styles.keyProblem]} accessibilityLiveRegion="polite">
+          {problem ?? cannot ?? (who ? HINTS[who.id] : saved ? `${SAVED[saved] ?? "A key"} is on this phone. A new one takes its place.`
+            : "From platform.openai.com (API keys) or aistudio.google.com (Get API key).")}
         </Text>
         <Text style={styles.languageLabel}>You speak</Text>
         <View style={styles.languages} accessibilityRole="radiogroup" accessibilityLabel="The language you speak">
@@ -788,7 +730,7 @@ function KeyForm({ saved, onSaved, onCancel, onRemoved }) {
         </View>
         <View style={styles.keyButtons}>
           <Button label={saved ? "Close" : "Cancel"} onPress={onCancel} style={styles.footButton} />
-          <Button kind="primary" label="Save the key" busy={busy} disabled={!value.trim()} onPress={save} style={styles.footButton} />
+          <Button kind="primary" label="Save the key" busy={busy} disabled={!value.trim() || !!cannot} onPress={save} style={styles.footButton} />
         </View>
         {saved && <DangerButton label="Remove the key from this phone" onPress={async () => { await voiceKey.clear(); onRemoved?.(); }} style={styles.remove} />}
       </View>
@@ -801,7 +743,8 @@ export function VoiceKeyRow({ last }) {
   const { locked } = useLock();
   const [saved, setSaved] = useState(null);
   const [open, setOpen] = useState(false);
-  const read = useCallback(() => voiceKey.get().then((key) => setSaved(!!key)), []);
+  // Whose key is on this phone ("openai", "google"), false when there's none, null until it's read.
+  const read = useCallback(() => voiceKey.get().then((key) => setSaved(key ? keyOf(key)?.id ?? "openai" : false)), []);
   useEffect(() => { read(); }, [read]);
 
   function close() {
@@ -812,11 +755,11 @@ export function VoiceKeyRow({ last }) {
   return (
     <>
       <Row last={last} title="Voice notes" start={<Icon d={ICON.mic} color={COLOR.fg2} />} chevron onPress={() => setOpen(true)}
-        label={saved ? "Voice notes: your OpenAI key is on this phone" : "Voice notes: add your OpenAI key"}>
-        <Text style={styles.rowMeta}>{saved ? "Your OpenAI key is on this phone." : "Add your OpenAI key to record notes."}</Text>
+        label={saved ? `Voice notes: ${SAVED[saved].toLowerCase()} is on this phone` : "Voice notes: add your API key"}>
+        <Text style={styles.rowMeta}>{saved ? `${SAVED[saved]} is on this phone.` : "Add your OpenAI or Google Gemini key to record notes."}</Text>
       </Row>
       <Modal visible={open && !locked} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={close}>
-        <View style={styles.scrim}><KeyForm saved={!!saved} onSaved={close} onCancel={close} onRemoved={close} /></View>
+        <View style={styles.scrim}><KeyForm saved={saved || null} onSaved={close} onCancel={close} onRemoved={close} /></View>
       </Modal>
     </>
   );
@@ -839,7 +782,7 @@ export function Dictate({ onText, onProblem, onActive }) {
     else {
       setGate("idle");
       haptic.warning();
-      onProblem(next === "key" ? "Add your OpenAI key first: More, then Voice notes." : "Allow the microphone for PacedMind in your phone's settings.");
+      onProblem(next === "key" ? "Add your API key first: More, then Voice notes." : "Allow the microphone for PacedMind in your phone's settings.");
     }
   }
 
@@ -848,7 +791,7 @@ export function Dictate({ onText, onProblem, onActive }) {
     onActive(false);
   }
 
-  if (gate === "open") return <BarTake openaiKey={key} onText={onText} onProblem={onProblem} onEnd={end} />;
+  if (gate === "open") return <BarTake voiceKey={key} onText={onText} onProblem={onProblem} onEnd={end} />;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Say it instead" accessibilityState={{ busy }} disabled={busy} onPress={start} hitSlop={6}
       style={({ pressed }) => [styles.mic, pressed && styles.pressed]}>
@@ -857,8 +800,8 @@ export function Dictate({ onText, onProblem, onActive }) {
   );
 }
 
-function BarTake({ openaiKey, onText, onProblem, onEnd }) {
-  const take = useTake(openaiKey, (text) => {
+function BarTake({ voiceKey: key, onText, onProblem, onEnd }) {
+  const take = useTake(key, (text) => {
     onText(text);
     onEnd();
   });

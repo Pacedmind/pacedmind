@@ -1,15 +1,18 @@
 import * as SecureStore from "expo-secure-store";
 import { SCHEMA, sortPrompt, sorted } from "./voice-route.cjs";
+import { keyOf } from "./voice-keys.cjs";
+import { jsonOf, sortRequest, textOf } from "./voice-google.cjs";
+import { google } from "./voice-write";
 
 /**
- * A voice note handed on, when you have an agent take them (the switch on the recording screen): OpenAI's small model
- * says what it is (voice-route.cjs), and a request goes to an agent on the computer this phone is paired with for
+ * A voice note handed on, when you have an agent take them (the switch on the recording screen): a small model of the
+ * service your key is from (OpenAI's, or Google's Gemini) says what it is (voice-route.cjs), and a request goes to an agent on the computer this phone is paired with for
  * Agents, as a conversation of its own in Execute there (its Mobile group). The words go to that computer over the
  * same private address the Agents tab opens, with the session that tab has; PacedMind's server isn't part of it.
  */
 
 const OPENAI = "https://api.openai.com/v1";
-/** The models to ask, the first one an account has. */
+/** OpenAI's models to ask, the first one an account has. */
 const SORTERS = ["gpt-6-luna", "gpt-5.6-luna"];
 
 /** Whether voice notes go to an agent: "on" or "off" (the start). */
@@ -24,12 +27,20 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const dayOf = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
 /**
- * What a voice note is: { kind: "note" | "tasks" | "agent", tasks }. Null when OpenAI didn't say (no connection, a key
- * that may only transcribe, an answer that isn't one), which the caller takes as "agent".
+ * What a voice note is: { kind: "note" | "tasks" | "agent", tasks }. Null when the model didn't say (no connection, a
+ * key that may only transcribe, an answer that isn't one), which the caller takes as "agent".
  */
 export async function sort(text, key, now = new Date()) {
   const today = dayOf(now);
   const question = sortPrompt({ day: today, weekday: WEEKDAYS[now.getDay()], time: `${pad(now.getHours())}:${pad(now.getMinutes())}` });
+  if (keyOf(key)?.id === "google") {
+    try {
+      const answer = await google("/interactions", key, sortRequest(question, SCHEMA, text.slice(0, 6000)), 12000);
+      return answer.ok ? sorted(jsonOf(textOf(await answer.json().catch(() => null))), today) : null;
+    } catch {
+      return null;
+    }
+  }
   for (const model of SORTERS) {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), 12000);

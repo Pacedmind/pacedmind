@@ -181,10 +181,10 @@ export function NewTaskProvider({ api, origin, children }) {
                   <Option key={a.id} label={a.name} on={set.place?.areaId === a.id && !set.place?.projectId}
                     onPress={() => choose({ place: { areaId: a.id, projectId: null } })} start={<AreaMark area={a} origin={origin} size={24} />} />,
                   ...a.projects.map((p) => <Option key={p.id} inner label={p.name} on={set.place?.projectId === p.id}
-                    onPress={() => choose({ place: { projectId: p.id, areaId: a.id } })} start={<View style={[styles.dot, { backgroundColor: p.color ?? COLOR.mut }]} />} />),
+                    onPress={() => choose({ place: { projectId: p.id, areaId: a.id } })} />),
                 ])}
                 {loose.map((p) => <Option key={p.id} label={p.name} on={set.place?.projectId === p.id}
-                  onPress={() => choose({ place: { projectId: p.id, areaId: null } })} start={<View style={[styles.dot, { backgroundColor: p.color ?? COLOR.mut }]} />} />)}
+                  onPress={() => choose({ place: { projectId: p.id, areaId: null } })} start={<AreaMark area={p} size={24} />} />)}
                 {!options && <Text style={styles.wait}>Loading your areas…</Text>}
               </>}
             </ScrollView>}
@@ -194,8 +194,8 @@ export function NewTaskProvider({ api, origin, children }) {
                 : <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={styles.chips} contentContainerStyle={styles.chipsInside}>
                   <Chip icon={ICON.calendar} label={day} set={set.planned !== undefined} on={menu === "when"} name="Planned for" onPress={() => toggle("when")} />
                   <Chip label={project?.name ?? area?.name ?? "Inbox"} set={!!set.place} on={menu === "where"} name="Where" onPress={() => toggle("where")}
-                    start={project ? <View style={[styles.dot, { backgroundColor: project.color ?? COLOR.mut }]} />
-                      : area ? <AreaMark area={area} origin={origin} size={18} /> : <Icon d={ICON.inbox} size={16} width={1.8} color={COLOR.mut} />} />
+                    start={area ? <AreaMark area={area} origin={origin} size={18} /> : project ? <AreaMark area={project} size={18} />
+                      : <Icon d={ICON.inbox} size={16} width={1.8} color={COLOR.mut} />} />
                   <Chip icon={ICON.flag} label={set.priority ? priority : null} set={!!set.priority} on={menu === "priority"} name="Priority" onPress={() => toggle("priority")} />
                   <Chip icon={set.agent === "human" ? ICON.user : ICON.spark} label={set.agent ? DOERS.find(([v]) => v === set.agent)?.[1] : null}
                     set={!!set.agent} on={menu === "who"} name="Who does it" onPress={() => toggle("who")}
@@ -250,13 +250,13 @@ const styles = StyleSheet.create({
   // A chip's list: plain lines between the title and the chips.
   menu: { flexGrow: 0, maxHeight: 236, marginTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(255,255,255,0.09)" },
   option: { minHeight: 46, flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20 },
-  optionInner: { paddingLeft: 34 },
+  // Under its area's name.
+  optionInner: { paddingLeft: 56, minHeight: 42 },
   optionPressed: { backgroundColor: "rgba(255,255,255,0.06)" },
   optionStart: { width: 24, alignItems: "center" },
   optionText: { flex: 1, color: COLOR.fg2, fontSize: 16 },
   optionOn: { color: COLOR.strong, fontWeight: "500" },
   wait: { color: COLOR.mut2, fontSize: 14.5, paddingHorizontal: 20, paddingVertical: 12 },
-  dot: { width: 9, height: 9, borderRadius: 5 },
   bar: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10, paddingLeft: 12, paddingRight: 10 },
   hint: { flex: 1, color: COLOR.dim, fontSize: 13, lineHeight: 18, paddingLeft: 8 },
   chips: { flex: 1 },

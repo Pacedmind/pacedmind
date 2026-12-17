@@ -101,7 +101,7 @@ export function createApi(origin) {
  * the app's own storage (backups are off); kept per origin, and deleted when the account signs out.
  */
 const savedFile = (name) => new File(Paths.document, `${name}.json`);
-const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects", "notes"];
+const SAVED = ["home", "inbox", "upcoming", "computers", "sessions", "projects", "notes", "places"];
 /** Saved one per item: `project-<id>`. */
 const SAVED_EACH = ["project-", "days-", "task-"];
 

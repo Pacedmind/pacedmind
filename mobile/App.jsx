@@ -399,7 +399,7 @@ function Companion() {
   const screen = (kind, { title, url, path, key, task, active, reload = 0, onClose }) => {
     const common = { origin, api, onOpen: open, onSignedOut: signOut, active, reload: reload + revision, onClose };
     if (kind === "task") return <TaskScreen task={task} {...common} onOpenWeb={openWeb} onChanged={refresh} />;
-    if (kind === "note") return <NoteScreen note={task} api={api} onClose={onClose} onOpenTask={openTask} onThread={openConversation} onSignedOut={signOut} onChanged={noteChanged} active={active} />;
+    if (kind === "note") return <NoteScreen note={task} api={api} origin={origin} onClose={onClose} onOpenTask={openTask} onThread={openConversation} onSignedOut={signOut} onChanged={noteChanged} active={active} />;
     if (kind === "calendar" || kind === "timeline") {
       const Screen = kind === "calendar" ? CalendarScreen : TimelineScreen;
       return <OrWeb kind={kind} url={url} title={title} origin={origin} onClose={onClose} active={active} reload={reload}>

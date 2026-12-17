@@ -6,11 +6,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SignedOut, cache, cached } from "./api";
 import { COLOR, COMPOSER_H, EDGE, HAIRLINE, HEAD_H, ICON, Icon, LABEL, SURFACE, Skeleton, TAB_H, animateLayout, haptic, useReducedMotion } from "./theme";
-import { Button, Choice, ChoiceText, Empty, Fact, Group, Page, RoundButton, Row, SCRIM } from "./ui";
+import { AreaMark, Button, Empty, Fact, Group, Page, RoundButton, Row, SCRIM } from "./ui";
 import { Markdown, plain, setCheck } from "./markdown";
 import { useSheet } from "./sheet";
 import { useLock } from "./lock";
 import { Dictate } from "./voice";
+import { PlaceSheet, areaOf } from "./places";
 import { THREAD_WORDS, hand, threadNow, voiceId, voiceThreads } from "./voice-agent";
 import { pairedComputer } from "./execute";
 
@@ -200,11 +201,11 @@ function NoteCard({ note, making, onOpen, onMake, onOpenTask }) {
 }
 
 /**
- * One note as a page: when it was made, its text as Markdown (its check boxes tick), where it's sorted (a tap sorts it
- * into a project or an area), the tasks made from it, and Make tasks. Its menu edits and deletes it. `note` is the
+ * One note as a page: when it was made, its text as Markdown (its check boxes tick), where it's sorted (its area's mark
+ * and name; a tap opens the sheet that sorts it into an area or a project, places.jsx), the tasks made from it, and Make tasks. Its menu edits and deletes it. `note` is the
  * list's copy, shown at once; the page then reads it fresh. `onChanged` tells the list that something changed.
  */
-export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSignedOut, onChanged, active = true }) {
+export function NoteScreen({ note: row, api, origin, onClose, onOpenTask, onThread, onSignedOut, onChanged, active = true }) {
   const [note, setNote] = useState(row);
   // The agent's conversation about this note, when it has one (kept on this phone), and how far it is there.
   const [thread, setThread] = useState(null);
@@ -244,7 +245,8 @@ export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSi
   const [busy, setBusy] = useState(null);
   const [editing, setEditing] = useState(false);
   const [sorting, setSorting] = useState(false);
-  const [places, setPlaces] = useState(null);
+  // Your areas and projects, for the mark next to Where and its sheet: the phone's last copy first.
+  const [places, setPlaces] = useState(() => cached(origin, "places")?.data ?? null);
   const { ask, note: say } = useSheet();
 
   const failed = useCallback((e) => {
@@ -314,18 +316,22 @@ export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSi
     }
   }
 
+  useEffect(() => {
+    let live = true;
+    api.newTaskOptions().then((next) => {
+      if (!live) return;
+      setPlaces(next);
+      cache(origin, "places", next);
+    }, () => {
+      // Offline, or a PacedMind from before it: the last copy stays, and the note still says where it is.
+    });
+    return () => { live = false; };
+  }, [api, origin]);
+
   function sort() {
     haptic.select();
-    animateLayout();
-    setSorting((s) => !s);
-    if (!places) api.newTaskOptions().then(setPlaces, failed);
+    setSorting(true);
   }
-
-  const place = (next) => {
-    if (next.projectId === note.projectId && next.areaId === note.areaId) return;
-    haptic.select();
-    change("place", () => api.updateNote(note.id, next));
-  };
 
   /** Hands the note to an agent on the paired computer, as a voice note's is. */
   async function toAgent() {
@@ -374,7 +380,7 @@ export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSi
     day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", ...(day.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }),
     note.createdAt.slice(11, 16), SOURCE[note.source], note.updatedAt !== note.createdAt ? "edited" : null,
   ].filter(Boolean).join(" · ");
-  const loose = places ? places.projects : [];
+  const area = areaOf(places, note);
 
   return (
     <Page title="Note" onBack={onClose} bottom={60} right={<RoundButton icon={ICON.more} label="Edit or delete" size={46} onPress={menu} />}
@@ -394,21 +400,11 @@ export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSi
           {(thread || busy === "agent") && <Fact icon={ICON.spark} label="Agent"
             value={busy === "agent" ? `Handing it to ${computer?.name}…` : `${thread.computer} · ${THREAD_WORDS[threadState] ?? "Open the conversation"}`}
             onPress={thread && busy !== "agent" ? () => onThread?.(thread) : undefined} />}
-          <Fact icon={ICON.box} label="Where" value={note.place ?? "Not sorted"} dot={note.color} onPress={sort} last />
-          {sorting && (places
-            ? <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.places} contentContainerStyle={styles.placesInside} keyboardShouldPersistTaps="handled">
-              <Choice on={!note.projectId && !note.areaId} off={busy === "place"} onPress={() => place({ projectId: null, areaId: null })} label="Not sorted" />
-              {places.areas.map((a) => [
-                <Place key={a.id} name={a.name} color={a.color} off={busy === "place"} on={note.areaId === a.id && !note.projectId}
-                  onPress={() => place({ projectId: null, areaId: a.id })} />,
-                ...a.projects.map((p) => <Place key={p.id} name={p.name} color={p.color} off={busy === "place"} on={note.projectId === p.id}
-                  onPress={() => place({ projectId: p.id, areaId: a.id })} />),
-              ])}
-              {loose.map((p) => <Place key={p.id} name={p.name} color={p.color} off={busy === "place"} on={note.projectId === p.id}
-                onPress={() => place({ projectId: p.id, areaId: null })} />)}
-            </ScrollView>
-            : <Text style={styles.wait}>Loading your areas and projects…</Text>)}
+          <Fact icon={ICON.box} label="Where" value={note.place ?? "Not sorted"} onPress={sort} last
+            mark={area ? <AreaMark area={area} origin={origin} size={22} /> : note.place ? <AreaMark area={{ name: note.place, color: note.color }} size={22} /> : null} />
         </Group>
+        <PlaceSheet open={sorting} places={places} value={note} origin={origin} onClose={() => setSorting(false)}
+          onChoose={(next) => change("place", () => api.updateNote(note.id, next))} />
 
         {note.tasks.length > 0 && <Group label="Tasks from this note" count={note.tasks.length} style={styles.tasks}>
           {note.tasks.map((t, i) => (
@@ -423,16 +419,6 @@ export function NoteScreen({ note: row, api, onClose, onOpenTask, onThread, onSi
           }} />
         <Text style={styles.hint}>One task for each list item that isn’t checked off. A note without a list becomes one task. They go where the note is sorted.</Text>
     </Page>
-  );
-}
-
-/** A place to sort a note into: an area or a project, its colour as a dot. */
-function Place({ name, color, on, off, onPress }) {
-  return (
-    <Choice on={on} off={off} onPress={onPress} label={name}>
-      <View style={[styles.dot, { backgroundColor: color ?? COLOR.mut }]} />
-      <ChoiceText on={on}>{name}</ChoiceText>
-    </Choice>
   );
 }
 
@@ -548,10 +534,6 @@ const styles = StyleSheet.create({
   madeLine: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 16 },
   madeText: { color: COLOR.dim, fontSize: 13.5 },
   facts: { marginTop: 30 },
-  places: { marginHorizontal: -EDGE, marginTop: 4, flexGrow: 0 },
-  placesInside: { flexDirection: "row", gap: 8, paddingHorizontal: EDGE, paddingBottom: 6 },
-  wait: { color: COLOR.dim, fontSize: 14, paddingVertical: 10 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
   tasks: { marginTop: 26 },
   makeWide: { marginTop: 26 },
   hint: { color: COLOR.dim, fontSize: 13, lineHeight: 19, marginTop: 12 },
